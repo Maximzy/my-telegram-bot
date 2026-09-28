@@ -3338,7 +3338,7 @@ async def orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("📭 Немає замовлень."); return
     for o in orders:
         btns = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Готово", callback_data=f"ok_{o[0]}"), InlineKeyboardButton("❌ Відхилити", callback_data=f"no_{o[0]}")]])
-        await update.message.reply_text(f"📦 {o[2]}\n👤 {user_label(o[1], o[4])}\n🎮 ID: `{o[3]}`\n🆔 `{o[0]}`", reply_markup=btns)
+        await update.message.reply_text(f"📦 {dynamic_label(o[2])}\n👤 {user_label(o[1], o[4])}\n🎮 ID: `{o[3]}`\n🆔 `{o[0]}`", reply_markup=btns)
 
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
@@ -4335,7 +4335,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         state["nick"] = text.strip()
         state["step"] = "OK"
         await update.message.reply_text(
-            f"📝 {state['pack']}\n🎮 ID: {state['pid']}\n🪪 Нік: {state['nick']}\nНапишіть 'ОК' для підтвердження."
+            f"📝 {dynamic_label(state['pack'])}\n🎮 ID: {state['pid']}\n🪪 Нік: {state['nick']}\nНапишіть 'ОК' для підтвердження."
         ); return
 
     if isinstance(state, dict) and state.get("step") == "OK" and text.upper() in ["ОК", "OK"]:
@@ -4366,7 +4366,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 btns = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Готово", callback_data=f"ok_{oid}"), InlineKeyboardButton("❌ Відхилити", callback_data=f"no_{oid}")]])
                 await context.bot.send_message(MY_ID,
-                    f"💰 ОПЛАТА (Bot)!\n🆔 {oid}\n👤 {user_label(update.effective_user.username, uid)}\n🎁 {pack}\n🎮 ID: {pid}{nick_line.replace('*','')}\n💵 Сума: {final_price} грн",
+                    f"💰 ОПЛАТА (Bot)!\n🆔 {oid}\n👤 {user_label(update.effective_user.username, uid)}\n🎁 {dynamic_label(pack)}\n🎮 ID: {pid}{nick_line.replace('*','')}\n💵 Сума: {final_price} грн",
                     reply_markup=btns)
                 db_exec("UPDATE orders SET notified_admin=1 WHERE id=?", (oid,))
             except: pass
@@ -4555,9 +4555,9 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try: await context.bot.send_message(ref[0], "🎉 Ваш реферал зробив першу покупку! Ви отримали знижку 1%.")
                 except: pass
         if "Мікс UC" in pack:
-            done_msg = f"✅ Мікс UC нараховано! 🎉\n💎 {pack}\nУсі UC вже у грі. Дякуємо! 🌸"
+            done_msg = f"✅ Мікс UC нараховано! 🎉\n💎 {dynamic_label(pack)}\nУсі UC вже у грі. Дякуємо! 🌸"
         else:
-            done_msg = f"✅ {pack} нараховано! Дякуємо 🌸"
+            done_msg = f"✅ {dynamic_label(pack)} нараховано! Дякуємо 🌸"
         try: await context.bot.send_message(chat_id, done_msg)
         except: pass
         check_achievements(chat_id)
