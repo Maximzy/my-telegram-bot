@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -338,6 +339,30 @@ def ensure_schema():
             user_id {id_type} PRIMARY KEY,
             created_at TEXT
         )""",
+        f"""CREATE TABLE IF NOT EXISTS saved_player_ids (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id {id_type},
+            player_id TEXT,
+            label TEXT,
+            last_used_at TEXT,
+            created_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS order_gifts (
+            order_id TEXT PRIMARY KEY,
+            is_gift INTEGER DEFAULT 1,
+            gift_note TEXT DEFAULT '',
+            created_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS price_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id {id_type},
+            alert_type TEXT,
+            pack_key TEXT,
+            baseline_price REAL DEFAULT 0,
+            active INTEGER DEFAULT 1,
+            created_at TEXT,
+            last_notified_at TEXT
+        )""",
     ]
     for sql in statements:
         try:
@@ -348,6 +373,14 @@ def ensure_schema():
     _ensure_column("reviews", "order_id", "TEXT")
     _ensure_column("reviews", "rating", "INTEGER")
     _ensure_column("reviews", "user_id", id_type)
+    for sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_player_user_pid ON saved_player_ids(user_id, player_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)",
+    ):
+        try:
+            _db_exec(sql)
+        except Exception as exc:
+            logging.warning(f"growth schema index failed: {exc}")
     seed_default_usd_costs()
 
 
@@ -845,6 +878,10 @@ def save_auto_pricing_config(data):
             )
     if data.get("refresh_rate"):
         fetch_monobank_usd_uah(force=True)
+    try:
+        check_and_notify_price_drops()
+    except Exception as exc:
+        logging.warning(f"price drop check after auto-pricing failed: {exc}")
     return get_auto_pricing_config()
 
 
@@ -872,6 +909,7 @@ def growth_public_settings():
         "referral_max_uah": _setting_float("referral_max_uah", 50.0),
         "referral_min_withdraw_uah": _setting_float("referral_min_withdraw_uah", 50.0),
         "referral_fallback_margin_pct": _setting_float("referral_fallback_margin_pct", 20.0),
+        "price_drop_alert_min_uah": _parse_int(_get_setting("price_drop_alert_min_uah", "10"), 10) or 10,
     }
 
 
@@ -890,6 +928,7 @@ def save_growth_settings(data):
         "review_reminder_interval_min": (5, 180),
         "review_reminder_max_count": (1, 5),
         "referral_max_orders": (1, 100),
+        "price_drop_alert_min_uah": (1, 10000),
     }
     float_mapping = {
         "referral_margin_pct": (0.0, 100.0),
@@ -2339,6 +2378,578 @@ def send_review_reminders(now=None):
     return {"ok": True, "sent": sent, "skipped": skipped}
 
 
+SAVED_PLAYER_CAP = 5
+GIFT_NOTE_MAX = 120
+NEW_RP_PACK_KEY = "new_rp"
+DEFAULT_NEW_RP_MESSAGE = (
+    "👑 Новий Royal Pass уже в PUBG Mobile!\n\n"
+    "Ти просив нагадати — сезон уже стартував. UC можна швидко купити в Mini App Nezuko 🌸"
+)
+LIVE_FEED_ALLOWED_KEYS = ("kind", "pack", "created_at", "relative", "rating")
+
+
+def valid_saved_player_id(pid):
+    return bool(re.fullmatch(r"\d{5,16}", str(pid or "").strip()))
+
+
+def public_pack_label(pack):
+    text = str(pack or "").strip()
+    text = re.sub(r"\s*-\s*\d+\s*грн\s*$", "", text).strip()
+    return text or "UC"
+
+
+def uc_amount_from_pack(pack):
+    text = str(pack or "")
+    if "Набір Підйом" in text or "Prime" in text:
+        return 0
+    match = re.search(r"(\d+)\s*UC", text)
+    return int(match.group(1)) if match else 0
+
+
+def relative_time_uk(stamp, now=None):
+    dt = _parse_dt(stamp)
+    if not dt:
+        return ""
+    now = now or datetime.now()
+    sec = max(0, int((now - dt).total_seconds()))
+    if sec < 60:
+        return "щойно"
+    if sec < 3600:
+        return f"{sec // 60} хв тому"
+    if sec < 86400:
+        return f"{sec // 3600} год тому"
+    return f"{sec // 86400} дн тому"
+
+
+def live_pack_prices():
+    packs = _ctx.get("all_packs") or {}
+    price_fn = _ctx.get("get_effective_price")
+    out = {}
+    for pack, base in packs.items():
+        try:
+            price = price_fn(pack) if price_fn else base
+            out[pack] = float(price or 0)
+        except Exception:
+            out[pack] = float(base or 0)
+    return out
+
+
+def uc_catalog_packs(prices=None):
+    prices = prices if prices is not None else live_pack_prices()
+    items = []
+    for pack, price in prices.items():
+        uc = uc_amount_from_pack(pack)
+        if uc <= 0:
+            continue
+        items.append({"pack": pack, "uc": uc, "price": int(round(float(price or 0)))})
+    items.sort(key=lambda row: (row["uc"], row["price"], row["pack"]))
+    return items
+
+
+def solve_uc_bundle(target_uc, packs=None):
+    """Cheapest unbounded combination of UC packs covering target_uc."""
+    target = _parse_int(target_uc, 0) or 0
+    catalog = packs if packs is not None else uc_catalog_packs()
+    usable = []
+    for item in catalog or []:
+        uc = _parse_int(item.get("uc"), 0) or 0
+        price = _parse_int(item.get("price"), 0) or 0
+        pack = str(item.get("pack") or "")
+        if uc > 0 and price > 0 and pack:
+            usable.append({"pack": pack, "uc": uc, "price": price})
+    if target <= 0 or not usable:
+        return {"ok": False, "error": "Невірна кількість UC", "packs": [], "total_uc": 0, "total_price": 0}
+    max_uc = max(row["uc"] for row in usable)
+    limit = target + max_uc
+    inf = 10 ** 12
+    best_cost = [inf] * (limit + 1)
+    best_count = [inf] * (limit + 1)
+    prev = [None] * (limit + 1)
+    best_cost[0] = 0
+    best_count[0] = 0
+    for amount in range(limit + 1):
+        if best_cost[amount] >= inf:
+            continue
+        for item in usable:
+            nxt = amount + item["uc"]
+            if nxt > limit:
+                continue
+            cost = best_cost[amount] + item["price"]
+            count = best_count[amount] + 1
+            better = cost < best_cost[nxt] or (cost == best_cost[nxt] and count < best_count[nxt])
+            if better:
+                best_cost[nxt] = cost
+                best_count[nxt] = count
+                prev[nxt] = (amount, item)
+    chosen = None
+    for amount in range(target, limit + 1):
+        if best_cost[amount] >= inf:
+            continue
+        key = (best_cost[amount], best_count[amount], amount - target, amount)
+        if chosen is None or key < chosen[0]:
+            chosen = (key, amount)
+    if not chosen:
+        return {"ok": False, "error": "Немає підходящого набору", "packs": [], "total_uc": 0, "total_price": 0}
+    amount = chosen[1]
+    combo = []
+    cursor = amount
+    while cursor > 0 and prev[cursor]:
+        prev_amount, item = prev[cursor]
+        combo.append(dict(item))
+        cursor = prev_amount
+    combo.reverse()
+    counts = {}
+    ordered = []
+    for item in combo:
+        pack = item["pack"]
+        if pack not in counts:
+            ordered.append(pack)
+            counts[pack] = 0
+        counts[pack] += 1
+    breakdown = " + ".join(
+        f"{uc_amount_from_pack(pack)} UC" + (f" ×{counts[pack]}" if counts[pack] > 1 else "")
+        for pack in ordered
+    )
+    total_price = int(best_cost[amount])
+    return {
+        "ok": True,
+        "target_uc": target,
+        "total_uc": amount,
+        "total_price": total_price,
+        "packs": combo,
+        "pack_keys": [item["pack"] for item in combo],
+        "counts": counts,
+        "breakdown": f"{breakdown} = {amount} UC · {total_price} грн",
+    }
+
+
+def list_saved_players(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        rows = _db_query(
+            "SELECT id, player_id, label, last_used_at, created_at FROM saved_player_ids "
+            "WHERE user_id=? ORDER BY last_used_at DESC, id DESC",
+            (uid,),
+        )
+    except Exception:
+        rows = []
+    players = [
+        {
+            "id": row[0],
+            "player_id": row[1] or "",
+            "label": row[2] or "",
+            "last_used_at": (row[3] or "")[:16],
+            "created_at": (row[4] or "")[:16],
+        }
+        for row in rows
+    ]
+    return {"ok": True, "players": players, "last_order": last_uc_order(uid)}
+
+
+def last_uc_order(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        rows = _db_query(
+            "SELECT pack, player_id, amount, created_at, status FROM orders "
+            "WHERE chat_id=? AND status!='canceled' ORDER BY created_at DESC LIMIT 30",
+            (uid,),
+        )
+    except Exception:
+        return None
+    chosen = None
+    for pack, player_id, amount, created_at, status in rows:
+        if uc_amount_from_pack(pack) > 0 or "Мікс UC" in str(pack or "") or "UC" in str(pack or ""):
+            chosen = (pack, player_id, amount, created_at, status)
+            break
+    if not chosen and rows:
+        chosen = rows[0]
+    if not chosen:
+        return None
+    pack, player_id, amount, created_at, status = chosen
+    items = []
+    if pack in (_ctx.get("all_packs") or {}):
+        items = [pack]
+    return {
+        "pack": pack or "",
+        "player_id": player_id or "",
+        "amount": amount or "",
+        "created_at": (created_at or "")[:16],
+        "status": status or "",
+        "items": items,
+    }
+
+
+def save_player_id(user_id, player_id, label=""):
+    uid = _parse_int(user_id, 0) or 0
+    pid = str(player_id or "").strip()
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    if not valid_saved_player_id(pid):
+        return {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}
+    clean_label = str(label or "").strip()[:32]
+    now = _now()
+    existing = _db_query_one(
+        "SELECT id, label FROM saved_player_ids WHERE user_id=? AND player_id=?",
+        (uid, pid),
+    )
+    if existing:
+        new_label = clean_label or (existing[1] or "Основа")
+        _db_exec(
+            "UPDATE saved_player_ids SET label=?, last_used_at=? WHERE id=?",
+            (new_label, now, existing[0]),
+        )
+        return list_saved_players(uid)
+    count_row = _db_query_one("SELECT COUNT(*) FROM saved_player_ids WHERE user_id=?", (uid,))
+    count = int(count_row[0] or 0) if count_row else 0
+    if count >= SAVED_PLAYER_CAP:
+        return {"ok": False, "error": f"Можна зберегти максимум {SAVED_PLAYER_CAP} ID"}
+    if not clean_label:
+        clean_label = "Основа" if count == 0 else "ID"
+    _db_exec(
+        "INSERT INTO saved_player_ids (user_id, player_id, label, last_used_at, created_at) VALUES (?,?,?,?,?)",
+        (uid, pid, clean_label, now, now),
+    )
+    return list_saved_players(uid)
+
+
+def delete_saved_player(user_id, player_id=None, row_id=None):
+    uid = _parse_int(user_id, 0) or 0
+    pid = str(player_id or "").strip()
+    rid = _parse_int(row_id, 0) or 0
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    if rid:
+        _db_exec("DELETE FROM saved_player_ids WHERE id=? AND user_id=?", (rid, uid))
+    elif pid:
+        _db_exec("DELETE FROM saved_player_ids WHERE user_id=? AND player_id=?", (uid, pid))
+    else:
+        return {"ok": False, "error": "Не вказано ID"}
+    return list_saved_players(uid)
+
+
+def autosave_player_id(user_id, player_id, is_gift=False):
+    if is_gift:
+        return False
+    uid = _parse_int(user_id, 0) or 0
+    pid = str(player_id or "").strip()
+    if uid <= 0 or not valid_saved_player_id(pid):
+        return False
+    try:
+        existing = _db_query_one(
+            "SELECT id FROM saved_player_ids WHERE user_id=? AND player_id=?",
+            (uid, pid),
+        )
+        now = _now()
+        if existing:
+            _db_exec("UPDATE saved_player_ids SET last_used_at=? WHERE id=?", (now, existing[0]))
+            return True
+        count_row = _db_query_one("SELECT COUNT(*) FROM saved_player_ids WHERE user_id=?", (uid,))
+        count = int(count_row[0] or 0) if count_row else 0
+        if count >= SAVED_PLAYER_CAP:
+            return False
+        label = "Основа" if count == 0 else "ID"
+        _db_exec(
+            "INSERT INTO saved_player_ids (user_id, player_id, label, last_used_at, created_at) VALUES (?,?,?,?,?)",
+            (uid, pid, label, now, now),
+        )
+        return True
+    except Exception as exc:
+        logging.warning(f"autosave player id failed: {exc}")
+        return False
+
+
+def save_order_gift(order_id, gift_note=""):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return False
+    note = str(gift_note or "").strip()[:GIFT_NOTE_MAX]
+    _db_exec(
+        "INSERT OR REPLACE INTO order_gifts (order_id, is_gift, gift_note, created_at) VALUES (?,?,?,?)",
+        (order_id, 1, note, _now()),
+    )
+    return True
+
+
+def get_order_gift(order_id):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return None
+    try:
+        row = _db_query_one(
+            "SELECT is_gift, gift_note FROM order_gifts WHERE order_id=?",
+            (order_id,),
+        )
+    except Exception:
+        return None
+    if not row or not row[0]:
+        return None
+    return {"is_gift": 1, "gift_note": row[1] or ""}
+
+
+def attach_gifts_to_orders(orders):
+    result = []
+    for order in orders or []:
+        item = dict(order)
+        gift = get_order_gift(item.get("id"))
+        item["is_gift"] = 1 if gift else 0
+        item["gift_note"] = (gift or {}).get("gift_note") or ""
+        result.append(item)
+    return result
+
+
+def gift_admin_lines(order_id, player_id=""):
+    gift = get_order_gift(order_id)
+    if not gift:
+        return ""
+    note = gift.get("gift_note") or ""
+    lines = f"\n🎁 ПОДАРУНОК\n🎮 ID отримувача: {player_id}"
+    if note:
+        lines += f"\n💌 {note}"
+    return lines
+
+
+def _live_feed_item(kind, pack, stamp, rating=None, now=None):
+    item = {
+        "kind": kind,
+        "pack": public_pack_label(pack),
+        "created_at": (stamp or "")[:19],
+        "relative": relative_time_uk(stamp, now=now),
+        "rating": int(rating) if rating else None,
+    }
+    return {key: item[key] for key in LIVE_FEED_ALLOWED_KEYS}
+
+
+def get_live_feed(now=None):
+    now = now or datetime.now()
+    items = []
+    try:
+        order_rows = _db_query(
+            "SELECT pack, completed_at, created_at, id FROM orders WHERE status='done' "
+            "ORDER BY COALESCE(completed_at, created_at) DESC LIMIT 10"
+        )
+    except Exception:
+        order_rows = []
+    review_by_order = {}
+    try:
+        review_rows = _db_query(
+            "SELECT order_id, rating FROM reviews WHERE rating IS NOT NULL AND rating>0"
+        )
+        for order_id, rating in review_rows:
+            if order_id:
+                review_by_order[str(order_id)] = _parse_int(rating, 0) or 0
+    except Exception:
+        review_rows = []
+    for pack, completed_at, created_at, order_id in order_rows:
+        stamp = completed_at or created_at
+        items.append(_live_feed_item("order", pack, stamp, review_by_order.get(str(order_id)), now=now))
+    try:
+        recent_reviews = _db_query(
+            "SELECT reviews.order_id, reviews.rating, orders.pack, orders.completed_at, orders.created_at "
+            "FROM reviews LEFT JOIN orders ON orders.id = reviews.order_id "
+            "WHERE reviews.rating IS NOT NULL AND reviews.rating>0 "
+            "ORDER BY COALESCE(orders.completed_at, orders.created_at) DESC LIMIT 10"
+        )
+    except Exception:
+        recent_reviews = []
+    seen_review_orders = {str(row[3]) for row in order_rows}
+    for order_id, rating, pack, completed_at, created_at in recent_reviews:
+        if not order_id or str(order_id) in seen_review_orders:
+            continue
+        if not pack:
+            continue
+        items.append(_live_feed_item("review", pack, completed_at or created_at, rating, now=now))
+        seen_review_orders.add(str(order_id))
+    items = items[:10]
+    total_done = 0
+    try:
+        row = _db_query_one("SELECT COUNT(*) FROM orders WHERE status='done'")
+        total_done = int(row[0] or 0) if row else 0
+    except Exception:
+        total_done = 0
+    avg_rating = 0.0
+    try:
+        row = _db_query_one("SELECT AVG(rating) FROM reviews WHERE rating IS NOT NULL AND rating>0")
+        if row and row[0] is not None:
+            avg_rating = round(float(row[0]), 1)
+    except Exception:
+        avg_rating = 0.0
+    return {
+        "ok": True,
+        "items": items,
+        "total_done_orders": total_done,
+        "avg_rating": avg_rating,
+    }
+
+
+def list_price_alerts(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        rows = _db_query(
+            "SELECT id, alert_type, pack_key, baseline_price, active, created_at, last_notified_at "
+            "FROM price_alerts WHERE user_id=? AND active=1 ORDER BY id DESC",
+            (uid,),
+        )
+    except Exception:
+        rows = []
+    alerts = [
+        {
+            "id": row[0],
+            "alert_type": row[1] or "",
+            "pack_key": row[2] or "",
+            "baseline_price": float(row[3] or 0),
+            "active": bool(row[4]),
+            "created_at": (row[5] or "")[:16],
+            "last_notified_at": (row[6] or "")[:16],
+        }
+        for row in rows
+    ]
+    return {"ok": True, "alerts": alerts}
+
+
+def toggle_price_alert(user_id, alert_type, pack_key=""):
+    uid = _parse_int(user_id, 0) or 0
+    kind = str(alert_type or "").strip()
+    key = str(pack_key or "").strip()
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    if kind not in ("price_drop", "new_rp"):
+        return {"ok": False, "error": "Невірний тип сповіщення"}
+    if kind == "new_rp":
+        key = NEW_RP_PACK_KEY
+    known = _ctx.get("all_packs") or {}
+    if kind == "price_drop" and key not in known:
+        return {"ok": False, "error": "Пак не знайдено"}
+    prices = live_pack_prices()
+    baseline = float(prices.get(key) or 0) if kind == "price_drop" else 0.0
+    existing = _db_query_one(
+        "SELECT id, active FROM price_alerts WHERE user_id=? AND alert_type=? AND pack_key=?",
+        (uid, kind, key),
+    )
+    now = _now()
+    if existing:
+        new_active = 0 if existing[1] else 1
+        if new_active:
+            _db_exec(
+                "UPDATE price_alerts SET active=1, baseline_price=?, created_at=?, last_notified_at=? WHERE id=?",
+                (baseline, now, "", existing[0]),
+            )
+        else:
+            _db_exec("UPDATE price_alerts SET active=0 WHERE id=?", (existing[0],))
+        payload = list_price_alerts(uid)
+        payload["active"] = bool(new_active)
+        payload["alert_type"] = kind
+        payload["pack_key"] = key
+        return payload
+    _db_exec(
+        "INSERT INTO price_alerts (user_id, alert_type, pack_key, baseline_price, active, created_at, last_notified_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (uid, kind, key, baseline, 1, now, ""),
+    )
+    payload = list_price_alerts(uid)
+    payload["active"] = True
+    payload["alert_type"] = kind
+    payload["pack_key"] = key
+    return payload
+
+
+def price_alert_counts():
+    counts = {"price_drop": 0, "new_rp": 0}
+    try:
+        rows = _db_query(
+            "SELECT alert_type, COUNT(*) FROM price_alerts WHERE active=1 GROUP BY alert_type"
+        )
+        for alert_type, count in rows:
+            if alert_type in counts:
+                counts[alert_type] = int(count or 0)
+    except Exception:
+        pass
+    return {"ok": True, "counts": counts, "price_drop": counts["price_drop"], "new_rp": counts["new_rp"]}
+
+
+def check_and_notify_price_drops(new_prices=None, now=None):
+    now = now or datetime.now()
+    prices = new_prices if isinstance(new_prices, dict) else live_pack_prices()
+    threshold = _parse_int(_get_setting("price_drop_alert_min_uah", "10"), 10) or 10
+    try:
+        rows = _db_query(
+            "SELECT id, user_id, pack_key, baseline_price, last_notified_at FROM price_alerts "
+            "WHERE active=1 AND alert_type='price_drop'"
+        )
+    except Exception as exc:
+        logging.warning(f"price drop scan failed: {exc}")
+        return {"ok": False, "notified": 0, "error": str(exc)}
+    notified = 0
+    skipped = 0
+    for row_id, user_id, pack_key, baseline, last_notified in rows:
+        uid = _parse_int(user_id, 0) or 0
+        pack = str(pack_key or "")
+        old_price = _parse_float(baseline, 0) or 0
+        new_price = _parse_float(prices.get(pack), None)
+        if uid <= 0 or not pack or new_price is None:
+            skipped += 1
+            continue
+        drop = old_price - float(new_price)
+        if drop < threshold:
+            skipped += 1
+            continue
+        if last_notified:
+            last_dt = _parse_dt(last_notified)
+            if last_dt and (now - last_dt) < timedelta(hours=24):
+                skipped += 1
+                continue
+        pack_name = public_pack_label(pack)
+        text = (
+            f"📉 Ціна на {pack_name} знизилась: було {int(old_price)} грн → стало {int(new_price)} грн! "
+            "Встигни забрати в Mini App."
+        )
+        ok, _kind, _detail = send_telegram_message(uid, text, attach_shop_button=True)
+        stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        _db_exec(
+            "UPDATE price_alerts SET baseline_price=?, last_notified_at=? WHERE id=?",
+            (float(new_price), stamp, row_id),
+        )
+        if ok:
+            notified += 1
+        time.sleep(0.05)
+    return {"ok": True, "notified": notified, "skipped": skipped}
+
+
+def notify_new_rp_subscribers(custom_text=None):
+    text = str(custom_text or "").strip() or DEFAULT_NEW_RP_MESSAGE
+    if len(text) > 3500:
+        return {"ok": False, "error": "Текст повідомлення задовгий"}
+    try:
+        rows = _db_query(
+            "SELECT id, user_id FROM price_alerts WHERE active=1 AND alert_type='new_rp'"
+        )
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "sent": 0}
+    sent = blocked = failed = 0
+    stamp = _now()
+    for row_id, user_id in rows:
+        uid = _parse_int(user_id, 0) or 0
+        if uid <= 0 or _is_banned(uid):
+            failed += 1
+            continue
+        ok, kind, _detail = send_telegram_message(uid, text, attach_shop_button=True)
+        _db_exec("UPDATE price_alerts SET last_notified_at=? WHERE id=?", (stamp, row_id))
+        if ok:
+            sent += 1
+        elif kind == "blocked":
+            blocked += 1
+        else:
+            failed += 1
+        time.sleep(0.05)
+    return {
+        "ok": True,
+        "sent": sent,
+        "blocked": blocked,
+        "failed": failed,
+        "total": len(rows),
+        "message": f"Сповіщено підписників нового RP: {sent}",
+    }
+
+
 def _growth_worker_loop():
     while True:
         try:
@@ -2362,6 +2973,10 @@ def _growth_worker_loop():
                 fetch_monobank_usd_uah()
         except Exception as exc:
             logging.warning(f"rate refresh worker: {exc}")
+        try:
+            check_and_notify_price_drops()
+        except Exception as exc:
+            logging.warning(f"price drop worker: {exc}")
         time.sleep(60)
 
 
@@ -2383,5 +2998,6 @@ async def job_queue_tick(context=None):
         scan_completed_orders_for_rewards()
         if auto_pricing_enabled():
             fetch_monobank_usd_uah()
+        check_and_notify_price_drops()
     except Exception as exc:
         logging.warning(f"growth job_queue tick: {exc}")

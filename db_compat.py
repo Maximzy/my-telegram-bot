@@ -31,6 +31,7 @@ _INSERT_OR_REPLACE_PKS = {
     'referral_balances': 'user_id',
     'referral_earnings': 'order_id',
     'referral_withdraw_awaiting': 'user_id',
+    'order_gifts': 'order_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -65,6 +66,9 @@ _INSERT_OR_IGNORE_PKS = {
     'referral_earnings': 'order_id',
     'referral_withdrawals': 'id',
     'referral_withdraw_awaiting': 'user_id',
+    'order_gifts': 'order_id',
+    'saved_player_ids': None,
+    'price_alerts': None,
 }
 
 
