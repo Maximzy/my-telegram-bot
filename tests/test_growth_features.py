@@ -499,6 +499,122 @@ class GrowthFeatureTests(unittest.TestCase):
         admin_status, summary = self._admin("/api/admin/referral-summary")
         self.assertEqual(admin_status, 200, summary)
         self.assertTrue(summary.get("ok"), summary)
+        self.assertIn("total_balance_uah", summary)
+        self.assertIn("ready_to_withdraw_uah", summary)
+        self.assertIn("ready_to_withdraw_count", summary)
+        self.assertIn("min_withdraw_uah", summary)
+        self.assertIsInstance(summary.get("referrers"), list)
+
+    def _clear_referral_admin_tables(self):
+        self.growth.init_growth_tables()
+        for sql in (
+            "DELETE FROM referrals",
+            "DELETE FROM referral_balances",
+            "DELETE FROM referral_earnings",
+            "DELETE FROM referral_withdrawals",
+        ):
+            self.main.db_exec(sql)
+
+    def test_referral_admin_summary_empty_db(self):
+        self._clear_referral_admin_tables()
+        self.growth.save_growth_settings({"referral_min_withdraw_uah": 50})
+        summary = self.growth.get_referral_admin_summary()
+        self.assertTrue(summary.get("ok"), summary)
+        self.assertEqual(summary.get("total_balance_uah"), 0.0)
+        self.assertEqual(summary.get("ready_to_withdraw_uah"), 0.0)
+        self.assertEqual(summary.get("ready_to_withdraw_count"), 0)
+        self.assertEqual(summary.get("min_withdraw_uah"), 50.0)
+        self.assertEqual(summary.get("referrers"), [])
+        status, payload = self._admin("/api/admin/referral-summary")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload.get("referrers"), [])
+        self.assertEqual(payload.get("total_balance_uah"), 0.0)
+
+    def test_referral_admin_summary_referrers_reserve_and_sort(self):
+        self._clear_referral_admin_tables()
+        self.growth.save_growth_settings({"referral_min_withdraw_uah": 50})
+        zero_ref = 880201
+        ready_ref = 880202
+        mid_ref = 880203
+        balance_only = 880204
+        withdrawn_only = 880205
+        buyers = {
+            zero_ref: (880211, 880212),
+            ready_ref: (880213,),
+            mid_ref: (880214, 880215, 880216),
+        }
+        for referrer_id, referred_ids in buyers.items():
+            for referred_id in referred_ids:
+                self.main.db_exec(
+                    "INSERT OR IGNORE INTO referrals (referrer_id, referred_id, created_at) VALUES (?,?,?)",
+                    (referrer_id, referred_id, "2026-12-24 10:00"),
+                )
+        self.main.db_exec("DELETE FROM orders WHERE id=?", ("REFADMIN1",))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("REFADMIN1", "readyboss", "60 UC", "done", ready_ref, "51230001", "2026-12-24 12:00", "40"),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (ready_ref, 80.126, 80.126, 0, "2026-12-24 12:00"),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (mid_ref, 40, 40, 0, "2026-12-24 12:00"),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (balance_only, 10, 10, 0, "2026-12-24 12:00"),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (withdrawn_only, 0, 25, 25, "2026-12-24 12:00"),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_earnings (order_id, referred_id, referrer_id, order_amount, margin_uah, reward_uah, owner_net_uah, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("REFADMIN-EARN1", 880213, ready_ref, 40, 20, 8, 12, "2026-12-24 12:00"),
+        )
+
+        summary = self.growth.get_referral_admin_summary()
+        self.assertTrue(summary.get("ok"), summary)
+        referrers = summary.get("referrers") or []
+        ids = [item["user_id"] for item in referrers]
+        self.assertEqual(ids, [ready_ref, mid_ref, balance_only, zero_ref, withdrawn_only])
+
+        by_id = {item["user_id"]: item for item in referrers}
+        self.assertIn(zero_ref, by_id)
+        self.assertEqual(by_id[zero_ref]["referred_count"], 2)
+        self.assertEqual(by_id[zero_ref]["balance_uah"], 0.0)
+        self.assertFalse(by_id[zero_ref]["ready_to_withdraw"])
+
+        self.assertEqual(by_id[ready_ref]["username"], "readyboss")
+        self.assertEqual(by_id[ready_ref]["display_name"], "readyboss")
+        self.assertEqual(by_id[ready_ref]["referred_count"], 1)
+        self.assertEqual(by_id[ready_ref]["paid_referrals_count"], 1)
+        self.assertEqual(by_id[ready_ref]["balance_uah"], 80.13)
+        self.assertTrue(by_id[ready_ref]["ready_to_withdraw"])
+
+        self.assertEqual(by_id[mid_ref]["referred_count"], 3)
+        self.assertEqual(by_id[mid_ref]["balance_uah"], 40.0)
+        self.assertFalse(by_id[mid_ref]["ready_to_withdraw"])
+
+        self.assertEqual(by_id[balance_only]["referred_count"], 0)
+        self.assertEqual(by_id[balance_only]["balance_uah"], 10.0)
+        self.assertEqual(by_id[withdrawn_only]["total_withdrawn_uah"], 25.0)
+        self.assertEqual(by_id[withdrawn_only]["total_earned_uah"], 25.0)
+
+        expected_total = round(80.13 + 40 + 10 + 0, 2)
+        self.assertEqual(summary.get("total_balance_uah"), expected_total)
+        db_total = self.main.db_query_one("SELECT COALESCE(SUM(balance_uah), 0) FROM referral_balances")
+        self.assertEqual(summary.get("total_balance_uah"), round(float(db_total[0] or 0), 2))
+        self.assertEqual(summary.get("ready_to_withdraw_uah"), 80.13)
+        self.assertEqual(summary.get("ready_to_withdraw_count"), 1)
+        self.assertEqual(summary.get("min_withdraw_uah"), 50.0)
+
+        status, payload = self._admin("/api/admin/referral-summary")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual([item["user_id"] for item in payload.get("referrers") or []], ids)
+        self.assertEqual(payload.get("ready_to_withdraw_count"), 1)
 
     def test_order_delay_notice_sends_once_for_old_pending_orders(self):
         self.growth.ensure_schema()

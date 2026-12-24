@@ -1517,8 +1517,13 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <button class="btn-ghost btn mt-8" onclick="notifyNewRpSubscribers()">🔔 Сповістити підписників про новий RP</button>
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
           <div class="divider"></div>
-          <div class="section-title">📊 Реферальний підсумок</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px">
+            <div class="section-title" style="margin:0">📊 Реферальний підсумок</div>
+            <button class="btn-ghost btn btn-sm" onclick="loadReferralAdminSummary()">↻</button>
+          </div>
           <div id="refAdminSummary" class="card"><div class="empty">Завантаження...</div></div>
+          <div class="section-title">👥 У кого є реферали та баланс</div>
+          <div id="refAdminReferrers" class="card" style="max-height:360px;overflow-y:auto;-webkit-overflow-scrolling:touch"><div class="empty">Завантаження...</div></div>
           <div class="section-title">⏳ Заявки на вивід</div>
           <div id="refAdminPending"><div class="empty">Немає заявок</div></div>
         </div>
@@ -4730,32 +4735,75 @@ async function loadGrowthSettings() {
   loadReferralAdminSummary();
 }
 
+function referralAdminName(item) {
+  const username = String(item.username || item.display_name || '').replace(/^@/, '').trim();
+  const id = item.user_id || '';
+  if (username) return `@${esc(username)} · ID ${esc(id)}`;
+  return `ID ${esc(id)}`;
+}
+
 async function loadReferralAdminSummary() {
   const r = await api('/api/admin/referral-summary');
   const box = document.getElementById('refAdminSummary');
+  const referrersBox = document.getElementById('refAdminReferrers');
   const pendingBox = document.getElementById('refAdminPending');
   if (box) {
     if (!r.ok) {
-      box.innerHTML = `<div class="empty">${r.error || 'Не вдалося завантажити підсумок'}</div>`;
+      box.innerHTML = `<div class="empty">${esc(r.error || 'Не вдалося завантажити підсумок')}</div>`;
     } else {
+      const minWithdraw = r.min_withdraw_uah ?? r.settings?.referral_min_withdraw_uah ?? 50;
+      const pendingCount = r.pending_count ?? (r.pending || []).length;
       box.innerHTML = `
         <div style="font-size:13px;line-height:1.7">
+          <div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+            На балансах у всіх (резерв): <b>${formatUah(r.total_balance_uah)} грн</b><br>
+            Готово до виводу зараз (≥ ${formatUah(minWithdraw)} грн): <b>${formatUah(r.ready_to_withdraw_uah)} грн</b>
+            (${Number(r.ready_to_withdraw_count || 0)} чол.)
+          </div>
           Чиста маржа власника: <b>${formatUah(r.owner_net_uah)} грн</b><br>
           Нараховано рефералам: <b>${formatUah(r.referrer_reward_uah)} грн</b><br>
           Виплачено на картки: <b>${formatUah(r.total_withdrawn_uah)} грн</b><br>
-          Очікує виплати: <b>${formatUah(r.pending_withdraw_uah)} грн</b>
+          Очікує виплати: <b>${formatUah(r.pending_withdraw_uah)} грн</b> (${pendingCount})
         </div>`;
     }
   }
+  if (referrersBox) {
+    if (!r.ok) {
+      referrersBox.innerHTML = `<div class="empty">${esc(r.error || 'Не вдалося завантажити список')}</div>`;
+    } else {
+      const items = r.referrers || [];
+      if (!items.length) {
+        referrersBox.innerHTML = '<div class="empty">Поки немає рефералів і балансів</div>';
+      } else {
+        referrersBox.innerHTML = items.map(item => {
+          const paid = Number(item.paid_referrals_count || 0);
+          const withdrawn = Number(item.total_withdrawn_uah || 0);
+          const paidText = paid > 0 ? ` · оплатили: ${paid}` : '';
+          const withdrawnText = withdrawn > 0 ? ` · Виведено: ${formatUah(withdrawn)} грн` : '';
+          const readyBadge = item.ready_to_withdraw
+            ? `<div style="margin-top:6px"><span class="status-badge s-done">💸 Готовий до виводу</span></div>`
+            : '';
+          return `<div style="padding:10px 0;border-bottom:1px solid var(--border)">
+            <div style="font-size:13px;font-weight:700">${referralAdminName(item)}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:3px">Друзів: ${Number(item.referred_count || 0)}${paidText}</div>
+            <div style="font-size:13px;margin-top:4px">Баланс: <b style="color:var(--pts)">${formatUah(item.balance_uah)} грн</b>${withdrawnText}</div>
+            ${readyBadge}
+          </div>`;
+        }).join('');
+      }
+    }
+  }
   if (pendingBox) {
-    const items = r.pending || [];
-    if (!items.length) {
+    const items = r.ok ? (r.pending || []) : [];
+    if (!r.ok) {
+      pendingBox.innerHTML = `<div class="empty">${esc(r.error || 'Не вдалося завантажити заявки')}</div>`;
+    } else if (!items.length) {
       pendingBox.innerHTML = '<div class="empty">Немає заявок</div>';
     } else {
       pendingBox.innerHTML = items.map(item => (
         `<div class="card" style="margin-bottom:8px">
           <div style="font-size:13px"><b>#${item.id}</b> · ${formatUah(item.amount_uah)} грн · ID ${item.user_id}</div>
-          <div style="font-size:12px;color:var(--muted);margin:4px 0 8px">${item.card_number || ''} · ${item.created_at || ''}</div>
+          <div style="font-size:12px;color:var(--muted);margin:4px 0 8px">${esc(item.card_number || '')} · ${esc(item.created_at || '')}</div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-sm" onclick="adminReferralWithdraw(${item.id}, 'paid')">✅ Виплачено</button>
             <button class="btn btn-sm btn-danger" onclick="adminReferralWithdraw(${item.id}, 'reject')">❌ Відхилити</button>
