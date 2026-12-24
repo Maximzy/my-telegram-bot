@@ -299,6 +299,11 @@ class ShopPlusTests(unittest.TestCase):
         self.assertEqual(profile["vip_catalog"][1]["name"], "VIP Завойовник")
         self.assertEqual(profile["vip_catalog"][2]["name"], "VIP Імператор")
         self.assertTrue(profile.get("vip_terms"))
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        buy_fn = html.split("async function buyVipPack(pack)", 1)[1].split("let _channelGateUrl", 1)[0]
+        self.assertNotIn("/api/submit-order", buy_fn)
+        self.assertIn("shopPay", buy_fn)
+        self.assertIn("loadPayCards", buy_fn)
         for fname in ("vip_squad.png", "vip_conqueror.png", "vip_emperor.png"):
             self.assertTrue((ROOT / "attached_assets" / fname).exists(), fname)
         status, granted = self._admin("/api/admin/vip", method="POST", body={"user_id": VIP_USER, "tier": 2, "action": "grant"})

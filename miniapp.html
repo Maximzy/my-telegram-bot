@@ -622,7 +622,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
     <!-- Step 4 – Payment -->
     <div id="shopPay" style="display:none">
-      <div class="back-btn" onclick="backToId()">← Назад</div>
+      <div class="back-btn" onclick="backFromPay()">← Назад</div>
       <div class="card">
         <div class="section-title" style="margin-top:0">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
@@ -638,7 +638,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
         <div class="divider"></div>
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+        <label id="payGiftRow" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
           <input type="checkbox" id="payGiftToggle" onchange="toggleGiftMode()"> <span>🎁 Це подарунок другу</span>
         </label>
         <div id="payGiftBox" style="display:none;margin-top:10px">
@@ -2158,6 +2158,10 @@ document.querySelectorAll('.nav-item').forEach(el => {
     else if (tab === 'orders') loadOrders();
     if (tab === 'services' && !lazyLoaded.svcBonus) { lazyLoaded.svcBonus = true; loadBonuses(); }
     if (tab === 'profile') loadProfile();
+    if (tab !== 'shop') {
+      vipCheckoutActive = false;
+      setVipPayExtrasVisible(true);
+    }
     if (tab === 'admin') { if (adminPass) { showAdminPanel(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
     setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.pack-item,.category-card,.ach-card,.calc-chip'), 350);
   });
@@ -2582,6 +2586,8 @@ function backToCats() {
 }
 
 async function selectPack(p) {
+  vipCheckoutActive = false;
+  setVipPayExtrasVisible(true);
   curPack = p;
   document.getElementById('selPackName').textContent = stripPackPrice(p);
   document.getElementById('selPackPrice').textContent = (prices[p] || 0) + ' грн';
@@ -2617,6 +2623,37 @@ function backToPacks() {
 
 function backToId() {
   document.getElementById('shopPay').style.display = 'none';
+  showWithAnim(document.getElementById('shopId'));
+}
+
+let vipCheckoutActive = false;
+
+function activateMiniTab(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active', 'tab-from-right', 'tab-from-left'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  const newTab = document.getElementById('tab-' + tab);
+  if (newTab) newTab.classList.add('active');
+  const nav = document.querySelector('.nav-item[data-tab="' + tab + '"]');
+  if (nav) nav.classList.add('active');
+  const idx = _TAB_ORDER.indexOf(tab);
+  if (idx >= 0) _curTabIdx = idx;
+}
+
+function setVipPayExtrasVisible(visible) {
+  const giftRow = document.getElementById('payGiftRow');
+  if (giftRow) giftRow.style.display = visible ? 'flex' : 'none';
+  if (!visible) resetGiftMode();
+}
+
+function backFromPay() {
+  document.getElementById('shopPay').style.display = 'none';
+  if (vipCheckoutActive) {
+    vipCheckoutActive = false;
+    setVipPayExtrasVisible(true);
+    activateMiniTab('profile');
+    if (typeof loadProfile === 'function') loadProfile();
+    return;
+  }
   showWithAnim(document.getElementById('shopId'));
 }
 
@@ -2694,6 +2731,8 @@ function skipMix() { mixExtra = []; mixCounts = {}; goToPaymentDirect(); }
 function confirmMix() { goToPaymentDirect(); }
 
 function goToPaymentDirect() {
+  vipCheckoutActive = false;
+  setVipPayExtrasVisible(true);
   const gid = document.getElementById('gameIdInput').value.trim();
   const gnick = document.getElementById('gameNickInput').value.trim();
   const allPacks = [curPack, ...mixExtra];
@@ -2800,11 +2839,12 @@ function copyCard() {
 async function submitOrder() {
   const btn = document.getElementById('payBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
-  const giftOn = !!document.getElementById('payGiftToggle')?.checked;
+  const vipPay = !!vipCheckoutActive;
+  const giftOn = !vipPay && !!document.getElementById('payGiftToggle')?.checked;
   const buyerPid = document.getElementById('gameIdInput')?.value.trim() || '';
   const giftPid = document.getElementById('giftPlayerId')?.value.trim() || '';
-  const gid = giftOn ? giftPid : document.getElementById('payPid').textContent;
-  const gnick = document.getElementById('payNick').textContent;
+  const gid = vipPay ? String(uid) : (giftOn ? giftPid : document.getElementById('payPid').textContent);
+  const gnick = vipPay ? 'VIP' : document.getElementById('payNick').textContent;
   if (giftOn && (!gid || gid.length < 5)) {
     btn.disabled = false; btn.textContent = '✅ Я оплатив';
     toast('Введіть ID отримувача подарунка', 'error');
@@ -2891,6 +2931,8 @@ async function verifyPaymentFromMiniApp() {
 }
 
 function resetShop() {
+  vipCheckoutActive = false;
+  setVipPayExtrasVisible(true);
   document.getElementById('shopDone').style.display = 'none';
   document.getElementById('shopId').style.display = 'none';
   document.getElementById('shopMix').style.display = 'none';
@@ -6045,13 +6087,36 @@ function renderLeaderboard(board) {
 
 async function buyVipPack(pack) {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  if (!pack) { toast('Оберіть VIP рівень', 'error'); return; }
   curPack = pack;
-  const r = await api('/api/submit-order', 'POST', {
-    user_id: uid, username: uname, pack, player_id: String(uid), player_nick: 'VIP',
-    amount: prices[pack] || 0
+  mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
+  vipCheckoutActive = true;
+  const pid = String(uid);
+  const nick = 'VIP';
+  const gameId = document.getElementById('gameIdInput');
+  const gameNick = document.getElementById('gameNickInput');
+  if (gameId) gameId.value = pid;
+  if (gameNick) gameNick.value = nick;
+  activateMiniTab('shop');
+  ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopDone','shopTg','shopTgPay','shopGifts','shopGiftPay'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
   });
-  if (r.ok) toast(`VIP замовлення #${r.order_id} створено. Оплати ${r.final_price} грн`, 'success');
-  else toast(r.error || 'Помилка', 'error');
+  const base = prices[pack] || 0;
+  const payPackName = document.getElementById('payPackName');
+  const payAmt = document.getElementById('payAmt');
+  const payDisc = document.getElementById('payDisc');
+  const payPid = document.getElementById('payPid');
+  const payNick = document.getElementById('payNick');
+  if (payPackName) payPackName.textContent = stripPackPrice(pack);
+  if (payAmt) payAmt.textContent = base + ' грн';
+  if (payDisc) payDisc.textContent = '';
+  if (payPid) payPid.textContent = pid;
+  if (payNick) payNick.textContent = nick;
+  setVipPayExtrasVisible(false);
+  loadPayCards();
+  preparePayPoints();
+  showWithAnim(document.getElementById('shopPay'));
 }
 
 let _channelGateUrl = 'https://t.me/NezukoUCShop';

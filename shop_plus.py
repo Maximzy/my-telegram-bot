@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
+from db_compat import sql_amount_int
+
 RP_PACKS = {
     "👑 Royal Pass (RP) - 220 грн": 220,
     "👑 Royal Pass Plus (RP+) - 420 грн": 420,
@@ -1008,12 +1010,12 @@ def record_acquisition_source(user_id, start_arg, is_new_user=False):
 
 
 def utm_admin_stats():
-    sql = """
+    sql = f"""
         SELECT COALESCE(NULLIF(p.acquisition_source, ''), 'organic') AS source,
                COUNT(DISTINCT p.user_id) AS signups,
                COUNT(DISTINCT CASE WHEN o.status='done' THEN o.chat_id END) AS paying_users,
                COALESCE(SUM(CASE WHEN o.status='done' THEN 1 ELSE 0 END), 0) AS orders,
-               COALESCE(SUM(CASE WHEN o.status='done' THEN CAST(COALESCE(o.amount, 0) AS INTEGER) ELSE 0 END), 0) AS revenue
+               COALESCE(SUM(CASE WHEN o.status='done' THEN {sql_amount_int('o.amount')} ELSE 0 END), 0) AS revenue
         FROM user_profile p
         LEFT JOIN orders o ON o.chat_id = p.user_id
         GROUP BY COALESCE(NULLIF(p.acquisition_source, ''), 'organic')
@@ -1114,11 +1116,11 @@ def monthly_leaderboard(viewer_id=None, month_key=None):
     )
     if cache_ok:
         return _leaderboard_cache["payload"]
-    sql = """
+    sql = f"""
         SELECT o.chat_id,
                MAX(o.user) AS username,
                COUNT(*) AS orders,
-               COALESCE(SUM(CAST(COALESCE(o.amount, 0) AS INTEGER)), 0) AS spent
+               COALESCE(SUM({sql_amount_int('o.amount')}), 0) AS spent
         FROM orders o
         WHERE o.status='done'
           AND COALESCE(o.completed_at, o.created_at) >= ?
@@ -1182,8 +1184,8 @@ def issue_monthly_top_coupons(month_key=None, admin_id=0):
     _, start, end = _month_bounds(month_key)
     try:
         rows = _db_query(
-            """
-            SELECT chat_id, COALESCE(SUM(CAST(COALESCE(amount, 0) AS INTEGER)), 0) AS spent
+            f"""
+            SELECT chat_id, COALESCE(SUM({sql_amount_int('amount')}), 0) AS spent
             FROM orders
             WHERE status='done'
               AND COALESCE(completed_at, created_at) >= ?

@@ -276,6 +276,30 @@ class MessageUsernameTests(unittest.TestCase):
         )
         self.assertFalse(self.sent)
 
+    def test_public_profile_finds_username_without_orders(self):
+        self.main.db_exec("DELETE FROM orders WHERE chat_id=?", (PROFILE_ONLY_USER,))
+        self.main.update_user_profile(PROFILE_ONLY_USER, username="SomeTag")
+        row = self.main.db_query_one(
+            "SELECT username FROM known_users WHERE user_id=?",
+            (PROFILE_ONLY_USER,),
+        )
+        self.assertTrue(row)
+        self.assertEqual((row[0] or "").lower(), "sometag")
+        status, payload = _http_json(
+            f"{self.base}/api/public-profile?username=@SomeTag"
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(payload.get("user_id"), PROFILE_ONLY_USER)
+        self.assertEqual(str(payload.get("username") or "").lstrip("@").lower(), "sometag")
+        self.assertEqual(payload.get("total_orders"), 0)
+        status_case, payload_case = _http_json(
+            f"{self.base}/api/public-profile?username=sOmEtAg"
+        )
+        self.assertEqual(status_case, 200, payload_case)
+        self.assertEqual(payload_case.get("user_id"), PROFILE_ONLY_USER)
+        self.main.update_user_profile(PROFILE_ONLY_USER, username="profiletag")
+
     def test_miniapp_admin_dm_accepts_username_placeholder(self):
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn('placeholder="ID або @username"', html)
