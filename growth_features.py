@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import threading
 import time
 import urllib.error
@@ -102,6 +103,7 @@ _broadcast_state = {
 }
 _jobs_started = False
 _jobs_lock = threading.Lock()
+_admin_msg_awaiting = {}
 
 
 def configure(**kwargs):
@@ -1244,11 +1246,99 @@ def refund_cancel_markup():
     return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "refund_cancel"}]]}
 
 
-def refund_admin_markup(order_id):
-    return {"inline_keyboard": [[
+def manager_handle():
+    raw = (
+        os.environ.get("MANAGER_USERNAME")
+        or os.environ.get("MANAGER_HANDLE")
+        or "Manager_Nezuko"
+    )
+    handle = str(raw).strip().lstrip("@")
+    return handle or "Manager_Nezuko"
+
+
+def manager_dm_url():
+    return f"https://t.me/{manager_handle()}"
+
+
+def manager_dm_markup():
+    return {"inline_keyboard": [[{"text": "💬 Написати менеджеру", "url": manager_dm_url()}]]}
+
+
+def message_customer(user_id, text, order_id=None):
+    uid = _parse_int(user_id, 0) or 0
+    body = str(text or "").strip()
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    if not body:
+        return {"ok": False, "error": "Текст повідомлення порожній"}
+    if len(body) > 3500:
+        return {"ok": False, "error": "Текст повідомлення задовгий"}
+    order_id = str(order_id or "").strip()
+    header = "📩 Повідомлення від менеджера Nezuko UC Shop:"
+    if order_id:
+        header += f"\nЗамовлення #{order_id}"
+    full = f"{header}\n\n{body}"
+    ok, kind, detail = send_telegram_message(uid, full, reply_markup=manager_dm_markup())
+    if ok:
+        return {"ok": True, "user_id": uid, "order_id": order_id or None}
+    if kind == "blocked":
+        return {"ok": False, "error": "Користувач заблокував бота або чат недоступний", "kind": kind}
+    return {"ok": False, "error": f"Не вдалося надіслати повідомлення: {detail or kind}", "kind": kind}
+
+
+def admin_message_cancel_markup():
+    return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "msg_cancel"}]]}
+
+
+def start_admin_message_prompt(admin_id, user_id, order_id=None):
+    admin_id = _parse_int(admin_id, 0) or 0
+    uid = _parse_int(user_id, 0) or 0
+    if admin_id <= 0 or uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    _admin_msg_awaiting[admin_id] = {"user_id": uid, "order_id": str(order_id or "").strip()}
+    order_line = f"\nЗамовлення #{order_id}" if order_id else ""
+    prompt = (
+        f"💬 Написати клієнту\n"
+        f"ID: {uid}{order_line}\n\n"
+        "Надішли текст повідомлення одним повідомленням.\n"
+        "Клієнт отримає його від бота з кнопкою «💬 Написати менеджеру»."
+    )
+    send_telegram_message(admin_id, prompt, reply_markup=admin_message_cancel_markup())
+    return {"ok": True, "user_id": uid, "order_id": order_id or None}
+
+
+def get_admin_message_awaiting(admin_id):
+    return _admin_msg_awaiting.get(_parse_int(admin_id, 0) or 0)
+
+
+def cancel_admin_message(admin_id):
+    _admin_msg_awaiting.pop(_parse_int(admin_id, 0) or 0, None)
+    send_telegram_message(admin_id, "❌ Надсилання клієнту скасовано.")
+    return {"ok": True}
+
+
+def submit_admin_message(admin_id, text):
+    pending = get_admin_message_awaiting(admin_id)
+    if not pending:
+        return {"ok": False, "error": "Немає активного повідомлення клієнту"}
+    result = message_customer(pending.get("user_id"), text, pending.get("order_id"))
+    if result.get("ok"):
+        _admin_msg_awaiting.pop(_parse_int(admin_id, 0) or 0, None)
+        send_telegram_message(admin_id, f"✅ Повідомлення надіслано клієнту {pending.get('user_id')}.")
+    else:
+        send_telegram_message(admin_id, f"❌ {result.get('error') or 'Не вдалося надіслати'}")
+    return result
+
+
+def refund_admin_markup(order_id, user_id=None):
+    rows = [[
         {"text": "✅ Повернення зроблено", "callback_data": f"refund_done:{order_id}"},
         {"text": "❌ Відхилити", "callback_data": f"refund_reject:{order_id}"},
-    ]]}
+    ]]
+    uid = _parse_int(user_id, 0) or 0
+    if uid > 0:
+        rows.append([{"text": "💬 Написати клієнту", "callback_data": f"msg_user:{uid}:{order_id}"}])
+    return {"inline_keyboard": rows}
 
 
 def normalize_card_number(raw):
@@ -1370,7 +1460,7 @@ def submit_refund_card(user_id, card_text, username=""):
         f"👤 {user_label} (ID: {uid})\n"
         f"💳 Картка:\n<code>{format_card_number(digits)}</code>"
     )
-    markup = refund_admin_markup(order_id)
+    markup = refund_admin_markup(order_id, uid)
     for admin_id in _admin_recipient_ids():
         send_telegram_message(admin_id, admin_text, reply_markup=markup, parse_mode="HTML")
     return {"ok": True, "order_id": order_id, "card_number": digits}

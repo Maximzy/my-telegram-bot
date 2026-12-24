@@ -3338,6 +3338,11 @@ async function loadAOrders() {
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
       </div>` : ''}
+      ${o.chat_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="toggleAdminMsgComposer('ord-${esc(o.id)}')">💬 Написати клієнту</button>
+      <div id="adminMsg-ord-${esc(o.id)}" style="display:none;margin-top:8px">
+        <textarea id="adminMsgText-ord-${esc(o.id)}" rows="3" placeholder="Текст для клієнта..." style="resize:vertical"></textarea>
+        <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${Number(o.chat_id)}, '${esc(o.id)}', 'ord-${esc(o.id)}')">📨 Надіслати</button>
+      </div>` : ''}
     </div>`).join('');
 }
 
@@ -4419,6 +4424,27 @@ async function submitRating() {
   ratingForTicketId = null;
 }
 
+function toggleAdminMsgComposer(key) {
+  const box = document.getElementById('adminMsg-' + key);
+  if (!box) return;
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+}
+
+async function sendAdminCustomerMessage(userId, orderId, key) {
+  const input = document.getElementById('adminMsgText-' + key);
+  const text = (input?.value || '').trim();
+  if (!userId) { toast('Немає Telegram ID клієнта', 'error'); return; }
+  if (!text) { toast('Текст повідомлення порожній', 'error'); return; }
+  const body = { user_id: userId, text };
+  if (orderId) body.order_id = orderId;
+  const r = await api('/api/admin/message-user', 'POST', body);
+  if (r.ok) {
+    toast('Повідомлення надіслано клієнту', 'success');
+    if (input) input.value = '';
+    toggleAdminMsgComposer(key);
+  } else toast(r.error || 'Помилка', 'error');
+}
+
 // ─── USER FULL PROFILE (ADMIN) ───────────────────────────────────────────────
 async function loadUserFull() {
   const q = (document.getElementById('userFullQ').value || '').trim();
@@ -4442,6 +4468,11 @@ async function loadUserFull() {
           ? `<button class="btn-ghost btn btn-sm" style="color:#6de06d;border-color:#6de06d" onclick="adminBanUser(${r.user_id},'unban')">✅ Розблокувати</button>`
           : `<button class="btn-ghost btn btn-sm" style="color:#e55;border-color:#e55" onclick="adminBanUser(${r.user_id},'ban')">🚫 Заблокувати</button>`}
         <button class="btn-ghost btn btn-sm" onclick="adminAdjPoints(${r.user_id})">🪙 Змінити бали</button>
+        <button class="btn-ghost btn btn-sm" onclick="toggleAdminMsgComposer('user-${r.user_id}')">💬 Написати клієнту</button>
+      </div>
+      <div id="adminMsg-user-${r.user_id}" style="display:none;margin-top:10px">
+        <textarea id="adminMsgText-user-${r.user_id}" rows="3" placeholder="Текст для клієнта без @username..." style="resize:vertical"></textarea>
+        <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${r.user_id}, '', 'user-${r.user_id}')">📨 Надіслати</button>
       </div>
     </div>
     ${orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${orders.length}):</div>

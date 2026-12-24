@@ -859,10 +859,13 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
         nick_line = f"\n🪪 Нік: {player_nick}" if player_nick else ""
         bank_line = f"\n🏦 Банк: {payment_bank}" if payment_bank else ""
         text = (f"💰 ОПЛАТА (Mini App)!\n{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}")
-        ok_btn = json.dumps({"inline_keyboard": [[
-            {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
-            {"text": "❌ Відхилити", "callback_data": f"no_{order_id}"}
-        ]]})
+        ok_btn = json.dumps({"inline_keyboard": [
+            [
+                {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
+                {"text": "❌ Відхилити", "callback_data": f"no_{order_id}"},
+            ],
+            [{"text": "💬 Написати клієнту", "callback_data": f"msg_user:{user_id}:{order_id}"}],
+        ]})
         params = urllib.parse.urlencode({"chat_id": MY_ID, "text": text, "reply_markup": ok_btn}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
         urllib.request.urlopen(req, timeout=5)
@@ -2936,6 +2939,23 @@ class PolicyHandler(BaseHTTPRequestHandler):
             result = growth_features.save_growth_settings(data if isinstance(data, dict) else {})
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
+        if path == "/api/admin/message-user":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            user_id = _parse_int(data.get("user_id"), 0) or 0
+            text = str(data.get("text", "") or "")
+            order_id = str(data.get("order_id", "") or "").strip()
+            if user_id <= 0:
+                _json_response(self, {"ok": False, "error": "Невірний user_id"}, 400); return
+            if not text.strip():
+                _json_response(self, {"ok": False, "error": "Текст повідомлення порожній"}, 400); return
+            if len(text.strip()) > 3500:
+                _json_response(self, {"ok": False, "error": "Текст повідомлення задовгий"}, 400); return
+            result = growth_features.message_customer(user_id, text, order_id or None)
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
         if path == "/api/verify-payment":
             order_id = str(data.get("order_id", "")).strip()
             if not order_id:
@@ -4172,6 +4192,21 @@ async def find_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     header = f"🔎 Знайдено: {len(orders)} замовлень\n\n" if len(orders) > 1 else "🔎 Замовлення:\n\n"
     await update.message.reply_text(header + "\n".join(lines))
 
+async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    if not is_admin(uid):
+        await update.message.reply_text("⛔ Тільки для адміна."); return
+    if not context.args or len(context.args) < 2:
+        await update.message.reply_text("Використання: /msg <user_id> <текст>"); return
+    target_id = _parse_int(context.args[0], 0) or 0
+    text = " ".join(context.args[1:]).strip()
+    result = growth_features.message_customer(target_id, text)
+    if result.get("ok"):
+        await update.message.reply_text(f"✅ Повідомлення надіслано клієнту {target_id}.")
+    else:
+        await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося надіслати'}")
+
+
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not is_admin(uid):
@@ -4234,6 +4269,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if not update.message.text: return
     text = update.message.text
+    if is_admin(uid) and growth_features.get_admin_message_awaiting(uid):
+        if text.strip() in ("❌ Скасувати", "/cancel"):
+            growth_features.cancel_admin_message(uid)
+            return
+        growth_features.submit_admin_message(uid, text)
+        return
     if growth_features.get_refund_awaiting(uid):
         if text.strip() in ("❌ Скасувати", "/cancel"):
             growth_features.cancel_refund_request(uid)
@@ -4745,6 +4786,21 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     data = q.data
 
+    if data.startswith("msg_user:"):
+        if not is_admin(q.from_user.id):
+            return
+        parts = data.split(":")
+        target_id = _parse_int(parts[1] if len(parts) > 1 else 0, 0) or 0
+        order_id = parts[2] if len(parts) > 2 else ""
+        growth_features.start_admin_message_prompt(q.from_user.id, target_id, order_id or None)
+        return
+
+    if data == "msg_cancel":
+        if not is_admin(q.from_user.id):
+            return
+        growth_features.cancel_admin_message(q.from_user.id)
+        return
+
     if data.startswith("refund_req:"):
         order_id = data.split(":", 1)[1]
         result = growth_features.start_refund_request(q.from_user.id, order_id)
@@ -5224,6 +5280,7 @@ def main():
     app.add_handler(CommandHandler("stats", stats_command))
     app.add_handler(CommandHandler("find", find_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
+    app.add_handler(CommandHandler("msg", msg_command))
     app.add_handler(CommandHandler("achievements", achievements_command))
     app.add_handler(CommandHandler("profile", profile_command))
     app.add_handler(CommandHandler("setprice", setprice_command))

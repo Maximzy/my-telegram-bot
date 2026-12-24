@@ -28,6 +28,8 @@ POINTS_USER = 880105
 DELAY_USER = 880106
 REFUND_USER = 880107
 OTHER_USER = 880108
+MSG_USER = 880109
+BLOCKED_MSG_USER = 880110
 OWNER_ID = 1440236609
 
 
@@ -87,6 +89,8 @@ class GrowthFeatureTests(unittest.TestCase):
 
         def fake_sender(chat_id, text, markup):
             cls.sent.append({"chat_id": chat_id, "text": text, "markup": markup})
+            if chat_id == BLOCKED_MSG_USER:
+                return False, "blocked", "bot was blocked"
             return True, "sent", ""
 
         def fake_currency():
@@ -388,6 +392,59 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertTrue(again.get("ok"))
         self.assertTrue(again.get("already"))
         self.assertFalse([item for item in self.sent if item["chat_id"] == REFUND_USER])
+
+    def test_admin_message_user_requires_token_and_sends_manager_button(self):
+        status, payload = _http_json(
+            f"{self.base}/api/admin/message-user",
+            method="POST",
+            body={"user_id": MSG_USER, "text": "Привіт"},
+        )
+        self.assertIn(status, (401, 403))
+        self.assertFalse(payload.get("ok"))
+        status, payload = _http_json(
+            f"{self.base}/api/admin/message-user",
+            method="POST",
+            body={"user_id": MSG_USER, "text": "Привіт"},
+            headers={"X-Admin-Token": "not-a-real-token"},
+        )
+        self.assertIn(status, (401, 403))
+        status, payload = self._admin(
+            "/api/admin/message-user",
+            method="POST",
+            body={"user_id": 0, "text": "Привіт"},
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(payload.get("ok"))
+        status, payload = self._admin(
+            "/api/admin/message-user",
+            method="POST",
+            body={"user_id": MSG_USER, "text": "   "},
+        )
+        self.assertEqual(status, 400)
+        self.sent.clear()
+        status, payload = self._admin(
+            "/api/admin/message-user",
+            method="POST",
+            body={"user_id": MSG_USER, "text": "Напиши менеджеру, будь ласка", "order_id": "MSGORD1"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        msgs = [item for item in self.sent if item["chat_id"] == MSG_USER]
+        self.assertEqual(len(msgs), 1, self.sent)
+        self.assertIn("📩 Повідомлення від менеджера Nezuko UC Shop:", msgs[0]["text"])
+        self.assertIn("Замовлення #MSGORD1", msgs[0]["text"])
+        self.assertIn("Напиши менеджеру, будь ласка", msgs[0]["text"])
+        buttons = [btn for row in (msgs[0].get("markup") or {}).get("inline_keyboard") or [] for btn in row]
+        self.assertTrue(any(btn.get("url") == "https://t.me/Manager_Nezuko" for btn in buttons), buttons)
+        self.assertTrue(any(btn.get("text") == "💬 Написати менеджеру" for btn in buttons), buttons)
+        status, payload = self._admin(
+            "/api/admin/message-user",
+            method="POST",
+            body={"user_id": BLOCKED_MSG_USER, "text": "Тест блокування"},
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(payload.get("ok"))
+        self.assertIn("заблокував", payload.get("error") or "")
 
     def test_growth_settings_require_admin(self):
         status, payload = _http_json(f"{self.base}/api/admin/growth-settings")
