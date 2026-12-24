@@ -4234,6 +4234,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if not update.message.text: return
     text = update.message.text
+    if growth_features.get_refund_awaiting(uid):
+        if text.strip() in ("❌ Скасувати", "/cancel"):
+            growth_features.cancel_refund_request(uid)
+            return
+        growth_features.submit_refund_card(uid, text, username=(update.effective_user.username or ""))
+        return
     state = user_states.get(uid)
     if state == "ADMIN_MODE" and is_admin(uid) and not _admin_session_valid(uid):
         _admin_logout(uid)
@@ -4739,6 +4745,42 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     data = q.data
 
+    if data.startswith("refund_req:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.start_refund_request(q.from_user.id, order_id)
+        if not result.get("ok"):
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося створити запит на повернення'}")
+            except Exception:
+                pass
+        return
+
+    if data == "refund_cancel":
+        growth_features.cancel_refund_request(q.from_user.id)
+        return
+
+    if data.startswith("refund_done:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.complete_refund(q.from_user.id, order_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
+        return
+
+    if data.startswith("refund_reject:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.reject_refund(q.from_user.id, order_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
+        return
+
     if data == "leave_review":
         user_states[q.from_user.id] = "WAIT_REVIEW"
         await context.bot.send_message(q.from_user.id, "✍️ Напишіть ваш відгук:")
@@ -5225,6 +5267,7 @@ def _configure_growth_features():
         conn=conn,
         all_packs=ALL_PACKS,
         get_effective_price=get_effective_price,
+        is_admin=is_admin,
     )
     growth_features.ensure_schema()
 

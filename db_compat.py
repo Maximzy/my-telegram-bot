@@ -23,6 +23,9 @@ _INSERT_OR_REPLACE_PKS = {
     'checkin_streaks': 'user_id',
     'referral_rewards': 'referred_id',
     'order_growth_rewards': 'order_id',
+    'order_delay_notices': 'order_id',
+    'refund_awaiting': 'user_id',
+    'refund_requests': 'order_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -48,6 +51,9 @@ _INSERT_OR_IGNORE_PKS = {
     'checkin_streaks': 'user_id',
     'referral_rewards': 'referred_id',
     'order_growth_rewards': 'order_id',
+    'order_delay_notices': 'order_id',
+    'refund_awaiting': 'user_id',
+    'refund_requests': 'order_id',
 }
 
 

@@ -1423,6 +1423,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <input type="number" id="gCartDelay" min="30" max="180">
           <label style="font-size:12px;color:var(--muted)">Пауза між нагадуваннями (год)</label>
           <input type="number" id="gCartCooldown" min="6">
+          <div class="divider"></div>
+          <div class="section-title">⏳ Авто-повідомлення про затримку замовлення</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gDelayEnabled"> <span>Надсилати заспокійливе повідомлення, якщо замовлення довго очікує</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Затримка перед повідомленням (хв, 1–120)</label>
+          <input type="number" id="gDelayMin" min="1" max="120">
+          <label style="font-size:12px;color:var(--muted)">Текст повідомлення. Можна використати {order_id}</label>
+          <textarea id="gDelayText" rows="4" style="resize:vertical"></textarea>
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
         </div>
       </div>
@@ -3968,6 +3977,11 @@ async function loadGrowthSettings() {
   set('gCheckinMin', s.checkin_min_order);
   set('gCartDelay', s.abandoned_cart_delay_min);
   set('gCartCooldown', s.abandoned_cart_cooldown_hours);
+  const delayEnabled = document.getElementById('gDelayEnabled');
+  if (delayEnabled) delayEnabled.checked = !!Number(s.order_delay_notice_enabled);
+  set('gDelayMin', s.order_delay_notice_min);
+  const delayText = document.getElementById('gDelayText');
+  if (delayText) delayText.value = s.order_delay_notice_text || '';
 }
 
 async function saveGrowthSettings() {
@@ -3982,6 +3996,9 @@ async function saveGrowthSettings() {
     checkin_min_order: num('gCheckinMin'),
     abandoned_cart_delay_min: num('gCartDelay'),
     abandoned_cart_cooldown_hours: num('gCartCooldown'),
+    order_delay_notice_enabled: !!document.getElementById('gDelayEnabled')?.checked,
+    order_delay_notice_min: num('gDelayMin'),
+    order_delay_notice_text: (document.getElementById('gDelayText')?.value || '').trim(),
   });
   if (r.ok) toast('Налаштування росту збережено', 'success');
   else toast(r.error || 'Помилка', 'error');

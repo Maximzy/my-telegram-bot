@@ -25,6 +25,10 @@ REFERRER = 880102
 CART_USER = 880103
 CHECKIN_USER = 880104
 POINTS_USER = 880105
+DELAY_USER = 880106
+REFUND_USER = 880107
+OTHER_USER = 880108
+OWNER_ID = 1440236609
 
 
 def _signed_init_data(user_id: int) -> str:
@@ -241,6 +245,149 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertEqual(len(discounts), 1)
         again = self.growth.award_referral_for_paid_order(BUYER, order_id="REFPAID1")
         self.assertFalse(again)
+
+    def test_order_delay_notice_sends_once_for_old_pending_orders(self):
+        self.growth.ensure_schema()
+        self.growth.save_growth_settings({
+            "order_delay_notice_enabled": True,
+            "order_delay_notice_min": 5,
+            "order_delay_notice_text": self.growth.DEFAULT_ORDER_DELAY_NOTICE,
+        })
+        old = (datetime.now() - timedelta(minutes=6)).strftime("%Y-%m-%d %H:%M:%S")
+        young = (datetime.now() - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+        for oid in ("DELAYOLD1", "DELAYNEW1", "DELAYDONE1", "DELAYCAN1"):
+            self.main.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+            self.main.db_exec("DELETE FROM order_delay_notices WHERE order_id=?", (oid,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("DELAYOLD1", "delayuser", "60 UC", "pending", DELAY_USER, "51238801", old, "40"),
+        )
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("DELAYNEW1", "delayuser", "60 UC", "pending", DELAY_USER, "51238802", young, "40"),
+        )
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("DELAYDONE1", "delayuser", "60 UC", "done", DELAY_USER, "51238803", old, "40"),
+        )
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("DELAYCAN1", "delayuser", "60 UC", "canceled", DELAY_USER, "51238804", old, "40"),
+        )
+        self.sent.clear()
+        first = self.growth.notify_delayed_orders()
+        self.assertTrue(first.get("ok"), first)
+        delay_msgs = [item for item in self.sent if item["chat_id"] == DELAY_USER]
+        self.assertEqual(len(delay_msgs), 1, delay_msgs)
+        self.assertIn("DELAYOLD1", delay_msgs[0]["text"])
+        self.assertNotIn("DELAYNEW1", delay_msgs[0]["text"])
+        markup = delay_msgs[0].get("markup") or {}
+        buttons = [btn.get("callback_data") for row in markup.get("inline_keyboard") or [] for btn in row]
+        self.assertIn("refund_req:DELAYOLD1", buttons)
+        self.sent.clear()
+        second = self.growth.notify_delayed_orders()
+        self.assertTrue(second.get("ok"), second)
+        self.assertEqual(second.get("sent"), 0)
+        self.assertFalse([item for item in self.sent if item["chat_id"] == DELAY_USER])
+        notices = self.main.db_query("SELECT order_id FROM order_delay_notices WHERE user_id=?", (DELAY_USER,))
+        notice_ids = {row[0] for row in notices}
+        self.assertIn("DELAYOLD1", notice_ids)
+        self.assertNotIn("DELAYNEW1", notice_ids)
+        self.assertNotIn("DELAYDONE1", notice_ids)
+        self.assertNotIn("DELAYCAN1", notice_ids)
+
+    def test_order_delay_settings_validation_and_persistence(self):
+        bad_delay = self.growth.save_growth_settings({"order_delay_notice_min": 0})
+        self.assertFalse(bad_delay.get("ok"))
+        bad_high = self.growth.save_growth_settings({"order_delay_notice_min": 121})
+        self.assertFalse(bad_high.get("ok"))
+        bad_text = self.growth.save_growth_settings({"order_delay_notice_text": "   "})
+        self.assertFalse(bad_text.get("ok"))
+        custom = "Замовлення {order_id} ще в роботі, трохи зачекай 🌸"
+        saved = self.growth.save_growth_settings({
+            "order_delay_notice_enabled": False,
+            "order_delay_notice_min": 12,
+            "order_delay_notice_text": custom,
+        })
+        self.assertTrue(saved.get("ok"), saved)
+        settings = saved.get("settings") or {}
+        self.assertEqual(settings.get("order_delay_notice_enabled"), 0)
+        self.assertEqual(settings.get("order_delay_notice_min"), 12)
+        self.assertEqual(settings.get("order_delay_notice_text"), custom)
+        status, payload = self._admin(
+            "/api/admin/growth-settings",
+            method="POST",
+            body={
+                "order_delay_notice_enabled": True,
+                "order_delay_notice_min": 5,
+                "order_delay_notice_text": self.growth.DEFAULT_ORDER_DELAY_NOTICE,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(payload["settings"]["order_delay_notice_enabled"], 1)
+        self.assertEqual(payload["settings"]["order_delay_notice_min"], 5)
+        self.growth.save_growth_settings({"order_delay_notice_enabled": False})
+        skipped = self.growth.notify_delayed_orders()
+        self.assertTrue(skipped.get("disabled"))
+        self.growth.save_growth_settings({"order_delay_notice_enabled": True})
+
+    def test_refund_request_card_validation_and_admin_completion(self):
+        self.growth.ensure_schema()
+        old = (datetime.now() - timedelta(minutes=6)).strftime("%Y-%m-%d %H:%M:%S")
+        for oid in ("REFUND1", "REFUNDDONE"):
+            self.main.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+            self.main.db_exec("DELETE FROM refund_requests WHERE order_id=?", (oid,))
+        self.main.db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (REFUND_USER,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("REFUND1", "refunduser", "60 UC", "pending", REFUND_USER, "51237701", old, "40"),
+        )
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("REFUNDDONE", "refunduser", "60 UC", "done", REFUND_USER, "51237702", old, "40"),
+        )
+        stolen = self.growth.start_refund_request(OTHER_USER, "REFUND1")
+        self.assertFalse(stolen.get("ok"))
+        done_order = self.growth.start_refund_request(REFUND_USER, "REFUNDDONE")
+        self.assertFalse(done_order.get("ok"))
+        self.sent.clear()
+        started = self.growth.start_refund_request(REFUND_USER, "REFUND1")
+        self.assertTrue(started.get("ok"), started)
+        self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUND1")
+        bad = self.growth.submit_refund_card(REFUND_USER, "1234 5678", username="refunduser")
+        self.assertFalse(bad.get("ok"))
+        self.assertTrue(bad.get("retry"))
+        self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUND1")
+        self.sent.clear()
+        submitted = self.growth.submit_refund_card(REFUND_USER, "1234-5678-9012-3456", username="refunduser")
+        self.assertTrue(submitted.get("ok"), submitted)
+        self.assertIsNone(self.growth.get_refund_awaiting(REFUND_USER))
+        row = self.main.db_query_one("SELECT status, card_number FROM refund_requests WHERE order_id=?", ("REFUND1",))
+        self.assertEqual(row[0], "pending")
+        self.assertEqual(row[1], "1234567890123456")
+        admin_msgs = [item for item in self.sent if item["chat_id"] == OWNER_ID]
+        self.assertTrue(admin_msgs, self.sent)
+        self.assertIn("<code>1234 5678 9012 3456</code>", admin_msgs[0]["text"])
+        forbidden = self.growth.complete_refund(OTHER_USER, "REFUND1")
+        self.assertFalse(forbidden.get("ok"))
+        self.assertTrue(forbidden.get("forbidden"))
+        self.sent.clear()
+        done = self.growth.complete_refund(OWNER_ID, "REFUND1")
+        self.assertTrue(done.get("ok"), done)
+        self.assertFalse(done.get("already"))
+        order = self.main.db_query_one("SELECT status FROM orders WHERE id=?", ("REFUND1",))
+        self.assertEqual(order[0], "refunded")
+        req = self.main.db_query_one("SELECT status FROM refund_requests WHERE order_id=?", ("REFUND1",))
+        self.assertEqual(req[0], "done")
+        customer_msgs = [item for item in self.sent if item["chat_id"] == REFUND_USER]
+        self.assertEqual(len(customer_msgs), 1)
+        self.assertIn("REFUND1", customer_msgs[0]["text"])
+        self.sent.clear()
+        again = self.growth.complete_refund(OWNER_ID, "REFUND1")
+        self.assertTrue(again.get("ok"))
+        self.assertTrue(again.get("already"))
+        self.assertFalse([item for item in self.sent if item["chat_id"] == REFUND_USER])
 
     def test_growth_settings_require_admin(self):
         status, payload = _http_json(f"{self.base}/api/admin/growth-settings")

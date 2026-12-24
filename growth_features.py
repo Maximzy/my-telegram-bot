@@ -20,6 +20,11 @@ MONOBANK_CURRENCY_URL = "https://api.monobank.ua/bank/currency"
 USD_ISO = 840
 UAH_ISO = 980
 RATE_CACHE_SECONDS = 3600
+DEFAULT_ORDER_DELAY_NOTICE = (
+    "⏳ Твоє замовлення #{order_id} вже прийнято! Адмін зараз трохи зайнятий або може спати, "
+    "тому видача займе трохи більше часу. Не хвилюйся — усе обов'язково виконаємо найближчим часом 🌸"
+)
+WAITING_ADMIN_STATUSES = ("pending",)
 
 PUSH_PRESETS = [
     {
@@ -251,6 +256,26 @@ def ensure_schema():
             referral_awarded INTEGER DEFAULT 0,
             processed_at TEXT
         )""",
+        """CREATE TABLE IF NOT EXISTS order_delay_notices (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            sent_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS refund_awaiting (
+            user_id INTEGER PRIMARY KEY,
+            order_id TEXT,
+            created_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS refund_requests (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            username TEXT,
+            card_number TEXT,
+            status TEXT,
+            created_at TEXT,
+            resolved_at TEXT,
+            resolved_by INTEGER
+        )""",
     ]
     for sql in statements:
         try:
@@ -358,15 +383,17 @@ def classify_tg_error(exc):
     return "failed", 0
 
 
-def send_telegram_message(chat_id, text, attach_shop_button=False, timeout=8):
+def send_telegram_message(chat_id, text, attach_shop_button=False, timeout=8, reply_markup=None, parse_mode=None):
     token = _ctx.get("bot_token") or ""
     sender = _ctx.get("telegram_sender")
-    markup = shop_button_markup() if attach_shop_button else None
+    markup = reply_markup if reply_markup is not None else (shop_button_markup() if attach_shop_button else None)
     if sender:
         return sender(chat_id, text, markup)
     if not token:
         return False, "failed", "missing token"
     payload = {"chat_id": chat_id, "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
     if markup:
         payload["reply_markup"] = json.dumps(markup, ensure_ascii=False)
     data = urllib.parse.urlencode(payload).encode()
@@ -764,6 +791,9 @@ def growth_public_settings():
         "checkin_min_order": _parse_int(_get_setting("checkin_min_order", "100"), 100) or 100,
         "abandoned_cart_delay_min": _parse_int(_get_setting("abandoned_cart_delay_min", "45"), 45) or 45,
         "abandoned_cart_cooldown_hours": _parse_int(_get_setting("abandoned_cart_cooldown_hours", "24"), 24) or 24,
+        "order_delay_notice_enabled": 1 if _get_setting("order_delay_notice_enabled", "1") != "0" else 0,
+        "order_delay_notice_min": _parse_int(_get_setting("order_delay_notice_min", "5"), 5) or 5,
+        "order_delay_notice_text": _get_setting("order_delay_notice_text", DEFAULT_ORDER_DELAY_NOTICE) or DEFAULT_ORDER_DELAY_NOTICE,
     }
 
 
@@ -778,6 +808,7 @@ def save_growth_settings(data):
         "checkin_min_order": (1, 100000),
         "abandoned_cart_delay_min": (30, 180),
         "abandoned_cart_cooldown_hours": (6, 168),
+        "order_delay_notice_min": (1, 120),
     }
     for key, (lo, hi) in mapping.items():
         if key not in data:
@@ -786,6 +817,18 @@ def save_growth_settings(data):
         if val is None or val < lo or val > hi:
             return {"ok": False, "error": f"Невірне значення: {key}"}
         _set_setting(key, str(val))
+    if "order_delay_notice_enabled" in data:
+        enabled = data.get("order_delay_notice_enabled")
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        _set_setting("order_delay_notice_enabled", "1" if enabled else "0")
+    if "order_delay_notice_text" in data:
+        text = str(data.get("order_delay_notice_text") or "").strip()
+        if not text:
+            return {"ok": False, "error": "Текст повідомлення про затримку порожній"}
+        if len(text) > 1000:
+            return {"ok": False, "error": "Текст повідомлення про затримку задовгий"}
+        _set_setting("order_delay_notice_text", text)
     return {"ok": True, "settings": growth_public_settings()}
 
 
@@ -1131,12 +1174,272 @@ def remind_abandoned_carts(now=None):
     return {"ok": True, "reminded": reminded, "skipped": skipped}
 
 
+def _format_delay_notice(template, order_id):
+    text = (template or DEFAULT_ORDER_DELAY_NOTICE).replace("{order_id}", str(order_id))
+    return text
+
+
+def notify_delayed_orders(now=None):
+    """Send one reassurance message for pending orders waiting on admin fulfillment."""
+    settings = growth_public_settings()
+    if not settings.get("order_delay_notice_enabled"):
+        return {"ok": True, "sent": 0, "skipped": 0, "disabled": True}
+    delay_min = settings.get("order_delay_notice_min") or 5
+    template = settings.get("order_delay_notice_text") or DEFAULT_ORDER_DELAY_NOTICE
+    now = now or datetime.now()
+    placeholders = ",".join(["?"] * len(WAITING_ADMIN_STATUSES))
+    try:
+        rows = _db_query(
+            f"SELECT id, chat_id, status, created_at FROM orders WHERE status IN ({placeholders})",
+            WAITING_ADMIN_STATUSES,
+        )
+    except Exception as exc:
+        logging.warning(f"order delay scan failed: {exc}")
+        return {"ok": False, "sent": 0, "error": str(exc)}
+    sent = 0
+    skipped = 0
+    for order_id, chat_id, status, created_at in rows:
+        uid = _parse_int(chat_id, 0) or 0
+        if not order_id or uid <= 0:
+            skipped += 1
+            continue
+        created_dt = _parse_dt(created_at)
+        if not created_dt:
+            skipped += 1
+            continue
+        age_min = (now - created_dt).total_seconds() / 60.0
+        if age_min < delay_min:
+            skipped += 1
+            continue
+        already = _db_query_one("SELECT order_id FROM order_delay_notices WHERE order_id=?", (order_id,))
+        if already:
+            skipped += 1
+            continue
+        try:
+            cur = _db_exec(
+                "INSERT OR IGNORE INTO order_delay_notices (order_id, user_id, sent_at) VALUES (?,?,?)",
+                (str(order_id), uid, now.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            if getattr(cur, "rowcount", 1) == 0:
+                skipped += 1
+                continue
+        except Exception:
+            skipped += 1
+            continue
+        text = _format_delay_notice(template, order_id)
+        ok, _kind, _detail = send_telegram_message(
+            uid, text, attach_shop_button=False, reply_markup=refund_request_markup(order_id)
+        )
+        if ok:
+            sent += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "skipped": skipped}
+
+
+def refund_request_markup(order_id):
+    return {"inline_keyboard": [[{"text": "💸 Повернути гроші", "callback_data": f"refund_req:{order_id}"}]]}
+
+
+def refund_cancel_markup():
+    return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "refund_cancel"}]]}
+
+
+def refund_admin_markup(order_id):
+    return {"inline_keyboard": [[
+        {"text": "✅ Повернення зроблено", "callback_data": f"refund_done:{order_id}"},
+        {"text": "❌ Відхилити", "callback_data": f"refund_reject:{order_id}"},
+    ]]}
+
+
+def normalize_card_number(raw):
+    return "".join(ch for ch in str(raw or "") if ch.isdigit())
+
+
+def validate_card_number(raw):
+    digits = normalize_card_number(raw)
+    return len(digits) == 16, digits
+
+
+def format_card_number(digits):
+    digits = normalize_card_number(digits)
+    return " ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+
+
+def _order_row(order_id):
+    return _db_query_one(
+        "SELECT id, chat_id, pack, status, amount, user FROM orders WHERE id=?",
+        (order_id,),
+    )
+
+
+def start_refund_request(user_id, order_id):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    if uid <= 0 or not order_id:
+        return {"ok": False, "error": "Невірні дані замовлення"}
+    row = _order_row(order_id)
+    if not row:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    _oid, chat_id, pack, status, amount, username = row
+    if int(chat_id or 0) != uid:
+        return {"ok": False, "error": "Це замовлення належить іншому користувачу"}
+    if status != "pending":
+        return {"ok": False, "error": "Повернення доступне лише для замовлень, які ще очікують видачі"}
+    existing = _db_query_one("SELECT status FROM refund_requests WHERE order_id=?", (order_id,))
+    if existing and existing[0] in ("pending", "done"):
+        return {"ok": False, "error": "Запит на повернення вже надіслано"}
+    _db_exec(
+        "INSERT OR REPLACE INTO refund_awaiting (user_id, order_id, created_at) VALUES (?,?,?)",
+        (uid, order_id, _now()),
+    )
+    prompt = (
+        f"💸 Повернення за замовлення #{order_id}\n\n"
+        "Надішли в чат лише 16-значний номер картки, на яку потрібно повернути гроші.\n"
+        "Не надсилай CVV і термін дії — лише номер картки.\n\n"
+        "Якщо передумав, натисни «❌ Скасувати»."
+    )
+    send_telegram_message(uid, prompt, reply_markup=refund_cancel_markup())
+    return {"ok": True, "order_id": order_id, "pack": pack, "amount": amount, "message": prompt}
+
+
+def cancel_refund_request(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+    send_telegram_message(uid, "❌ Запит на повернення скасовано. Замовлення лишається в роботі 🌸")
+    return {"ok": True}
+
+
+def get_refund_awaiting(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    row = _db_query_one("SELECT order_id FROM refund_awaiting WHERE user_id=?", (uid,))
+    return row[0] if row else None
+
+
+def _admin_recipient_ids():
+    ids = set()
+    owner = _owner_id()
+    if owner:
+        ids.add(owner)
+    try:
+        for row in _db_query("SELECT id FROM admins"):
+            aid = _parse_int(row[0], 0) or 0
+            if aid:
+                ids.add(aid)
+    except Exception:
+        pass
+    return ids
+
+
+def submit_refund_card(user_id, card_text, username=""):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = get_refund_awaiting(uid)
+    if not order_id:
+        return {"ok": False, "error": "Немає активного запиту на повернення"}
+    ok, digits = validate_card_number(card_text)
+    if not ok:
+        send_telegram_message(
+            uid,
+            "❌ Потрібен лише 16-значний номер картки. Можна з пробілами або дефісами.\n"
+            "Спробуй ще раз або натисни «❌ Скасувати».",
+            reply_markup=refund_cancel_markup(),
+        )
+        return {"ok": False, "error": "invalid_card", "retry": True}
+    row = _order_row(order_id)
+    if not row or row[3] != "pending" or int(row[1] or 0) != uid:
+        _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+        return {"ok": False, "error": "Замовлення вже не очікує видачі"}
+    _oid, chat_id, pack, status, amount, order_user = row
+    uname = (username or order_user or "").lstrip("@")
+    existing = _db_query_one("SELECT status FROM refund_requests WHERE order_id=?", (order_id,))
+    if existing and existing[0] == "done":
+        _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+        return {"ok": False, "error": "Повернення вже виконано"}
+    _db_exec(
+        "INSERT OR REPLACE INTO refund_requests (order_id, user_id, username, card_number, status, created_at, resolved_at, resolved_by) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (order_id, uid, uname, digits, "pending", _now(), "", 0),
+    )
+    _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+    send_telegram_message(uid, f"✅ Запит на повернення за замовлення #{order_id} надіслано адміну. Очікуй підтвердження 🌸")
+    user_label = f"@{uname}" if uname else str(uid)
+    admin_text = (
+        f"💸 ЗАПИТ НА ПОВЕРНЕННЯ\n"
+        f"🆔 #{order_id}\n"
+        f"📦 {pack}\n"
+        f"💵 {amount} грн\n"
+        f"👤 {user_label} (ID: {uid})\n"
+        f"💳 Картка:\n<code>{format_card_number(digits)}</code>"
+    )
+    markup = refund_admin_markup(order_id)
+    for admin_id in _admin_recipient_ids():
+        send_telegram_message(admin_id, admin_text, reply_markup=markup, parse_mode="HTML")
+    return {"ok": True, "order_id": order_id, "card_number": digits}
+
+
+def _caller_is_admin(admin_id):
+    fn = _ctx.get("is_admin")
+    if fn:
+        return bool(fn(admin_id))
+    if int(admin_id or 0) == _owner_id():
+        return True
+    row = _db_query_one("SELECT id FROM admins WHERE id=?", (admin_id,))
+    return bool(row)
+
+
+def complete_refund(admin_id, order_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    order_id = str(order_id or "").strip()
+    req = _db_query_one(
+        "SELECT user_id, status FROM refund_requests WHERE order_id=?",
+        (order_id,),
+    )
+    if not req:
+        return {"ok": False, "error": "Запит на повернення не знайдено"}
+    user_id, status = req
+    if status == "done":
+        return {"ok": True, "already": True, "message": "✅ Повернення виконано"}
+    if status == "rejected":
+        return {"ok": False, "error": "Запит уже відхилено"}
+    _db_exec(
+        "UPDATE refund_requests SET status='done', resolved_at=?, resolved_by=? WHERE order_id=? AND status='pending'",
+        (_now(), int(admin_id or 0), order_id),
+    )
+    _db_exec("UPDATE orders SET status='refunded' WHERE id=? AND status='pending'", (order_id,))
+    send_telegram_message(user_id, f"✅ Повернення коштів за замовлення #{order_id} виконано!")
+    return {"ok": True, "already": False, "message": "✅ Повернення виконано"}
+
+
+def reject_refund(admin_id, order_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    order_id = str(order_id or "").strip()
+    req = _db_query_one("SELECT user_id, status FROM refund_requests WHERE order_id=?", (order_id,))
+    if not req:
+        return {"ok": False, "error": "Запит на повернення не знайдено"}
+    user_id, status = req
+    if status == "rejected":
+        return {"ok": True, "already": True, "message": "❌ Запит на повернення відхилено"}
+    if status == "done":
+        return {"ok": False, "error": "Повернення вже виконано"}
+    _db_exec(
+        "UPDATE refund_requests SET status='rejected', resolved_at=?, resolved_by=? WHERE order_id=? AND status='pending'",
+        (_now(), int(admin_id or 0), order_id),
+    )
+    send_telegram_message(user_id, f"❌ Запит на повернення за замовлення #{order_id} відхилено. Якщо є питання — напиши в підтримку.")
+    return {"ok": True, "already": False, "message": "❌ Запит на повернення відхилено"}
+
+
 def _growth_worker_loop():
     while True:
         try:
             remind_abandoned_carts()
         except Exception as exc:
             logging.warning(f"abandoned cart worker: {exc}")
+        try:
+            notify_delayed_orders()
+        except Exception as exc:
+            logging.warning(f"order delay worker: {exc}")
         try:
             scan_completed_orders_for_rewards()
         except Exception as exc:
@@ -1146,7 +1449,7 @@ def _growth_worker_loop():
                 fetch_monobank_usd_uah()
         except Exception as exc:
             logging.warning(f"rate refresh worker: {exc}")
-        time.sleep(300)
+        time.sleep(60)
 
 
 def start_background_jobs():
@@ -1162,6 +1465,7 @@ def start_background_jobs():
 async def job_queue_tick(context=None):
     try:
         remind_abandoned_carts()
+        notify_delayed_orders()
         scan_completed_orders_for_rewards()
         if auto_pricing_enabled():
             fetch_monobank_usd_uah()
