@@ -288,6 +288,121 @@ class PgConnectionWrapper:
         return getattr(self._conn, name)
 
 
+_PG_POOL = None
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOL_FAILED = False
+PG_POOL_MINCONN = 1
+PG_POOL_MAXCONN = 6
+
+
+def get_pg_pool():
+    """Return a process-wide ThreadedConnectionPool, or None if pooling is unavailable."""
+    global _PG_POOL, _PG_POOL_FAILED
+    if not USE_POSTGRES or _PG_POOL_FAILED:
+        return None
+    if _PG_POOL is not None:
+        return _PG_POOL
+    with _PG_POOL_LOCK:
+        if _PG_POOL is not None:
+            return _PG_POOL
+        if _PG_POOL_FAILED:
+            return None
+        try:
+            from psycopg2.pool import ThreadedConnectionPool
+            _PG_POOL = ThreadedConnectionPool(PG_POOL_MINCONN, PG_POOL_MAXCONN, DATABASE_URL)
+            logging.info(
+                "db_compat: PostgreSQL pool ready (minconn=%s, maxconn=%s)",
+                PG_POOL_MINCONN,
+                PG_POOL_MAXCONN,
+            )
+            return _PG_POOL
+        except Exception as exc:
+            _PG_POOL_FAILED = True
+            logging.warning("db_compat: PostgreSQL pool init failed, using single connection: %s", exc)
+            return None
+
+
+def _pg_connection_broken(pg_conn):
+    try:
+        return pg_conn is None or bool(getattr(pg_conn, "closed", 0))
+    except Exception:
+        return True
+
+
+def borrow_pg_connection():
+    """
+    Borrow a pooled PostgreSQL connection.
+    Returns (wrapper, borrowed) where borrowed is True when the caller must return it.
+    Returns (None, False) when pooling is unavailable.
+    """
+    pool = get_pg_pool()
+    if pool is None:
+        return None, False
+    raw = None
+    try:
+        raw = pool.getconn()
+        if _pg_connection_broken(raw):
+            try:
+                pool.putconn(raw, close=True)
+            except Exception:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+            raw = pool.getconn()
+        raw.autocommit = False
+        return PgConnectionWrapper(raw), True
+    except Exception as exc:
+        logging.warning("db_compat: pool borrow failed: %s", exc)
+        if raw is not None:
+            try:
+                pool.putconn(raw, close=True)
+            except Exception:
+                pass
+        return None, False
+
+
+def return_pg_connection(wrapper, close=False):
+    """Return a borrowed PostgreSQL connection to the pool."""
+    if wrapper is None:
+        return
+    pool = get_pg_pool()
+    raw = getattr(wrapper, "_conn", wrapper)
+    if pool is None:
+        if close:
+            try:
+                raw.close()
+            except Exception:
+                pass
+        return
+    try:
+        pool.putconn(raw, close=bool(close or _pg_connection_broken(raw)))
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+
+
+def is_pg_disconnect_error(exc):
+    """True when a PostgreSQL error likely means the connection should be discarded."""
+    name = type(exc).__name__
+    if name in ("OperationalError", "InterfaceError"):
+        return True
+    msg = str(exc).lower()
+    needles = (
+        "connection already closed",
+        "connection not open",
+        "server closed the connection",
+        "terminating connection",
+        "could not connect",
+        "connection timed out",
+        "ssl connection has been closed",
+        "broken pipe",
+    )
+    return any(n in msg for n in needles)
+
+
 def get_connection():
     """
     Create database connection based on environment.

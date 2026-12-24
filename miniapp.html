@@ -1719,11 +1719,18 @@ let curTgCat = null, curTgPack = null, tgStarsAmount = 0;
 let tgStarsRate = 0.81, tgShopTag = '', tgPremiumPacks = [];
 let mixExtra = [], mixFinalPack = '', mixFinalAmount = 0, mixCounts = {}, _mixUcPacks = [];
 let userBonuses = [];
+let bonusesFetchedAt = 0;
+let pricesFetchedAt = 0;
+const PRICES_LS_KEY = 'nezuko_miniapp_prices';
+const PRICES_FRESH_MS = 30000;
+const BONUSES_FRESH_MS = 30000;
 
-async function loadUserBonuses() {
+async function loadUserBonuses(force=false) {
   if (!uid) return;
+  if (!force && bonusesFetchedAt && (Date.now() - bonusesFetchedAt) < BONUSES_FRESH_MS) return;
   const r = await api('/api/bonuses?user_id=' + uid);
   userBonuses = r.bonuses || [];
+  bonusesFetchedAt = Date.now();
 }
 
 function getPackDiscount(packName, bonuses) {
@@ -2074,16 +2081,60 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
 });
 
 // ─── PRICES ──────────────────────────────────────────────────────────────────
+function applySaleBanner(sale) {
+  const banner = document.getElementById('saleBanner');
+  if (!banner) return;
+  if (sale) {
+    const cats = (sale.categories || []).join(', ');
+    const exp = sale.expires ? ` · до ${sale.expires}` : '';
+    document.getElementById('saleBannerText').textContent = `🎉 ${sale.name} — -${sale.pct}%`;
+    document.getElementById('saleBannerSub').textContent = `Категорії: ${cats}${exp}`;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+function applyPricesPayload(r) {
+  if (!r || !r.ok) return false;
+  prices = r.prices || {};
+  pricesFetchedAt = Date.now();
+  applySaleBanner(r.sale);
+  try {
+    localStorage.setItem(PRICES_LS_KEY, JSON.stringify({ prices: r.prices, sale: r.sale || null, at: pricesFetchedAt }));
+  } catch (e) {}
+  return true;
+}
+
+function loadPricesFromStorage() {
+  try {
+    const raw = localStorage.getItem(PRICES_LS_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (!data || !data.prices) return false;
+    prices = data.prices;
+    applySaleBanner(data.sale);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function refreshPrices(force=false) {
+  if (!force && pricesFetchedAt && (Date.now() - pricesFetchedAt) < PRICES_FRESH_MS && Object.keys(prices).length) {
+    return Promise.resolve({ ok: true, prices, sale: null, cached: true });
+  }
+  return api('/api/prices').then(r => {
+    applyPricesPayload(r);
+    return r;
+  });
+}
+
+if (loadPricesFromStorage()) {
+  renderPopular();
+}
 api('/api/prices').then(r => {
-  if (r.ok) {
-    prices = r.prices;
-    if (r.sale) {
-      const cats = (r.sale.categories || []).join(', ');
-      const exp = r.sale.expires ? ` · до ${r.sale.expires}` : '';
-      document.getElementById('saleBannerText').textContent = `🎉 ${r.sale.name} — -${r.sale.pct}%`;
-      document.getElementById('saleBannerSub').textContent = `Категорії: ${cats}${exp}`;
-      document.getElementById('saleBanner').style.display = 'block';
-    }
+  if (applyPricesPayload(r)) {
     if (uid) loadUserBonuses().then(renderPopular);
     else renderPopular();
   }
@@ -2134,12 +2185,7 @@ const CAT_LABEL = {
   rise: '<img src="/crate_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Набори Підйом'
 };
 
-async function showPacks(cat) {
-  curCat = cat;
-  if (uid) {
-    await loadUserBonuses();
-    await loadPriceAlerts();
-  }
+function renderPackList(cat) {
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
   document.getElementById('packTitle').innerHTML = CAT_LABEL[cat];
   const riseNote = cat === 'rise'
@@ -2177,6 +2223,20 @@ async function showPacks(cat) {
   document.getElementById('shopSubCats').style.display = 'none';
   showWithAnim(document.getElementById('shopPacks'));
   refreshCatalogUx(isUcCat);
+}
+
+async function showPacks(cat) {
+  curCat = cat;
+  renderPackList(cat);
+  if (!uid) return;
+  const jobs = [];
+  if (!bonusesFetchedAt || (Date.now() - bonusesFetchedAt) >= BONUSES_FRESH_MS) {
+    jobs.push(loadUserBonuses(true));
+  }
+  jobs.push(loadPriceAlerts());
+  Promise.all(jobs).then(() => {
+    if (curCat === cat) renderPackList(cat);
+  }).catch(() => {});
 }
 
 let curGroup = '';
@@ -2608,7 +2668,11 @@ function resetShop() {
   curPack = null; curCat = null;
   curTgCat = null; curTgPack = null; tgStarsAmount = 0;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
-  api('/api/prices').then(r => { if (r.ok) { prices = r.prices; renderPopular(); } });
+  if (pricesFetchedAt && (Date.now() - pricesFetchedAt) < PRICES_FRESH_MS && Object.keys(prices).length) {
+    renderPopular();
+  } else {
+    refreshPrices(true).then(r => { if (r && r.ok) renderPopular(); });
+  }
 }
 
 // ─── TG STARS / PREMIUM ──────────────────────────────────────────────────────
@@ -3304,13 +3368,11 @@ async function loadReferral() {
   const botName = 'Nezuko_UCShopbot';
   const link = `https://t.me/${botName}?start=ref_${uid}`;
   document.getElementById('refLinkEl').textContent = link;
-  const settingsR = await api('/api/growth-settings');
-  const s = settingsR.settings || {};
   const r = await api('/api/referral-stats?user_id=' + uid);
-  const maxOrders = r.max_orders ?? s.referral_max_orders ?? 5;
-  const marginPct = r.margin_pct ?? s.referral_margin_pct ?? 10;
-  const maxUah = r.max_uah ?? s.referral_max_uah ?? 50;
-  const minWithdraw = r.min_withdraw_uah ?? s.referral_min_withdraw_uah ?? 50;
+  const maxOrders = r.max_orders ?? 5;
+  const marginPct = r.margin_pct ?? 10;
+  const maxUah = r.max_uah ?? 50;
+  const minWithdraw = r.min_withdraw_uah ?? 50;
   const rules = document.getElementById('refRules');
   if (rules) {
     rules.textContent = `Запроси друга за своїм посиланням. З перших ${maxOrders} оплачених замовлень друга ти отримуєш ${marginPct}% від маржі в гривнях (до ${maxUah} грн з одного друга). Вивід на картку від ${minWithdraw} грн.`;
@@ -3714,7 +3776,12 @@ async function loadProfile() {
   document.getElementById('pId').textContent = uid ? 'Telegram ID: ' + uid : '—';
   if (!uid) return;
   try {
-    const r = await api('/api/profile?user_id=' + uid);
+    const achEl = document.getElementById('achGrid');
+    if (achEl) achEl.innerHTML = '<div style="grid-column:1/-1" class="empty"><div class="spinner"></div></div>';
+    const [r, achR] = await Promise.all([
+      api('/api/profile?user_id=' + uid),
+      api('/api/achievements?user_id=' + uid),
+    ]);
     if (r.ok) {
       document.getElementById('pPoints').textContent = r.points || 0;
       document.getElementById('pAchs').textContent = r.achievements || 0;
@@ -3733,15 +3800,14 @@ async function loadProfile() {
       }
       renderCheckin(r.checkin);
     }
-    loadAchievements();
+    renderAchievements(achR);
   } catch (e) {}
 }
 
-async function loadAchievements() {
+function renderAchievements(r) {
   const el = document.getElementById('achGrid');
-  el.innerHTML = '<div style="grid-column:1/-1" class="empty"><div class="spinner"></div></div>';
-  const r = await api('/api/achievements?user_id=' + uid);
-  const achs = r.achievements || [];
+  if (!el) return;
+  const achs = (r && r.achievements) || [];
   el.innerHTML = achs.map(a => `
     <div class="ach-card ${a.earned ? 'earned' : 'locked'}" onclick='showAch(${JSON.stringify(a)})'>
       <div class="ach-emoji">${a.earned ? a.emoji : '🔒'}</div>
@@ -3750,6 +3816,13 @@ async function loadAchievements() {
       ${a.earned ? '<div class="ach-badge">✅</div>' : ''}
       <div class="ach-pct">${a.count} гравців · ${a.percent}%</div>
     </div>`).join('');
+}
+
+async function loadAchievements() {
+  const el = document.getElementById('achGrid');
+  el.innerHTML = '<div style="grid-column:1/-1" class="empty"><div class="spinner"></div></div>';
+  const r = await api('/api/achievements?user_id=' + uid);
+  renderAchievements(r);
 }
 
 function showAch(a) {

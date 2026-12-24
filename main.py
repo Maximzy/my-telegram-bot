@@ -5,7 +5,16 @@ from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKey
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters, PreCheckoutQueryHandler
 
 # ── Database compatibility layer (SQLite + PostgreSQL) ──
-from db_compat import get_connection, get_table_columns, table_exists, USE_POSTGRES, _adapt_sql
+from db_compat import (
+    get_connection,
+    get_table_columns,
+    table_exists,
+    USE_POSTGRES,
+    _adapt_sql,
+    borrow_pg_connection,
+    return_pg_connection,
+    is_pg_disconnect_error,
+)
 import growth_features
 from auth_security import (
     INIT_DATA_HEADER,
@@ -50,13 +59,73 @@ PREMIUM_PACKS_BASE = [
     {"id": "prem_12m", "label": "Telegram Premium 12 міс", "price": 1250},
 ]
 
+SETTINGS_CACHE_TTL_SEC = 60
+PRICES_CACHE_TTL_SEC = 45
+SSE_SNAPSHOT_TTL_SEC = 18
+WHEEL_NOTIFY_DELAY_SEC = 6.5
+
+_settings_lock = threading.Lock()
+_settings_cache = {}
+_settings_cache_loaded_at = 0.0
+_settings_cache_ready = False
+
+_PRICE_SETTING_KEYS = {
+    "active_sale",
+    "auto_pricing_enabled",
+    "auto_pricing_round_step",
+    "auto_pricing_default_markup_pct",
+    "usd_uah_manual",
+    "usd_uah_use_manual",
+}
+
+
+def _load_settings_cache_locked(force=False):
+    global _settings_cache, _settings_cache_loaded_at, _settings_cache_ready
+    now = time.time()
+    if (
+        not force
+        and _settings_cache_ready
+        and (now - _settings_cache_loaded_at) < SETTINGS_CACHE_TTL_SEC
+    ):
+        return
+    rows = db_query("SELECT key, value FROM settings")
+    loaded = {}
+    for row in rows or []:
+        if row and row[0] is not None:
+            loaded[str(row[0])] = "" if row[1] is None else str(row[1])
+    _settings_cache = loaded
+    _settings_cache_loaded_at = now
+    _settings_cache_ready = True
+
+
+def invalidate_settings_cache(key=None):
+    global _settings_cache_ready, _settings_cache_loaded_at
+    with _settings_lock:
+        if key is None:
+            _settings_cache.clear()
+            _settings_cache_ready = False
+            _settings_cache_loaded_at = 0.0
+        else:
+            _settings_cache.pop(str(key), None)
+
+
 def get_setting(key: str, default: str = "") -> str:
-    row = db_query_one("SELECT value FROM settings WHERE key=?", (key,))
-    return row[0] if row else default
+    with _settings_lock:
+        _load_settings_cache_locked()
+        if key in _settings_cache:
+            val = _settings_cache[key]
+            return default if val is None else val
+        return default
 
 def set_setting(key: str, value: str):
     db_exec("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?,?,?)",
             (key, value, created_at_now()))
+    with _settings_lock:
+        if not _settings_cache_ready:
+            _load_settings_cache_locked(force=True)
+        _settings_cache[str(key)] = "" if value is None else str(value)
+    if key in _PRICE_SETTING_KEYS:
+        invalidate_prices_cache()
 
 def get_active_sale():
     val = get_setting("active_sale")
@@ -120,7 +189,13 @@ if DB_TYPE == 'sqlite':
 else:
     DB_PATH = "postgresql (DATABASE_URL)"
 
-def db_exec(sql, params=()):
+class _DbExecResult:
+    def __init__(self, lastrowid=None, rowcount=-1):
+        self.lastrowid = lastrowid
+        self.rowcount = rowcount
+
+
+def _sqlite_db_exec(sql, params=()):
     with db_lock:
         cur = conn.cursor()
         try:
@@ -134,7 +209,8 @@ def db_exec(sql, params=()):
                 pass
             raise
 
-def db_query(sql, params=()):
+
+def _sqlite_db_query(sql, params=()):
     with db_lock:
         cur = conn.cursor()
         try:
@@ -147,7 +223,8 @@ def db_query(sql, params=()):
                 pass
             raise
 
-def db_query_one(sql, params=()):
+
+def _sqlite_db_query_one(sql, params=()):
     with db_lock:
         cur = conn.cursor()
         try:
@@ -159,6 +236,72 @@ def db_query_one(sql, params=()):
             except Exception:
                 pass
             raise
+
+
+def _pg_run(kind, sql, params=()):
+    last_exc = None
+    for attempt in range(2):
+        wrapper = None
+        borrowed = False
+        try:
+            wrapper, borrowed = borrow_pg_connection()
+            if wrapper is None:
+                if kind == "exec":
+                    return _sqlite_db_exec(sql, params)
+                if kind == "one":
+                    return _sqlite_db_query_one(sql, params)
+                return _sqlite_db_query(sql, params)
+            cur = wrapper.cursor()
+            cur.execute(sql, params)
+            if kind == "exec":
+                wrapper.commit()
+                return _DbExecResult(getattr(cur, "lastrowid", None), getattr(cur, "rowcount", -1))
+            if kind == "one":
+                row = cur.fetchone()
+                try:
+                    wrapper.rollback()
+                except Exception:
+                    pass
+                return row
+            rows = cur.fetchall()
+            try:
+                wrapper.rollback()
+            except Exception:
+                pass
+            return rows
+        except Exception as exc:
+            last_exc = exc
+            if wrapper is not None:
+                try:
+                    wrapper.rollback()
+                except Exception:
+                    pass
+            if borrowed and wrapper is not None and is_pg_disconnect_error(exc) and attempt == 0:
+                return_pg_connection(wrapper, close=True)
+                wrapper = None
+                borrowed = False
+                continue
+            raise
+        finally:
+            if borrowed and wrapper is not None:
+                return_pg_connection(wrapper, close=False)
+    raise last_exc
+
+
+def db_exec(sql, params=()):
+    if DB_TYPE == "postgres":
+        return _pg_run("exec", sql, params)
+    return _sqlite_db_exec(sql, params)
+
+def db_query(sql, params=()):
+    if DB_TYPE == "postgres":
+        return _pg_run("query", sql, params)
+    return _sqlite_db_query(sql, params)
+
+def db_query_one(sql, params=()):
+    if DB_TYPE == "postgres":
+        return _pg_run("one", sql, params)
+    return _sqlite_db_query_one(sql, params)
 
 # --- ІНІЦІАЛІЗАЦІЯ ТАБЛИЦЬ ---
 def _migration_id_type():
@@ -790,14 +933,26 @@ def _admin_username_for_user(user_id: int):
     return None
 
 
+_reviews_id_col_cache = None
+_reviews_id_col_lock = threading.Lock()
+
+
 def _reviews_id_column() -> str:
-    try:
-        cols = [str(c).lower() for c in get_table_columns(conn, "reviews")]
-        if "id" in cols:
-            return "id"
-    except Exception:
-        pass
-    return "rowid"
+    global _reviews_id_col_cache
+    if _reviews_id_col_cache:
+        return _reviews_id_col_cache
+    with _reviews_id_col_lock:
+        if _reviews_id_col_cache:
+            return _reviews_id_col_cache
+        result = "rowid"
+        try:
+            cols = [str(c).lower() for c in get_table_columns(conn, "reviews")]
+            if "id" in cols:
+                result = "id"
+        except Exception:
+            result = "rowid"
+        _reviews_id_col_cache = result
+        return result
 
 
 def _cors_origin(handler) -> str:
@@ -866,6 +1021,14 @@ def _send_tg_message(chat_id, text, parse_mode=None):
     except Exception as e:
         logging.warning(f"_send_tg_message failed: {e}")
 
+
+def _send_tg_message_async(chat_id, text, parse_mode=None):
+    threading.Thread(
+        target=_send_tg_message,
+        args=(chat_id, text, parse_mode),
+        daemon=True,
+    ).start()
+
 def push_notification(user_id, ntype, message):
     try:
         db_exec("INSERT INTO notifications (user_id, type, message, created_at) VALUES (?,?,?,?)",
@@ -933,25 +1096,30 @@ def get_all_points_shop_items():
             items.append({"id": c[0], "name": c[1], "cost": c[2], "bonus_type": c[3], "is_custom": True})
     return items
 
-def add_points(user_id, delta, reason=""):
+def add_points(user_id, delta, reason="", notify=True):
     db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,0)", (user_id,))
     old_pts = get_points(user_id)
     db_exec("UPDATE user_points SET points=points+? WHERE user_id=?", (delta, user_id))
     db_exec("INSERT INTO user_points_tx (user_id, delta, reason, created_at) VALUES (?,?,?,?)",
             (user_id, delta, reason, created_at_now()))
     new_pts = get_points(user_id)
+    notify_text = None
     try:
         all_items = get_all_points_shop_items()
         newly_affordable = [i for i in all_items if i["cost"] <= new_pts and i["cost"] > old_pts]
         if newly_affordable:
             best = max(newly_affordable, key=lambda x: x["cost"])
-            _send_tg_message(user_id,
+            notify_text = (
                 f"🎉 Вітаємо! Тепер у тебе вистачає балів!\n\n"
                 f"🪙 Можна отримати: {best['name']}\n"
                 f"💰 Потрібно: {best['cost']} балів\n\n"
-                f"Відкрий Mini App → Сервіси → 🪙 Бали")
+                f"Відкрий Mini App → Сервіси → 🪙 Бали"
+            )
+            if notify:
+                _send_tg_message_async(user_id, notify_text)
     except Exception as e:
         logging.warning(f"add_points push error: {e}")
+    return notify_text
 
 def get_points(user_id):
     r = db_query_one("SELECT points FROM user_points WHERE user_id=?", (user_id,))
@@ -971,7 +1139,7 @@ def grant_achievement(user_id, ach_id):
     pct = round(total / total_users * 100, 1)
     msg = (f"🏅 Нове досягнення!\n{ach['emoji']} {ach['name']}\n{ach['desc']}\n\n"
            f"👥 Отримали: {total} гравців ({pct}% від усіх)")
-    _send_tg_message(user_id, msg)
+    _send_tg_message_async(user_id, msg)
     count = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE user_id=?", (user_id,))[0]
     if count >= 20:
         grant_achievement(user_id, "collector")
@@ -1083,41 +1251,72 @@ def spin_wheel_random(prizes):
             return prize
     return prizes[-1]
 
-def deliver_wheel_prize(user_id, username, prize):
+_last_wheel_notify = {"delay": None, "messages": []}
+_wheel_notify_lock = threading.Lock()
+
+
+def schedule_wheel_notifications(user_id, messages):
+    delay = float(WHEEL_NOTIFY_DELAY_SEC)
+    msgs = [m for m in (messages or []) if m]
+    with _wheel_notify_lock:
+        _last_wheel_notify["delay"] = delay
+        _last_wheel_notify["messages"] = list(msgs)
+
+    def _send():
+        for text in msgs:
+            _send_tg_message(user_id, text)
+
+    timer = threading.Timer(max(0.0, delay), _send)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def deliver_wheel_prize(user_id, username, prize, notify=True):
     ptype = prize["type"]
+    messages = []
     if ptype == "points":
-        add_points(user_id, prize["value"], "Колесо фортуни")
+        points_msg = add_points(user_id, prize["value"], "Колесо фортуни", notify=False)
         grant_achievement(user_id, "lucky")
-        _send_tg_message(user_id, f"🎰 Колесо фортуни: {prize['name']}!\n+{prize['value']} балів нараховано!")
+        messages.append(f"🎰 Колесо фортуни: {prize['name']}!\n+{prize['value']} балів нараховано!")
+        if points_msg:
+            messages.append(points_msg)
     elif ptype == "free_uc_30":
         db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,0,?)",
                 (user_id, "free_uc_30", 30, created_at_now()))
         grant_achievement(user_id, "lucky")
         if prize.get("rarity") == "legendary":
             grant_achievement(user_id, "jackpot")
-        _send_tg_message(user_id, f"🎰 Колесо фортуни: 30 UC! Кнопка з'явиться в меню 🎁")
+        messages.append("🎰 Колесо фортуни: 30 UC! Кнопка з'явиться в меню 🎁")
     elif ptype == "free_uc_60":
         db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,0,?)",
                 (user_id, "free_uc_60", 60, created_at_now()))
         grant_achievement(user_id, "lucky")
         if prize.get("rarity") == "legendary":
             grant_achievement(user_id, "jackpot")
-        _send_tg_message(user_id, f"🎰 Колесо фортуни: 60 UC! Кнопка з'явиться в меню 🎁")
+        messages.append("🎰 Колесо фортуни: 60 UC! Кнопка з'явиться в меню 🎁")
     elif ptype == "random_discount_small":
         pct = random.choice([1, 2])
         bt = f"discount_small_{pct}"
         db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,0,?)",
                 (user_id, bt, pct, created_at_now()))
         grant_achievement(user_id, "lucky")
-        _send_tg_message(user_id, f"🎰 Колесо фортуни: Знижка {pct}% на малі UC паки!")
+        messages.append(f"🎰 Колесо фортуни: Знижка {pct}% на малі UC паки!")
     elif ptype == "nothing":
         db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
         db_exec("UPDATE wheel_data SET consecutive_losses=consecutive_losses+1 WHERE user_id=?", (user_id,))
-        check_achievements(user_id)
-        _send_tg_message(user_id, "🎰 Колесо фортуни: Нічого не випало. Спробуй наступного разу!")
-        return
+        threading.Thread(target=check_achievements, args=(user_id,), daemon=True).start()
+        messages.append("🎰 Колесо фортуни: Нічого не випало. Спробуй наступного разу!")
+        if notify:
+            for text in messages:
+                _send_tg_message_async(user_id, text)
+        return messages
     db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
     db_exec("UPDATE wheel_data SET consecutive_losses=0 WHERE user_id=?", (user_id,))
+    if notify:
+        for text in messages:
+            _send_tg_message_async(user_id, text)
+    return messages
 
 class PolicyHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
@@ -1362,10 +1561,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _reject_user_auth(self, _auth_err); return
             earned_rows = db_query("SELECT achievement_id, granted_at FROM user_achievements WHERE user_id=?", (user_id,))
             earned = {r[0]: r[1] for r in earned_rows}
+            count_rows = db_query("SELECT achievement_id, COUNT(*) FROM user_achievements GROUP BY achievement_id")
+            counts = {r[0]: r[1] for r in count_rows}
+            total_users_row = db_query_one("SELECT COUNT(DISTINCT user_id) FROM user_profile")
+            total_users = (total_users_row[0] if total_users_row else 0) or 1
             result = []
             for aid, ach in ACHIEVEMENTS.items():
-                total = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE achievement_id=?", (aid,))[0]
-                total_users = db_query_one("SELECT COUNT(DISTINCT user_id) FROM user_profile")[0] or 1
+                total = counts.get(aid, 0)
                 pct = round(total / total_users * 100, 1)
                 result.append({
                     "id": aid, "emoji": ach["emoji"], "name": ach["name"],
@@ -1438,10 +1640,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 last_notif_id = 0
                 while True:
                     payload = {}
-                    cutoff2 = (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
-                    cnt2 = db_query_one("SELECT COUNT(*) FROM user_profile WHERE last_seen >= ?", (cutoff2,))
-                    payload["online"] = cnt2[0] if cnt2 else 0
-                    payload["mood"] = get_nezuko_mood()
+                    snapshot = get_sse_shared_snapshot()
+                    payload["online"] = snapshot.get("online", 0)
+                    payload["mood"] = snapshot.get("mood")
                     notifs = []
                     if user_id:
                         rows2 = db_query(
@@ -1487,18 +1688,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/prices":
-            sale = get_active_sale()
-            result = {}
-            for pack, base_price in ALL_PACKS.items():
-                price = get_pack_price(pack)
-                if sale:
-                    cats = sale.get("categories", [])
-                    if "all" in cats or get_pack_category(pack) in cats:
-                        pct = int(sale.get("pct", 0))
-                        if pct > 0:
-                            price = max(1, int(price * (100 - pct) // 100))
-                result[pack] = price
-            _json_response(self, {"ok": True, "prices": result, "sale": sale}); return
+            _json_response(self, get_cached_prices_payload()); return
 
         if path == "/api/active-sale":
             _json_response(self, {"ok": True, "sale": get_active_sale()}); return
@@ -1959,7 +2149,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if user_id:
                 if _rl_allow(f"visit:{user_id}", 5, 60):
                     update_user_profile(user_id)
-                    check_achievements(user_id)
+                    threading.Thread(target=check_achievements, args=(user_id,), daemon=True).start()
             _json_response(self, {"ok": True}); return
 
         if path == "/api/submit-order":
@@ -2442,8 +2632,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
                 db_exec("UPDATE wheel_data SET last_free_spin=? WHERE user_id=?", (created_at_now(), user_id))
             prize = spin_wheel_random(FREE_WHEEL_PRIZES)
-            deliver_wheel_prize(user_id, username, prize)
-            check_achievements(user_id)
+            messages = deliver_wheel_prize(user_id, username, prize, notify=False)
+            schedule_wheel_notifications(user_id, messages)
+            threading.Thread(target=check_achievements, args=(user_id,), daemon=True).start()
             _json_response(self, {"ok": True, "prize": prize}); return
 
         if path == "/api/wheel/spin-paid":
@@ -2647,6 +2838,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Невірна ціна"}); return
             db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)",
                     (pack_name, price, created_at_now()))
+            invalidate_prices_cache()
             try:
                 growth_features.check_and_notify_price_drops()
             except Exception as drop_exc:
@@ -2660,6 +2852,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             pack_name = str(data.get("pack_name", ""))
             db_exec("DELETE FROM price_overrides WHERE pack_name=?", (pack_name,))
+            invalidate_prices_cache()
             _json_response(self, {"ok": True, "message": f"Ціна скинута до базової"}); return
 
         if path == "/api/admin/points-shop-prices":
@@ -2781,8 +2974,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             prem_ids = {p["id"] for p in PREMIUM_PACKS_BASE}
             if key == "stars_rate":
                 db_exec("DELETE FROM settings WHERE key='stars_rate'")
+                invalidate_settings_cache("stars_rate")
             elif key.endswith("_price") and key[:-len("_price")] in prem_ids:
                 db_exec("DELETE FROM settings WHERE key=?", (key,))
+                invalidate_settings_cache(key)
             else:
                 _json_response(self, {"ok": False, "error": "Невідомий ключ"}); return
             _json_response(self, {"ok": True, "message": "Скинуто до базового"}); return
@@ -2954,6 +3149,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             db_exec("DELETE FROM settings WHERE key='active_sale'")
+            invalidate_settings_cache("active_sale")
+            invalidate_prices_cache()
             _json_response(self, {"ok": True, "message": "Акцію скасовано"}); return
 
         if path == "/api/admin/user-by-username":
@@ -3056,6 +3253,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = growth_features.save_auto_pricing_config(data if isinstance(data, dict) else {})
+            invalidate_prices_cache()
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/growth-settings":
@@ -3439,7 +3637,112 @@ def get_policy_url():
     domain = _get_domain()
     return f"https://{domain}/policy" if domain else "/policy"
 
+_prices_lock = threading.Lock()
+_base_prices_cache = {"at": 0.0, "map": None}
+_prices_payload_cache = {"at": 0.0, "payload": None}
+_sse_snapshot_lock = threading.Lock()
+_sse_snapshot = {"at": 0.0, "online": 0, "mood": None}
+
+
+def invalidate_prices_cache():
+    with _prices_lock:
+        _base_prices_cache["map"] = None
+        _base_prices_cache["at"] = 0.0
+        _prices_payload_cache["payload"] = None
+        _prices_payload_cache["at"] = 0.0
+
+
+def compute_base_pack_prices():
+    overrides = {}
+    try:
+        for row in db_query("SELECT pack_name, price FROM price_overrides") or []:
+            if row and row[0] is not None:
+                overrides[row[0]] = int(row[1])
+    except Exception as exc:
+        logging.warning(f"price_overrides bulk read failed: {exc}")
+    auto_map = {}
+    try:
+        if growth_features.auto_pricing_enabled():
+            auto_map = growth_features.auto_prices_map() or {}
+    except Exception as exc:
+        logging.warning(f"auto prices bulk read failed: {exc}")
+    result = {}
+    for pack, base in ALL_PACKS.items():
+        if pack in auto_map and auto_map[pack]:
+            result[pack] = int(auto_map[pack])
+        elif pack in overrides:
+            result[pack] = int(overrides[pack])
+        else:
+            result[pack] = int(base)
+    return result
+
+
+def get_cached_base_pack_prices():
+    now = time.time()
+    with _prices_lock:
+        cached = _base_prices_cache["map"]
+        if cached is not None and (now - _base_prices_cache["at"]) < PRICES_CACHE_TTL_SEC:
+            return cached
+    computed = compute_base_pack_prices()
+    with _prices_lock:
+        _base_prices_cache["map"] = computed
+        _base_prices_cache["at"] = time.time()
+        return computed
+
+
+def compute_prices_payload():
+    sale = get_active_sale()
+    base_prices = get_cached_base_pack_prices()
+    result = {}
+    for pack, price in base_prices.items():
+        if sale:
+            cats = sale.get("categories", [])
+            if "all" in cats or get_pack_category(pack) in cats:
+                pct = int(sale.get("pct", 0))
+                if pct > 0:
+                    price = max(1, int(price * (100 - pct) // 100))
+        result[pack] = price
+    return {"ok": True, "prices": result, "sale": sale}
+
+
+def get_cached_prices_payload():
+    now = time.time()
+    with _prices_lock:
+        cached = _prices_payload_cache["payload"]
+        if cached is not None and (now - _prices_payload_cache["at"]) < PRICES_CACHE_TTL_SEC:
+            return cached
+    payload = compute_prices_payload()
+    with _prices_lock:
+        _prices_payload_cache["payload"] = payload
+        _prices_payload_cache["at"] = time.time()
+        return payload
+
+
+def get_all_effective_prices():
+    payload = get_cached_prices_payload()
+    return dict(payload.get("prices") or {})
+
+
+def get_sse_shared_snapshot():
+    now = time.time()
+    with _sse_snapshot_lock:
+        if _sse_snapshot["mood"] is not None and (now - _sse_snapshot["at"]) < SSE_SNAPSHOT_TTL_SEC:
+            return {"online": _sse_snapshot["online"], "mood": _sse_snapshot["mood"]}
+    cutoff = (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    count = db_query_one("SELECT COUNT(*) FROM user_profile WHERE last_seen >= ?", (cutoff,))
+    mood = get_nezuko_mood()
+    online = count[0] if count else 0
+    with _sse_snapshot_lock:
+        _sse_snapshot["at"] = time.time()
+        _sse_snapshot["online"] = online
+        _sse_snapshot["mood"] = mood
+        return {"online": online, "mood": mood}
+
+
 def get_pack_price(pack):
+    prices = get_cached_base_pack_prices()
+    if pack in prices:
+        return prices[pack]
     auto_price = growth_features.auto_price_for_pack(pack)
     if auto_price:
         return auto_price
@@ -4339,6 +4642,7 @@ async def setprice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except:
         await update.message.reply_text("❌ Ціна повинна бути числом > 0"); return
     db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)", (pack_name, price, created_at_now()))
+    invalidate_prices_cache()
     await update.message.reply_text(f"✅ Ціна оновлена:\n{pack_name} → {price} грн")
 
 async def find_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5581,6 +5885,8 @@ def _configure_growth_features():
         conn=conn,
         all_packs=ALL_PACKS,
         get_effective_price=get_effective_price,
+        get_all_effective_prices=get_all_effective_prices,
+        invalidate_prices_cache=invalidate_prices_cache,
         is_admin=is_admin,
     )
     growth_features.ensure_schema()
