@@ -31,6 +31,10 @@ OTHER_USER = 880108
 MSG_USER = 880109
 REVIEW_USER = 880111
 BLOCKED_MSG_USER = 880110
+SAVED_USER = 880112
+GIFT_USER = 880113
+ALERT_USER = 880114
+FEED_USER = 880115
 OWNER_ID = 1440236609
 
 
@@ -777,6 +781,281 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(payload.get("ok"))
         self.assertEqual(payload["settings"]["points_discount_cap_pct"], 15)
+
+    def test_saved_player_ids_crud_autosave_and_last_order(self):
+        self.growth.ensure_schema()
+        self.main.db_exec("DELETE FROM saved_player_ids WHERE user_id=?", (SAVED_USER,))
+        self.main.db_exec("DELETE FROM orders WHERE chat_id=?", (SAVED_USER,))
+        status, payload = _http_json(f"{self.base}/api/saved-players?user_id={SAVED_USER}")
+        self.assertIn(status, (401, 403))
+        status, payload = self._user(
+            "/api/saved-players",
+            SAVED_USER,
+            method="POST",
+            body={"user_id": SAVED_USER, "player_id": "51230001", "label": "Основа"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(payload["players"][0]["player_id"], "51230001")
+        self.assertEqual(payload["players"][0]["label"], "Основа")
+        status, payload = self._user(
+            "/api/saved-players",
+            SAVED_USER,
+            method="POST",
+            body={"user_id": SAVED_USER, "player_id": "51230002", "label": "Твінк"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(len(payload["players"]), 2)
+        status, payload = self._user(
+            "/api/saved-players",
+            SAVED_USER,
+            method="POST",
+            body={"user_id": SAVED_USER, "player_id": "51230001", "label": "Друг"},
+        )
+        self.assertEqual(status, 200, payload)
+        labels = {row["player_id"]: row["label"] for row in payload["players"]}
+        self.assertEqual(labels["51230001"], "Друг")
+        self.growth.autosave_player_id(SAVED_USER, "51230003")
+        saved = self.growth.list_saved_players(SAVED_USER)
+        ids = {row["player_id"] for row in saved["players"]}
+        self.assertIn("51230003", ids)
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("LASTUC1", "saveduser", "60 UC - 40 грн", "done", SAVED_USER, "51230001", "2026-12-24 13:00:00", "40"),
+        )
+        status, payload = self._user(f"/api/saved-players?user_id={SAVED_USER}", SAVED_USER)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["last_order"]["pack"], "60 UC - 40 грн")
+        self.assertEqual(payload["last_order"]["player_id"], "51230001")
+        self.assertEqual(payload["last_order"]["amount"], "40")
+        status, payload = self._user(
+            "/api/saved-players/delete",
+            SAVED_USER,
+            method="POST",
+            body={"user_id": SAVED_USER, "player_id": "51230002"},
+        )
+        self.assertEqual(status, 200, payload)
+        ids = {row["player_id"] for row in payload["players"]}
+        self.assertNotIn("51230002", ids)
+        for extra in ("51230011", "51230012", "51230013", "51230014"):
+            self.growth.save_player_id(SAVED_USER, extra, "ID")
+        capped = self.growth.save_player_id(SAVED_USER, "51230099", "Зайвий")
+        self.assertFalse(capped.get("ok"))
+
+    def test_uc_bundle_calculator_optimal_combinations(self):
+        packs = [
+            {"pack": "60 UC - 40 грн", "uc": 60, "price": 40},
+            {"pack": "325 UC - 195 грн", "uc": 325, "price": 195},
+            {"pack": "660 UC - 389 грн", "uc": 660, "price": 389},
+        ]
+        exact = self.growth.solve_uc_bundle(60, packs)
+        self.assertTrue(exact.get("ok"), exact)
+        self.assertEqual(exact["total_uc"], 60)
+        self.assertEqual(exact["total_price"], 40)
+        self.assertEqual(exact["pack_keys"], ["60 UC - 40 грн"])
+        over = self.growth.solve_uc_bundle(720, packs)
+        self.assertTrue(over.get("ok"), over)
+        self.assertGreaterEqual(over["total_uc"], 720)
+        self.assertEqual(over["total_price"], 429)
+        self.assertEqual(sorted(over["pack_keys"]), ["60 UC - 40 грн", "660 UC - 389 грн"])
+        two_small = self.growth.solve_uc_bundle(120, packs)
+        self.assertTrue(two_small.get("ok"), two_small)
+        self.assertEqual(two_small["total_price"], 80)
+        self.assertEqual(two_small["pack_keys"], ["60 UC - 40 грн", "60 UC - 40 грн"])
+        bad = self.growth.solve_uc_bundle(0, packs)
+        self.assertFalse(bad.get("ok"))
+        status, payload = _http_json(f"{self.base}/api/uc-bundle?target=60")
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertGreaterEqual(payload.get("total_uc"), 60)
+
+    def test_gift_order_metadata_does_not_break_regular_orders(self):
+        self.growth.ensure_schema()
+        self.main.db_exec("DELETE FROM orders WHERE id IN ('GIFTORD1','REGORD1')")
+        self.main.db_exec("DELETE FROM order_gifts WHERE order_id IN ('GIFTORD1','REGORD1')")
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("REGORD1", "giftuser", "60 UC - 40 грн", "pending", GIFT_USER, "51231111", "2026-12-24 14:00:00", "40"),
+        )
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("GIFTORD1", "giftuser", "60 UC - 40 грн", "pending", GIFT_USER, "51232222", "2026-12-24 14:05:00", "40"),
+        )
+        self.growth.save_order_gift("GIFTORD1", "З днем народження, бро!")
+        regular = self.growth.attach_gifts_to_orders([{"id": "REGORD1", "pack": "60 UC - 40 грн"}])[0]
+        gifted = self.growth.attach_gifts_to_orders([{"id": "GIFTORD1", "pack": "60 UC - 40 грн"}])[0]
+        self.assertEqual(regular["is_gift"], 0)
+        self.assertEqual(regular["gift_note"], "")
+        self.assertEqual(gifted["is_gift"], 1)
+        self.assertEqual(gifted["gift_note"], "З днем народження, бро!")
+        lines = self.growth.gift_admin_lines("GIFTORD1", "51232222")
+        self.assertIn("ПОДАРУНОК", lines)
+        self.assertIn("51232222", lines)
+        self.assertIn("З днем народження, бро!", lines)
+        self.assertEqual(self.growth.gift_admin_lines("REGORD1", "51231111"), "")
+        status, payload = self._user(f"/api/all-orders?user_id={GIFT_USER}", GIFT_USER)
+        self.assertEqual(status, 200, payload)
+        by_id = {row["id"]: row for row in payload.get("orders") or []}
+        self.assertEqual(by_id["REGORD1"]["is_gift"], 0)
+        self.assertEqual(by_id["GIFTORD1"]["is_gift"], 1)
+        self.assertEqual(by_id["GIFTORD1"]["player_id"], "51232222")
+        price = self.main.get_effective_price("60 UC - 40 грн")
+        status, payload = self._user(
+            "/api/submit-order",
+            GIFT_USER,
+            method="POST",
+            body={
+                "user_id": GIFT_USER,
+                "username": "giftuser",
+                "pack": "60 UC - 40 грн",
+                "player_id": "51231111",
+                "recipient_player_id": "51233333",
+                "buyer_player_id": "51231111",
+                "is_gift": True,
+                "gift_note": "Для тебе",
+                "amount": price,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        gift_row = self.growth.get_order_gift(payload["order_id"])
+        self.assertTrue(gift_row)
+        self.assertEqual(gift_row["gift_note"], "Для тебе")
+        order = self.main.db_query_one("SELECT player_id FROM orders WHERE id=?", (payload["order_id"],))
+        self.assertEqual(order[0], "51233333")
+        saved = self.growth.list_saved_players(GIFT_USER)
+        saved_ids = {row["player_id"] for row in saved["players"]}
+        self.assertNotIn("51233333", saved_ids)
+
+    def test_live_feed_real_done_orders_only_and_anonymized(self):
+        self.growth.ensure_schema()
+        snapshot = self.main.db_query(
+            "SELECT id, user, pack, status, chat_id, player_id, created_at, completed_at, amount FROM orders WHERE status='done'"
+        )
+        self.main.db_exec("DELETE FROM orders WHERE status='done'")
+        empty = self.growth.get_live_feed()
+        self.assertTrue(empty.get("ok"), empty)
+        self.assertEqual(empty.get("items"), [])
+        self.assertEqual(empty.get("total_done_orders"), 0)
+        status, payload = _http_json(f"{self.base}/api/live-feed")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload.get("items"), [])
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, completed_at, amount) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("FEEDPEND", "feeduser", "60 UC - 40 грн", "pending", FEED_USER, "51234444", "2026-12-24 10:00:00", "", "40"),
+        )
+        still_empty = self.growth.get_live_feed()
+        self.assertEqual(still_empty.get("items"), [])
+        done_at = (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, completed_at, amount) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("FEEDDONE", "feeduser", "660 UC - 389 грн", "done", FEED_USER, "51234444", done_at, done_at, "389"),
+        )
+        self.main.db_exec(
+            "INSERT INTO reviews (user, text, order_id, rating, user_id) VALUES (?,?,?,?,?)",
+            ("@feeduser", "Супер сервіс", "FEEDDONE", 5, FEED_USER),
+        )
+        feed = self.growth.get_live_feed()
+        self.assertTrue(feed.get("items"), feed)
+        blob = json.dumps(feed, ensure_ascii=False)
+        self.assertNotIn("feeduser", blob)
+        self.assertNotIn("51234444", blob)
+        self.assertNotIn(str(FEED_USER), blob)
+        self.assertNotIn("@feeduser", blob)
+        for item in feed["items"]:
+            self.assertEqual(set(item.keys()), set(self.growth.LIVE_FEED_ALLOWED_KEYS))
+            self.assertNotIn("player_id", item)
+            self.assertNotIn("user_id", item)
+            self.assertNotIn("username", item)
+            self.assertNotIn("chat_id", item)
+        self.assertGreaterEqual(feed["total_done_orders"], 1)
+        self.assertGreaterEqual(feed["avg_rating"], 5)
+        status, payload = _http_json(f"{self.base}/api/live-feed")
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("items"))
+        self.main.db_exec("DELETE FROM orders WHERE id IN ('FEEDPEND','FEEDDONE')")
+        self.main.db_exec("DELETE FROM reviews WHERE order_id=?", ("FEEDDONE",))
+        for row in snapshot:
+            self.main.db_exec(
+                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, completed_at, amount) VALUES (?,?,?,?,?,?,?,?,?)",
+                row,
+            )
+
+    def test_price_drop_alerts_threshold_cooldown_and_new_rp(self):
+        self.growth.ensure_schema()
+        pack = "60 UC - 40 грн"
+        self.main.db_exec("DELETE FROM price_alerts WHERE user_id=?", (ALERT_USER,))
+        self.main.db_exec("DELETE FROM price_overrides WHERE pack_name=?", (pack,))
+        status, payload = self._user(
+            "/api/price-alerts/toggle",
+            ALERT_USER,
+            method="POST",
+            body={"user_id": ALERT_USER, "alert_type": "price_drop", "pack_key": pack},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("active"), payload)
+        status, payload = self._user(f"/api/price-alerts?user_id={ALERT_USER}", ALERT_USER)
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(any(a["pack_key"] == pack for a in payload.get("alerts") or []))
+        status, payload = self._user(
+            "/api/price-alerts/toggle",
+            ALERT_USER,
+            method="POST",
+            body={"user_id": ALERT_USER, "alert_type": "new_rp", "pack_key": "new_rp"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("active"), payload)
+        baseline = self.main.get_effective_price(pack)
+        self.growth.save_growth_settings({"price_drop_alert_min_uah": 10})
+        small_drop = max(1, int(baseline) - 5)
+        self.sent.clear()
+        skipped = self.growth.check_and_notify_price_drops({pack: small_drop})
+        self.assertEqual(skipped.get("notified"), 0)
+        self.assertFalse([item for item in self.sent if item["chat_id"] == ALERT_USER])
+        big_drop = max(1, int(baseline) - 15)
+        self.sent.clear()
+        now = datetime.now()
+        notified = self.growth.check_and_notify_price_drops({pack: big_drop}, now=now)
+        self.assertGreaterEqual(notified.get("notified"), 1)
+        msgs = [item for item in self.sent if item["chat_id"] == ALERT_USER]
+        self.assertTrue(msgs, self.sent)
+        self.assertIn("знизилась", msgs[0]["text"])
+        self.assertIn("Mini App", msgs[0]["text"])
+        self.sent.clear()
+        cooldown = self.growth.check_and_notify_price_drops({pack: max(1, big_drop - 20)}, now=now + timedelta(hours=2))
+        self.assertEqual(cooldown.get("notified"), 0)
+        self.assertFalse([item for item in self.sent if item["chat_id"] == ALERT_USER])
+        status, payload = _http_json(
+            f"{self.base}/api/admin/notify-new-rp",
+            method="POST",
+            body={"text": "Новий RP вже тут"},
+        )
+        self.assertIn(status, (401, 403))
+        self.sent.clear()
+        status, payload = self._admin("/api/admin/notify-new-rp", method="POST", body={"text": "Новий RP вже тут"})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        rp_msgs = [item for item in self.sent if item["chat_id"] == ALERT_USER]
+        self.assertTrue(rp_msgs, self.sent)
+        self.assertIn("Новий RP вже тут", rp_msgs[0]["text"])
+        status, payload = self._admin("/api/admin/price-alerts")
+        self.assertEqual(status, 200, payload)
+        self.assertGreaterEqual(payload.get("new_rp"), 1)
+        self.assertGreaterEqual(payload.get("price_drop"), 1)
+
+    def test_growth_schema_bigint_on_postgres(self):
+        import db_compat
+        original = db_compat.USE_POSTGRES
+        try:
+            db_compat.USE_POSTGRES = True
+            self.assertEqual(self.growth._growth_id_type(), "BIGINT")
+        finally:
+            db_compat.USE_POSTGRES = original
+        source = Path(self.growth.__file__).read_text(encoding="utf-8")
+        self.assertIn("saved_player_ids", source)
+        self.assertIn("price_alerts", source)
+        self.assertIn("order_gifts", source)
+        self.assertIn("user_id {id_type}", source)
 
 
 if __name__ == "__main__":

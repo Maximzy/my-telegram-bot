@@ -30,6 +30,9 @@ REQUIRED_TABLES = (
     "referral_earnings",
     "referral_withdrawals",
     "referral_withdraw_awaiting",
+    "saved_player_ids",
+    "order_gifts",
+    "price_alerts",
 )
 UNQUOTED_USER_RE = re.compile(r'(?<!")\buser\b(?!")', re.IGNORECASE)
 CREATE_TABLE_RE = re.compile(
@@ -290,6 +293,10 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("referral_balances (user_id BIGINT PRIMARY KEY,", adapted_blob)
         self.assertIn("referred_id BIGINT", adapted_blob)
         self.assertIn("referrer_id BIGINT", adapted_blob)
+        self.assertIn("saved_player_ids", adapted_blob)
+        self.assertIn("price_alerts", adapted_blob)
+        self.assertRegex(adapted_blob, r"saved_player_ids \(id SERIAL PRIMARY KEY, user_id BIGINT")
+        self.assertRegex(adapted_blob, r"price_alerts \(id SERIAL PRIMARY KEY, user_id BIGINT")
         self.assertIn('"user"', adapted_blob)
 
     def test_run_migrations_on_mock_postgres_creates_core_tables(self):

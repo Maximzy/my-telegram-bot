@@ -129,6 +129,18 @@ input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .pack-item:active{border-color:var(--acc);background:var(--card2);transform:scale(.98)}
 .pack-name{font-size:14px;font-weight:700}
 .pack-price{font-size:14px;color:var(--acc);font-weight:800}
+.pack-side{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.bell-btn{width:32px;height:32px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--muted);font-size:15px;padding:0;line-height:32px}
+.bell-btn.on{border-color:var(--acc);color:#fff;background:linear-gradient(135deg,var(--acc),#d4006a);box-shadow:0 0 10px rgba(255,45,120,.35)}
+.live-feed{display:none;margin-bottom:10px;padding:9px 12px;border-radius:12px;border:1px solid rgba(74,222,128,.25);background:linear-gradient(135deg,#0d1a12,#101820);font-size:12px;font-weight:600;color:#d1fae5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.live-feed.show{display:block}
+.ux-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.ux-card h4{font-size:13px;font-weight:800;margin-bottom:8px}
+.chip-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{border:1px solid var(--border);background:var(--card2);color:var(--text);border-radius:999px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer}
+.chip.active{border-color:var(--acc);background:rgba(255,45,120,.16);color:#fff}
+.chip.ghost{color:var(--muted)}
+.calc-presets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .back-btn{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;cursor:pointer;padding:10px 0 6px;font-weight:600}
 
 /* ── ORDERS ─────────────────────────────── */
@@ -539,6 +551,21 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <!-- Step 2 – Pack list -->
     <div id="shopPacks" style="display:none">
       <div class="back-btn" onclick="backToCats()">← Назад</div>
+      <div id="liveFeedStrip" class="live-feed"></div>
+      <div id="repeatOrderCard" class="ux-card" style="display:none"></div>
+      <div id="ucCalcCard" class="ux-card" style="display:none">
+        <h4>🧮 Скільки UC потрібно?</h4>
+        <input type="number" id="ucCalcInput" min="1" inputmode="numeric" placeholder="Наприклад 720" oninput="renderUcBundle()">
+        <div class="calc-presets">
+          <button type="button" class="chip" onclick="setUcCalcTarget(360)">360 RP</button>
+          <button type="button" class="chip" onclick="setUcCalcTarget(720)">720 RP+</button>
+          <button type="button" class="chip" onclick="setUcCalcTarget(1800)">1800</button>
+          <button type="button" class="chip" onclick="setUcCalcTarget(3850)">3850</button>
+        </div>
+        <div id="ucCalcResult" style="font-size:12px;color:var(--muted);min-height:18px;margin-bottom:8px"></div>
+        <button class="btn" id="ucCalcAddBtn" style="display:none" onclick="addUcBundleToCart()">🛒 Додати набір у кошик</button>
+      </div>
+      <button type="button" class="btn-ghost btn" id="rpAlertBtn" style="display:none;width:100%;margin-bottom:10px" onclick="toggleNewRpAlert()">🔔 Нагадати про новий Royal Pass</button>
       <div id="ucPriceBanner" style="display:none;margin-bottom:12px;border-radius:16px;overflow:hidden">
         <img src="/price_uc_banner.jpg" style="width:100%;display:block;border-radius:16px;object-fit:cover" draggable="false" loading="lazy">
       </div>
@@ -555,6 +582,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:11px;color:var(--success);margin-top:3px" id="discInfo"></div>
       </div>
       <div class="section-title">Ваш ігровий ID</div>
+      <div id="savedPlayerChips" class="chip-row"></div>
       <input type="text" id="gameIdInput" placeholder="Ігровий ID PUBG Mobile" inputmode="numeric">
       <div style="font-size:11px;color:var(--muted);margin-top:6px">Знайти ID: PUBG Mobile → Профіль → ID під ніком</div>
       <div class="section-title" style="margin-top:14px">Ваш нік в PUBG Mobile</div>
@@ -598,6 +626,17 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span>Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
           </label>
           <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+        </div>
+        <div class="divider"></div>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+          <input type="checkbox" id="payGiftToggle" onchange="toggleGiftMode()"> <span>🎁 Це подарунок другу</span>
+        </label>
+        <div id="payGiftBox" style="display:none;margin-top:10px">
+          <div class="section-title" style="margin-top:0">ID отримувача</div>
+          <input type="text" id="giftPlayerId" placeholder="PUBG ID друга" inputmode="numeric" oninput="syncGiftPayPid()">
+          <div class="section-title">Коротке побажання</div>
+          <input type="text" id="giftNoteInput" maxlength="120" placeholder="З днем народження, бро!">
+          <div style="font-size:11px;color:var(--muted);margin-top:6px">До 120 символів. Твій збережений ID «Основа» не зміниться.</div>
         </div>
       </div>
       <div class="card">
@@ -1464,6 +1503,13 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <input type="number" id="gRefMinWithdraw" min="1" step="0.01">
           <label style="font-size:12px;color:var(--muted)">Запасна маржа, якщо немає собівартості (%)</label>
           <input type="number" id="gRefFallbackPct" min="0" max="100" step="0.1">
+          <div class="divider"></div>
+          <div class="section-title">🔔 Сповіщення про ціну та Royal Pass</div>
+          <label style="font-size:12px;color:var(--muted)">Мінімальне зниження ціни для пуша (грн)</label>
+          <input type="number" id="gPriceDropMin" min="1">
+          <div id="priceAlertCounts" style="font-size:13px;margin:8px 0;color:var(--muted)">Підписники: завантаження...</div>
+          <textarea id="newRpNotifyText" rows="3" placeholder="Свій текст для підписників нового RP (необов'язково)" style="resize:vertical"></textarea>
+          <button class="btn-ghost btn mt-8" onclick="notifyNewRpSubscribers()">🔔 Сповістити підписників про новий RP</button>
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
           <div class="divider"></div>
           <div class="section-title">📊 Реферальний підсумок</div>
@@ -2041,6 +2087,7 @@ api('/api/prices').then(r => {
     if (uid) loadUserBonuses().then(renderPopular);
     else renderPopular();
   }
+  loadLiveFeed();
 });
 
 function stripPackPrice(name) {
@@ -2089,7 +2136,10 @@ const CAT_LABEL = {
 
 async function showPacks(cat) {
   curCat = cat;
-  if (uid) await loadUserBonuses();
+  if (uid) {
+    await loadUserBonuses();
+    await loadPriceAlerts();
+  }
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
   document.getElementById('packTitle').innerHTML = CAT_LABEL[cat];
   const riseNote = cat === 'rise'
@@ -2105,15 +2155,19 @@ async function showPacks(cat) {
       .replace(/💎\s*/g, ucImg);
   }
   const packListEl = document.getElementById('packList');
+  const isUcCat = String(cat || '').startsWith('uc');
   packListEl.innerHTML = riseNote + packs.map(p => {
     const base = prices[p];
     const pct = getPackDiscount(p, userBonuses);
     const priceHtml = pct > 0
       ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${discountedPrice(base, pct)} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
       : `<span class="pack-price">${base} грн</span>`;
+    const bell = isUcCat
+      ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
+      : '';
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${packNameHtml(p)}</span>
-       ${priceHtml}
+       <span class="pack-side">${bell}${priceHtml}</span>
      </div>`;
   }).join('');
   staggerShow([...packListEl.querySelectorAll('.pack-item')]);
@@ -2122,6 +2176,7 @@ async function showPacks(cat) {
   document.getElementById('shopCats').style.display = 'none';
   document.getElementById('shopSubCats').style.display = 'none';
   showWithAnim(document.getElementById('shopPacks'));
+  refreshCatalogUx(isUcCat);
 }
 
 let curGroup = '';
@@ -2248,6 +2303,8 @@ async function selectPack(p) {
   const cartBtn = document.getElementById('addToCartBtn');
   if (cartBtn) cartBtn.style.display = '';
   showWithAnim(document.getElementById('shopId'));
+  renderSavedPlayerChips();
+  loadSavedPlayers();
 }
 
 function backToPacks() {
@@ -2371,6 +2428,7 @@ function goToPaymentDirect() {
   }
   document.getElementById('payPid').textContent = gid;
   document.getElementById('payNick').textContent = gnick || '';
+  resetGiftMode();
   document.getElementById('shopId').style.display = 'none';
   document.getElementById('shopMix').style.display = 'none';
   loadPayCards();
@@ -2436,8 +2494,16 @@ function copyCard() {
 async function submitOrder() {
   const btn = document.getElementById('payBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
-  const gid = document.getElementById('payPid').textContent;
+  const giftOn = !!document.getElementById('payGiftToggle')?.checked;
+  const buyerPid = document.getElementById('gameIdInput')?.value.trim() || '';
+  const giftPid = document.getElementById('giftPlayerId')?.value.trim() || '';
+  const gid = giftOn ? giftPid : document.getElementById('payPid').textContent;
   const gnick = document.getElementById('payNick').textContent;
+  if (giftOn && (!gid || gid.length < 5)) {
+    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    toast('Введіть ID отримувача подарунка', 'error');
+    return;
+  }
   const isFlash = (Date.now() - visitTs) < 90000;
   const submitPack = mixFinalPack || curPack;
     const submitAmount = mixFinalPack
@@ -2452,6 +2518,12 @@ async function submitOrder() {
   const payload = { user_id: uid, username: uname, pack: submitPack,
     player_id: gid, player_nick: gnick, amount: submitAmount, flash_order: isFlash,
     payment_bank: _bankName };
+  if (giftOn) {
+    payload.is_gift = true;
+    payload.recipient_player_id = giftPid;
+    payload.buyer_player_id = buyerPid;
+    payload.gift_note = (document.getElementById('giftNoteInput')?.value || '').trim().slice(0, 120);
+  }
   if (document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
   if (mixFinalPack) payload.mix_packs = [curPack, ...mixExtra];
   const r = await api('/api/submit-order', 'POST', payload);
@@ -2839,10 +2911,317 @@ async function loadOrders() {
         <span class="order-id">#${esc(o.id)}</span>
         <span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span>
       </div>
-      <div class="order-pack">${esc(o.pack)}</div>
-      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}</div>
+      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">🎁 ПОДАРУНОК</span>' : ''}</div>
+      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
+}
+
+// ─── BUYER UX: saved IDs, repeat, calculator, gifts, feed, alerts ─────────────
+let savedPlayers = [];
+let lastUcOrder = null;
+let priceAlertPacks = new Set();
+let newRpAlertOn = false;
+let liveFeedItems = [];
+let liveFeedIdx = 0;
+let liveFeedTimer = null;
+let ucBundlePackKeys = [];
+
+function isUcCatalog(cat) {
+  return String(cat || '').startsWith('uc');
+}
+
+function ucAmountFromPack(pack) {
+  const m = String(pack || '').match(/(\d+)\s*UC/);
+  if (!m) return 0;
+  if (String(pack).includes('Набір Підйом') || String(pack).includes('Prime')) return 0;
+  return parseInt(m[1], 10) || 0;
+}
+
+function solveUcBundleJs(target) {
+  const catalog = Object.keys(prices).map(pack => ({
+    pack, uc: ucAmountFromPack(pack), price: parseInt(prices[pack], 10) || 0,
+  })).filter(x => x.uc > 0 && x.price > 0);
+  target = parseInt(target, 10) || 0;
+  if (target <= 0 || !catalog.length) return null;
+  const maxUc = Math.max(...catalog.map(x => x.uc));
+  const limit = target + maxUc;
+  const INF = 1e12;
+  const bestCost = Array(limit + 1).fill(INF);
+  const bestCount = Array(limit + 1).fill(INF);
+  const prev = Array(limit + 1).fill(null);
+  bestCost[0] = 0; bestCount[0] = 0;
+  for (let amount = 0; amount <= limit; amount++) {
+    if (bestCost[amount] >= INF) continue;
+    for (const item of catalog) {
+      const nxt = amount + item.uc;
+      if (nxt > limit) continue;
+      const cost = bestCost[amount] + item.price;
+      const count = bestCount[amount] + 1;
+      if (cost < bestCost[nxt] || (cost === bestCost[nxt] && count < bestCount[nxt])) {
+        bestCost[nxt] = cost; bestCount[nxt] = count; prev[nxt] = [amount, item];
+      }
+    }
+  }
+  let chosen = null;
+  for (let amount = target; amount <= limit; amount++) {
+    if (bestCost[amount] >= INF) continue;
+    const key = [bestCost[amount], bestCount[amount], amount - target, amount];
+    if (!chosen || key[0] < chosen[0][0] || (key[0] === chosen[0][0] && (key[1] < chosen[0][1] || (key[1] === chosen[0][1] && key[2] < chosen[0][2])))) {
+      chosen = [key, amount];
+    }
+  }
+  if (!chosen) return null;
+  let cursor = chosen[1];
+  const combo = [];
+  while (cursor > 0 && prev[cursor]) {
+    combo.push(prev[cursor][1]);
+    cursor = prev[cursor][0];
+  }
+  combo.reverse();
+  const counts = {};
+  const ordered = [];
+  combo.forEach(item => {
+    if (!counts[item.pack]) { ordered.push(item.pack); counts[item.pack] = 0; }
+    counts[item.pack] += 1;
+  });
+  const breakdown = ordered.map(pack => ucAmountFromPack(pack) + ' UC' + (counts[pack] > 1 ? ' ×' + counts[pack] : '')).join(' + ');
+  return {
+    packs: combo,
+    pack_keys: combo.map(x => x.pack),
+    total_uc: chosen[1],
+    total_price: bestCost[chosen[1]],
+    breakdown: `${breakdown} = ${chosen[1]} UC · ${bestCost[chosen[1]]} грн`,
+  };
+}
+
+async function loadSavedPlayers() {
+  const box = document.getElementById('savedPlayerChips');
+  if (!uid) {
+    savedPlayers = [];
+    renderSavedPlayerChips();
+    return;
+  }
+  const r = await api('/api/saved-players?user_id=' + uid);
+  savedPlayers = r.players || [];
+  lastUcOrder = r.last_order || lastUcOrder;
+  renderSavedPlayerChips();
+}
+
+function renderSavedPlayerChips() {
+  const box = document.getElementById('savedPlayerChips');
+  if (!box) return;
+  const current = document.getElementById('gameIdInput')?.value.trim() || '';
+  const chips = savedPlayers.map(p => {
+    const active = current && current === p.player_id ? ' active' : '';
+    return `<button type="button" class="chip${active}" onclick="fillSavedPlayer('${esc(p.player_id)}')">${esc(p.label || 'ID')} · ${esc(p.player_id)}</button>` +
+      `<button type="button" class="chip ghost" onclick="deleteSavedPlayer('${esc(p.player_id)}')" title="Видалити">✕</button>`;
+  }).join('');
+  box.innerHTML = chips + `<button type="button" class="chip" onclick="addSavedPlayerPrompt()">+ Додати ID</button>`;
+}
+
+function fillSavedPlayer(pid) {
+  const input = document.getElementById('gameIdInput');
+  if (input) input.value = pid;
+  renderSavedPlayerChips();
+}
+
+async function addSavedPlayerPrompt() {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const pid = (document.getElementById('gameIdInput')?.value || '').trim() || prompt('PUBG Player ID');
+  if (!pid) return;
+  const label = prompt('Мітка (Основа, Твінк, Друг)', savedPlayers.length ? 'Твінк' : 'Основа') || '';
+  const r = await api('/api/saved-players', 'POST', { user_id: uid, player_id: pid.trim(), label });
+  if (r.ok) { savedPlayers = r.players || []; lastUcOrder = r.last_order || lastUcOrder; fillSavedPlayer(pid.trim()); toast('ID збережено', 'success'); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function deleteSavedPlayer(pid) {
+  const r = await api('/api/saved-players/delete', 'POST', { user_id: uid, player_id: pid });
+  if (r.ok) { savedPlayers = r.players || []; renderSavedPlayerChips(); toast('ID видалено', 'success'); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function loadPriceAlerts() {
+  priceAlertPacks = new Set();
+  newRpAlertOn = false;
+  if (!uid) return;
+  const r = await api('/api/price-alerts?user_id=' + uid);
+  (r.alerts || []).forEach(a => {
+    if (a.alert_type === 'price_drop' && a.pack_key) priceAlertPacks.add(a.pack_key);
+    if (a.alert_type === 'new_rp') newRpAlertOn = true;
+  });
+  const rpBtn = document.getElementById('rpAlertBtn');
+  if (rpBtn) rpBtn.textContent = newRpAlertOn ? '🔔 Нагадування про новий RP увімкнено' : '🔔 Нагадати про новий Royal Pass';
+}
+
+async function togglePackPriceAlert(pack) {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const r = await api('/api/price-alerts/toggle', 'POST', { user_id: uid, alert_type: 'price_drop', pack_key: pack });
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  await loadPriceAlerts();
+  if (curCat) showPacks(curCat);
+  toast(r.active ? 'Сповіщення про знижку увімкнено' : 'Сповіщення вимкнено', 'success');
+}
+
+async function toggleNewRpAlert() {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const r = await api('/api/price-alerts/toggle', 'POST', { user_id: uid, alert_type: 'new_rp', pack_key: 'new_rp' });
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  await loadPriceAlerts();
+  toast(r.active ? 'Нагадаємо про новий Royal Pass' : 'Нагадування вимкнено', 'success');
+}
+
+function renderRepeatOrderCard() {
+  const card = document.getElementById('repeatOrderCard');
+  if (!card) return;
+  if (!lastUcOrder || !lastUcOrder.pack) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  const packLabel = stripPackPrice(lastUcOrder.pack);
+  card.innerHTML = `<h4>🔁 Повторити минуле замовлення</h4>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(packLabel)} · ID ${esc(lastUcOrder.player_id || '—')} · ${esc(String(lastUcOrder.amount || ''))} грн</div>
+    <button class="btn" onclick="repeatLastOrder()">🔁 Повторити минуле замовлення</button>`;
+}
+
+async function repeatLastOrder() {
+  if (!lastUcOrder) return;
+  const pack = (lastUcOrder.items && lastUcOrder.items[0]) || lastUcOrder.pack;
+  if (pack && prices[pack]) {
+    await api('/api/cart/add-many', 'POST', { user_id: uid, packs: [pack] });
+  }
+  if (lastUcOrder.player_id) {
+    const input = document.getElementById('gameIdInput');
+    if (input) input.value = lastUcOrder.player_id;
+  }
+  if (pack && prices[pack]) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.getElementById('tab-shop').classList.add('active');
+    selectPack(pack);
+    toast('Минуле замовлення підставлено', 'success');
+  } else {
+    toast('Пак минулого замовлення зараз недоступний', 'error');
+  }
+}
+
+function setUcCalcTarget(n) {
+  const input = document.getElementById('ucCalcInput');
+  if (input) input.value = n;
+  renderUcBundle();
+}
+
+function renderUcBundle() {
+  const resultEl = document.getElementById('ucCalcResult');
+  const btn = document.getElementById('ucCalcAddBtn');
+  const target = parseInt(document.getElementById('ucCalcInput')?.value || '0', 10) || 0;
+  ucBundlePackKeys = [];
+  if (!resultEl) return;
+  if (target <= 0) {
+    resultEl.textContent = 'Введи бажану кількість UC';
+    if (btn) btn.style.display = 'none';
+    return;
+  }
+  const solved = solveUcBundleJs(target);
+  if (!solved) {
+    resultEl.textContent = 'Не вдалося підібрати набір';
+    if (btn) btn.style.display = 'none';
+    return;
+  }
+  ucBundlePackKeys = solved.pack_keys;
+  resultEl.innerHTML = `<b style="color:var(--text)">${esc(solved.breakdown)}</b>`;
+  if (btn) btn.style.display = '';
+}
+
+async function addUcBundleToCart() {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  if (!ucBundlePackKeys.length) { toast('Спочатку підбери набір', 'error'); return; }
+  const r = await api('/api/cart/add-many', 'POST', { user_id: uid, packs: ucBundlePackKeys });
+  if (r.ok) toast('Набір додано в кошик', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+function resetGiftMode() {
+  const toggle = document.getElementById('payGiftToggle');
+  const box = document.getElementById('payGiftBox');
+  if (toggle) toggle.checked = false;
+  if (box) box.style.display = 'none';
+  const giftId = document.getElementById('giftPlayerId');
+  const giftNote = document.getElementById('giftNoteInput');
+  if (giftId) giftId.value = '';
+  if (giftNote) giftNote.value = '';
+}
+
+function toggleGiftMode() {
+  const on = !!document.getElementById('payGiftToggle')?.checked;
+  const box = document.getElementById('payGiftBox');
+  if (box) box.style.display = on ? '' : 'none';
+  syncGiftPayPid();
+}
+
+function syncGiftPayPid() {
+  const on = !!document.getElementById('payGiftToggle')?.checked;
+  const payPid = document.getElementById('payPid');
+  if (!payPid) return;
+  if (on) payPid.textContent = document.getElementById('giftPlayerId')?.value.trim() || '';
+  else payPid.textContent = document.getElementById('gameIdInput')?.value.trim() || payPid.textContent;
+}
+
+async function loadLiveFeed() {
+  const strip = document.getElementById('liveFeedStrip');
+  const r = await api('/api/live-feed');
+  liveFeedItems = (r && r.items) || [];
+  if (!strip) return;
+  if (!liveFeedItems.length) {
+    strip.classList.remove('show');
+    strip.style.display = 'none';
+    strip.textContent = '';
+    if (liveFeedTimer) { clearInterval(liveFeedTimer); liveFeedTimer = null; }
+    return;
+  }
+  const paint = () => {
+    const item = liveFeedItems[liveFeedIdx % liveFeedItems.length];
+    liveFeedIdx += 1;
+    const rating = item.rating ? ` · ⭐ ${item.rating}` : '';
+    strip.textContent = `✅ ${item.relative || ''} видали ${item.pack}${rating}`.replace(/\s+/g, ' ').trim();
+  };
+  paint();
+  strip.style.display = '';
+  strip.classList.add('show');
+  if (liveFeedTimer) clearInterval(liveFeedTimer);
+  liveFeedTimer = setInterval(paint, 3500);
+}
+
+async function refreshCatalogUx(isUcCat) {
+  const calc = document.getElementById('ucCalcCard');
+  const rpBtn = document.getElementById('rpAlertBtn');
+  if (calc) calc.style.display = isUcCat ? '' : 'none';
+  if (rpBtn) rpBtn.style.display = isUcCat ? '' : 'none';
+  await loadLiveFeed();
+  if (uid) {
+    await loadSavedPlayers();
+    await loadPriceAlerts();
+  }
+  if (isUcCat) {
+    renderRepeatOrderCard();
+    renderUcBundle();
+  } else {
+    const card = document.getElementById('repeatOrderCard');
+    if (card) card.style.display = 'none';
+  }
+}
+
+async function loadPriceAlertAdminCounts() {
+  const el = document.getElementById('priceAlertCounts');
+  if (!el) return;
+  const r = await api('/api/admin/price-alerts');
+  if (!r.ok) { el.textContent = 'Не вдалося завантажити підписників'; return; }
+  el.textContent = `Знижки: ${r.price_drop || 0} · Новий RP: ${r.new_rp || 0}`;
+}
+
+async function notifyNewRpSubscribers() {
+  const text = (document.getElementById('newRpNotifyText')?.value || '').trim();
+  const r = await api('/api/admin/notify-new-rp', 'POST', { text });
+  if (r.ok) { toast(r.message || 'Сповіщення надіслано', 'success'); loadPriceAlertAdminCounts(); }
+  else toast(r.error || 'Помилка', 'error');
 }
 
 // ─── BONUS ───────────────────────────────────────────────────────────────────
@@ -4135,6 +4514,8 @@ async function loadGrowthSettings() {
   set('gRefMaxUah', s.referral_max_uah);
   set('gRefMinWithdraw', s.referral_min_withdraw_uah);
   set('gRefFallbackPct', s.referral_fallback_margin_pct);
+  set('gPriceDropMin', s.price_drop_alert_min_uah);
+  loadPriceAlertAdminCounts();
   loadReferralAdminSummary();
 }
 
@@ -4198,6 +4579,7 @@ async function saveGrowthSettings() {
     review_reminder_enabled: !!document.getElementById('gReviewEnabled')?.checked,
     review_reminder_interval_min: num('gReviewInterval'),
     review_reminder_max_count: num('gReviewMax'),
+    price_drop_alert_min_uah: num('gPriceDropMin'),
     referral_margin_pct: parseFloat(document.getElementById('gRefMarginPct').value),
     referral_max_orders: num('gRefMaxOrders'),
     referral_max_uah: parseFloat(document.getElementById('gRefMaxUah').value),

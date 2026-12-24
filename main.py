@@ -260,6 +260,11 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_earnings (order_id TEXT PRIMARY KEY, referred_id {id_type}, referrer_id {id_type}, order_amount REAL DEFAULT 0, margin_uah REAL DEFAULT 0, reward_uah REAL DEFAULT 0, owner_net_uah REAL DEFAULT 0, created_at TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_withdrawals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, amount_uah REAL, card_number TEXT, status TEXT DEFAULT 'pending', created_at TEXT, processed_at TEXT, admin_id {id_type})")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_withdraw_awaiting (user_id {id_type} PRIMARY KEY, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS saved_player_ids (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, player_id TEXT, label TEXT, last_used_at TEXT, created_at TEXT)")
+    _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_player_user_pid ON saved_player_ids(user_id, player_id)", optional=True)
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS order_gifts (order_id TEXT PRIMARY KEY, is_gift INTEGER DEFAULT 1, gift_note TEXT DEFAULT '', created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, alert_type TEXT, pack_key TEXT, baseline_price REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT, last_notified_at TEXT)")
+    _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)", optional=True)
     connection.commit()
 
 run_migrations(conn)
@@ -888,7 +893,8 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
             pack_info = f"🎁 {pack}"
         nick_line = f"\n🪪 Нік: {player_nick}" if player_nick else ""
         bank_line = f"\n🏦 Банк: {payment_bank}" if payment_bank else ""
-        text = (f"💰 ОПЛАТА (Mini App)!\n{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}")
+        gift_line = growth_features.gift_admin_lines(order_id, player_id)
+        text = (f"💰 ОПЛАТА (Mini App)!\n{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}{gift_line}")
         ok_btn = json.dumps({"inline_keyboard": [
             [
                 {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
@@ -1302,7 +1308,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
-            _json_response(self, {"orders": orders}); return
+            _json_response(self, {"orders": growth_features.attach_gifts_to_orders(orders)}); return
 
         if path == "/api/all-orders":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -1314,7 +1320,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
-            _json_response(self, {"orders": orders}); return
+            _json_response(self, {"orders": growth_features.attach_gifts_to_orders(orders)}); return
 
         if path == "/api/bonuses":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -1860,6 +1866,34 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             _json_response(self, {"ok": True, "settings": growth_features.growth_public_settings()}); return
 
+        if path == "/api/live-feed":
+            if not _rl_allow(f"livefeed:{ip}", 30, 60):
+                _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте."}, 429); return
+            _json_response(self, growth_features.get_live_feed()); return
+
+        if path == "/api/uc-bundle":
+            target = _parse_int(params.get("target") or params.get("uc"), 0) or 0
+            _json_response(self, growth_features.solve_uc_bundle(target)); return
+
+        if path == "/api/saved-players":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, growth_features.list_saved_players(user_id)); return
+
+        if path == "/api/price-alerts":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, growth_features.list_price_alerts(user_id)); return
+
+        if path == "/api/admin/price-alerts":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, growth_features.price_alert_counts()); return
+
         if path.startswith("/api/"):
             _json_response(self, {"ok": False, "error": "Невідомий метод API"}, 404); return
         self.send_response(404); self.end_headers()
@@ -1936,7 +1970,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Забагато замовлень. Зачекайте хвилину."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
             pack = str(data.get("pack", ""))
+            is_gift = bool(data.get("is_gift"))
+            gift_note = _sanitize(str(data.get("gift_note", "") or ""), growth_features.GIFT_NOTE_MAX).strip()
+            recipient_id = _sanitize(str(data.get("recipient_player_id", "") or ""), 32).strip()
             player_id = _sanitize(str(data.get("player_id", "")), 32).strip()
+            if is_gift and recipient_id:
+                player_id = recipient_id
             player_nick = _sanitize(str(data.get("player_nick", "")).strip(), 64)
             payment_bank = _sanitize(str(data.get("payment_bank", "") or ""), 64).strip()
             base_amount = int(data.get("amount", 0))
@@ -1947,6 +1986,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _valid_player_id(player_id):
                 _ip_violation(ip, path, f"invalid player_id={player_id[:32]}")
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
+            if is_gift and len(gift_note) > growth_features.GIFT_NOTE_MAX:
+                _json_response(self, {"ok": False, "error": "Текст подарунка задовгий"}); return
             if mix_packs is not None:
                 if not isinstance(mix_packs, list) or len(mix_packs) < 2:
                     _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
@@ -1983,6 +2024,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (order_id, username, pack, "pending", user_id, player_id, created_at_now(), str(final_price), player_nick or None, payment_bank or None)
             )
+            try:
+                if is_gift:
+                    growth_features.save_order_gift(order_id, gift_note)
+                buyer_pid = _sanitize(str(data.get("buyer_player_id", "") or ""), 32).strip()
+                growth_features.autosave_player_id(
+                    user_id,
+                    buyer_pid if is_gift and buyer_pid else player_id,
+                    is_gift=is_gift and not buyer_pid,
+                )
+            except Exception as gift_exc:
+                logging.warning(f"order extras save failed: {gift_exc}")
             _notify_admin_order(order_id, pack, player_id, final_price, user_id, username,
                                mix_packs_list=mix_packs if mix_packs is not None else None,
                                player_nick=player_nick or None,
@@ -2049,6 +2101,30 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Вже є в кошику"}); return
             db_exec("INSERT INTO cart (user_id, pack, added_at) VALUES (?,?,?)", (user_id, pack, created_at_now()))
             _json_response(self, {"ok": True, "message": "Додано до кошика"}); return
+
+        if path == "/api/cart/add-many":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            if user_id and not _rl_allow(f"cart:{user_id}", 20, 60):
+                _json_response(self, {"ok": False, "error": "Забагато дій з кошиком."}, 429); return
+            packs = data.get("packs") or data.get("items") or []
+            if not isinstance(packs, list) or not packs:
+                _json_response(self, {"ok": False, "error": "Невірні дані"}); return
+            added = 0
+            skipped = 0
+            for pack in packs:
+                pack = str(pack or "")
+                if pack not in ALL_PACKS:
+                    skipped += 1
+                    continue
+                cart_count = db_query_one("SELECT COUNT(*) FROM cart WHERE user_id=?", (user_id,))
+                if cart_count and cart_count[0] >= 20:
+                    skipped += 1
+                    continue
+                db_exec("INSERT INTO cart (user_id, pack, added_at) VALUES (?,?,?)", (user_id, pack, created_at_now()))
+                added += 1
+            _json_response(self, {"ok": True, "added": added, "skipped": skipped, "message": "Додано до кошика"}); return
 
         if path == "/api/cart/remove":
             item_id = int(data.get("id", 0))
@@ -2571,6 +2647,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Невірна ціна"}); return
             db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)",
                     (pack_name, price, created_at_now()))
+            try:
+                growth_features.check_and_notify_price_drops()
+            except Exception as drop_exc:
+                logging.warning(f"price drop check after admin price update failed: {drop_exc}")
             _json_response(self, {"ok": True, "message": f"Ціна оновлена: {pack_name} → {price} грн"}); return
 
         if path == "/api/admin/reset-price":
@@ -3018,6 +3098,35 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if len(text.strip()) > 3500:
                 _json_response(self, {"ok": False, "error": "Текст повідомлення задовгий"}, 400); return
             result = growth_features.message_customer(user_id, text, order_id or None)
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/saved-players":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            result = growth_features.save_player_id(user_id, data.get("player_id"), data.get("label"))
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path in ("/api/saved-players/delete", "/api/saved-players/remove"):
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            result = growth_features.delete_saved_player(user_id, data.get("player_id"), data.get("id"))
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/price-alerts/toggle":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            result = growth_features.toggle_price_alert(user_id, data.get("alert_type"), data.get("pack_key"))
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/notify-new-rp":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = growth_features.notify_new_rp_subscribers(data.get("text") or data.get("message"))
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/verify-payment":
