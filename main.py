@@ -14,6 +14,8 @@ from db_compat import (
     borrow_pg_connection,
     return_pg_connection,
     is_pg_disconnect_error,
+    sql_amount_int,
+    upgrade_telegram_id_columns_to_bigint,
 )
 import growth_features
 import shop_plus
@@ -583,6 +585,8 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS pending_wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, username TEXT, created_at TEXT, status TEXT DEFAULT 'pending', prize_id TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_profile (user_id {id_type} PRIMARY KEY, first_seen TEXT, last_seen TEXT, consecutive_days INTEGER DEFAULT 0, last_login_date TEXT, username TEXT)")
     _migration_add_column(connection, "user_profile", "username", "TEXT")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS known_users (user_id {id_type} PRIMARY KEY, username TEXT, updated_at TEXT)")
+    _migration_execute(connection, "CREATE INDEX IF NOT EXISTS idx_known_users_username ON known_users(username)", optional=True)
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS price_overrides (pack_name TEXT PRIMARY KEY, price INTEGER, updated_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS points_price_overrides (item_id TEXT PRIMARY KEY, cost INTEGER, updated_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS custom_points_items (id TEXT PRIMARY KEY, name TEXT, cost INTEGER, bonus_type TEXT, created_at TEXT)")
@@ -617,6 +621,14 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, alert_type TEXT, pack_key TEXT, baseline_price REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT, last_notified_at TEXT)")
     _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)", optional=True)
     connection.commit()
+    try:
+        upgrade_telegram_id_columns_to_bigint(connection)
+    except Exception as exc:
+        logging.warning("telegram id BIGINT migration failed: %s", exc)
+        try:
+            connection.rollback()
+        except Exception:
+            pass
 
 run_migrations(conn)
 
@@ -1167,6 +1179,13 @@ def resolve_message_target(target) -> int:
             f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
             "ORDER BY last_seen DESC LIMIT 1"
         )
+    known_cols = _table_column_names("known_users")
+    if "username" in known_cols and "user_id" in known_cols:
+        lookups.append(
+            "SELECT user_id, updated_at FROM known_users "
+            f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+            "ORDER BY updated_at DESC LIMIT 1"
+        )
     lookups.extend((
         "SELECT chat_id, created_at FROM orders "
         f"WHERE {_username_sql_norm('user')}=? AND chat_id IS NOT NULL "
@@ -1221,6 +1240,10 @@ def _admin_lookup_user_id(query_raw: str) -> int:
 
 def _admin_username_for_user(user_id: int):
     lookups = []
+    if "username" in _table_column_names("known_users"):
+        lookups.append(
+            "SELECT username FROM known_users WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1"
+        )
     if "username" in _table_column_names("user_profile"):
         lookups.append(
             "SELECT username FROM user_profile WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1"
@@ -1457,6 +1480,34 @@ def grant_achievement(user_id, ach_id):
         grant_achievement(user_id, "collector")
     return True
 
+def _remember_known_user(user_id, username=None):
+    """Keep known_users in sync so @username search works before the first order."""
+    if not user_id:
+        return
+    uname = ""
+    if username is not None:
+        uname = str(username or "").strip().lstrip("@")[:64]
+    try:
+        existing = db_query_one("SELECT username FROM known_users WHERE user_id=?", (user_id,))
+        if uname:
+            db_exec(
+                "INSERT OR REPLACE INTO known_users (user_id, username, updated_at) VALUES (?,?,?)",
+                (user_id, uname, created_at_now()),
+            )
+        elif existing:
+            db_exec(
+                "UPDATE known_users SET updated_at=? WHERE user_id=?",
+                (created_at_now(), user_id),
+            )
+        else:
+            db_exec(
+                "INSERT OR IGNORE INTO known_users (user_id, username, updated_at) VALUES (?,?,?)",
+                (user_id, None, created_at_now()),
+            )
+    except Exception as exc:
+        logging.warning("could not save known_users row for %s: %s", user_id, exc)
+
+
 def update_user_profile(user_id, username=None):
     today = datetime.now().strftime("%Y-%m-%d")
     profile = db_query_one("SELECT first_seen, last_login_date, consecutive_days FROM user_profile WHERE user_id=?", (user_id,))
@@ -1484,6 +1535,7 @@ def update_user_profile(user_id, username=None):
                 db_exec("UPDATE user_profile SET username=? WHERE user_id=?", (uname, user_id))
             except Exception as exc:
                 logging.warning("could not save username for %s: %s", user_id, exc)
+    _remember_known_user(user_id, username=username)
 
 
 def _username_from_webapp_request(handler, data=None) -> str:
@@ -1565,7 +1617,7 @@ def check_achievements(user_id):
         if wheel[1] >= 20: grant_achievement(user_id, "gambler")
         if wheel[1] >= 10: grant_achievement(user_id, "risky")
 
-    top = db_query("SELECT chat_id FROM (SELECT chat_id, SUM(COALESCE(CAST(amount AS INTEGER),0)) as total FROM orders WHERE status='done' GROUP BY chat_id ORDER BY total DESC LIMIT 1)")
+    top = db_query(f"SELECT chat_id FROM (SELECT chat_id, SUM({sql_amount_int('amount')}) as total FROM orders WHERE status='done' GROUP BY chat_id ORDER BY total DESC LIMIT 1)")
     if top and top[0][0] == user_id:
         grant_achievement(user_id, "legend")
 
@@ -1742,11 +1794,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 target_id = int(params.get("user_id", 0))
             except Exception:
                 target_id = 0
-            target_username = (params.get("username") or "").strip().lstrip("@")
+            target_username = (params.get("username") or "").strip()
             if not target_id and target_username:
-                row_u = db_query_one("SELECT DISTINCT chat_id FROM orders WHERE user=? AND chat_id IS NOT NULL LIMIT 1", (target_username,))
-                if row_u:
-                    target_id = row_u[0]
+                target_id = _admin_lookup_user_id(target_username)
             if not target_id:
                 _json_response(self, {"ok": False, "error": "Користувача не знайдено. Введіть коректний @тег або Telegram ID"}); return
             done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (target_id,))
@@ -1762,8 +1812,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if aid in ACHIEVEMENTS:
                     a = ACHIEVEMENTS[aid]
                     achs.append({"id": aid, "emoji": a["emoji"], "name": a["name"]})
-            urow = db_query_one("SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user!='' LIMIT 1", (target_id,))
-            username = urow[0] if urow else None
+            username = _admin_username_for_user(target_id)
             _json_response(self, {
                 "ok": True, "user_id": target_id,
                 "username": username,
@@ -1875,7 +1924,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
 
         if path == "/api/top":
             rows = db_query(
-                "SELECT MAX(user) as user, chat_id, SUM(CAST(COALESCE(amount,0) AS INTEGER)) as total "
+                f"SELECT MAX(user) as user, chat_id, SUM({sql_amount_int('amount')}) as total "
                 "FROM orders WHERE status='done' GROUP BY chat_id ORDER BY total DESC LIMIT 10"
             )
             top = []
@@ -4439,12 +4488,12 @@ def get_done_sum(today_only=False):
     if today_only:
         today = datetime.now().strftime("%Y-%m-%d")
         row = db_query_one(
-            "SELECT COALESCE(SUM(CAST(COALESCE(amount, 0) AS INTEGER)), 0) FROM orders WHERE status='done' AND COALESCE(completed_at, created_at) LIKE ?",
+            f"SELECT COALESCE(SUM({sql_amount_int('amount')}), 0) FROM orders WHERE status='done' AND COALESCE(completed_at, created_at) LIKE ?",
             (f"{today}%",),
         )
     else:
         row = db_query_one(
-            "SELECT COALESCE(SUM(CAST(COALESCE(amount, 0) AS INTEGER)), 0) FROM orders WHERE status='done'"
+            f"SELECT COALESCE(SUM({sql_amount_int('amount')}), 0) FROM orders WHERE status='done'"
         )
     return _as_int(row[0] if row else 0)
 
@@ -4452,13 +4501,13 @@ def get_done_sum(today_only=False):
 def get_admin_stats_payload():
     today = datetime.now().strftime("%Y-%m-%d")
     row = db_query_one(
-        """
+        f"""
         SELECT
           COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END), 0),
           COALESCE(SUM(CASE WHEN status='canceled' THEN 1 ELSE 0 END), 0),
           COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0),
-          COALESCE(SUM(CASE WHEN status='done' THEN CAST(COALESCE(amount, 0) AS INTEGER) ELSE 0 END), 0),
-          COALESCE(SUM(CASE WHEN status='done' AND COALESCE(completed_at, created_at) LIKE ? THEN CAST(COALESCE(amount, 0) AS INTEGER) ELSE 0 END), 0)
+          COALESCE(SUM(CASE WHEN status='done' THEN {sql_amount_int('amount')} ELSE 0 END), 0),
+          COALESCE(SUM(CASE WHEN status='done' AND COALESCE(completed_at, created_at) LIKE ? THEN {sql_amount_int('amount')} ELSE 0 END), 0)
         FROM orders
         """,
         (f"{today}%",),
@@ -5699,7 +5748,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if text == "🏆 Топ донатерів":
         rows = db_query(
-            "SELECT MAX(user) as user, chat_id, SUM(CAST(COALESCE(amount,0) AS INTEGER)) as total "
+            f"SELECT MAX(user) as user, chat_id, SUM({sql_amount_int('amount')}) as total "
             "FROM orders WHERE status='done' GROUP BY chat_id ORDER BY total DESC LIMIT 10"
         )
         if not rows:
@@ -6638,6 +6687,14 @@ def _configure_growth_features():
         growth_settings=growth_features.growth_public_settings,
     )
     shop_plus.ensure_schema()
+    try:
+        upgrade_telegram_id_columns_to_bigint(conn)
+    except Exception as exc:
+        logging.warning("telegram id BIGINT migration failed: %s", exc)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
 
 _configure_growth_features()

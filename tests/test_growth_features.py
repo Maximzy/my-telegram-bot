@@ -236,6 +236,42 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         self.assertTrue(payload.get("already"))
 
+    def test_checkin_and_profile_accept_64bit_telegram_ids(self):
+        big_id = 8744758676
+        self.assertGreater(big_id, 2**31 - 1)
+        self.main.db_exec("DELETE FROM checkin_streaks WHERE user_id=?", (big_id,))
+        self.main.db_exec("DELETE FROM user_profile WHERE user_id=?", (big_id,))
+        self.main.update_user_profile(big_id, username="bigid")
+        result = self.growth.perform_checkin(big_id)
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(result.get("streak"), 1)
+        row = self.main.db_query_one("SELECT user_id, streak FROM checkin_streaks WHERE user_id=?", (big_id,))
+        self.assertTrue(row)
+        self.assertEqual(int(row[0]), big_id)
+        self.assertEqual(int(row[1]), 1)
+        status, payload = self._user("/api/checkin", big_id, method="POST", body={"user_id": big_id})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("already"), payload)
+        status, profile = self._user(f"/api/profile?user_id={big_id}", big_id)
+        self.assertEqual(status, 200, profile)
+        status, ordered = self._user(
+            "/api/submit-order",
+            big_id,
+            method="POST",
+            body={
+                "user_id": big_id,
+                "username": "bigid",
+                "pack": "60 UC - 40 грн",
+                "player_id": "5123456789",
+                "player_nick": "BigId",
+                "amount": 40,
+            },
+        )
+        self.assertEqual(status, 200, ordered)
+        self.assertTrue(ordered.get("ok"), ordered)
+        saved = self.main.db_query_one("SELECT chat_id FROM orders WHERE id=?", (ordered["order_id"],))
+        self.assertEqual(int(saved[0]), big_id)
+
     def _reset_referral_pair(self, buyer=BUYER, referrer=REFERRER):
         self.growth.init_growth_tables()
         self.growth.save_growth_settings({

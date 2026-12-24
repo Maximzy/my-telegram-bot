@@ -11,6 +11,19 @@ import threading
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 USE_POSTGRES = bool(DATABASE_URL)
 
+# Telegram ID columns that overflow PostgreSQL INTEGER (32-bit).
+TELEGRAM_ID_COLUMN_NAMES = (
+    "user_id",
+    "referrer_id",
+    "referred_id",
+    "admin_id",
+    "chat_id",
+    "from_user_id",
+    "resolved_by",
+)
+_SAFE_SQL_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_AMOUNT_COLUMN_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)?amount$", re.IGNORECASE)
+
 # Maps table name -> primary key column for INSERT OR REPLACE translation
 _INSERT_OR_REPLACE_PKS = {
     'settings': 'key',
@@ -40,6 +53,7 @@ _INSERT_OR_REPLACE_PKS = {
     'vip_weekly_spins': 'user_id',
     'vip_order_activations': 'order_id',
     'vip_emperor_gifts': None,
+    'known_users': 'user_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -85,6 +99,7 @@ _INSERT_OR_IGNORE_PKS = {
     'vip_weekly_spins': 'user_id',
     'vip_order_activations': 'order_id',
     'vip_emperor_gifts': None,
+    'known_users': 'user_id',
 }
 
 
@@ -109,13 +124,32 @@ def _adapt_sql(sql):
     # standalone column name (not part of user_id / username / current_user etc).
     sql = re.sub(r'(?<!["\w])user(?!["\w])', '"user"', sql, flags=re.IGNORECASE)
 
-    # `amount` is TEXT in orders. COALESCE(amount, 0) in PG fails
-    # ("COALESCE types text and integer cannot be matched").
-    # Rewrite to a safe cast that tolerates empty strings too.
+    # `amount` is TEXT in orders. COALESCE(amount, 0) / COALESCE(o.amount, 0)
+    # fails in PostgreSQL ("COALESCE types text and integer cannot be matched").
+    # CAST('' AS INTEGER) also fails. Rewrite to a safe numeric cast.
     sql = re.sub(
-        r'COALESCE\s*\(\s*amount\s*,\s*0\s*\)',
-        "COALESCE(NULLIF(amount, '')::int, 0)",
-        sql, flags=re.IGNORECASE
+        r"CAST\s*\(\s*COALESCE\s*\(\s*((?:[A-Za-z_][\w]*\.)?amount)\s*,\s*0\s*\)\s*AS\s+INTEGER\s*\)",
+        r"COALESCE(NULLIF(TRIM(CAST(\1 AS TEXT)), '')::bigint, 0)",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    sql = re.sub(
+        r"COALESCE\s*\(\s*CAST\s*\(\s*((?:[A-Za-z_][\w]*\.)?amount)\s+AS\s+INTEGER\s*\)\s*,\s*0\s*\)",
+        r"COALESCE(NULLIF(TRIM(CAST(\1 AS TEXT)), '')::bigint, 0)",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    sql = re.sub(
+        r"CAST\s*\(\s*((?:[A-Za-z_][\w]*\.)?amount)\s+AS\s+INTEGER\s*\)",
+        r"COALESCE(NULLIF(TRIM(CAST(\1 AS TEXT)), '')::bigint, 0)",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    sql = re.sub(
+        r"COALESCE\s*\(\s*((?:[A-Za-z_][\w]*\.)?amount)\s*,\s*0\s*\)",
+        r"COALESCE(NULLIF(TRIM(CAST(\1 AS TEXT)), '')::bigint, 0)",
+        sql,
+        flags=re.IGNORECASE,
     )
 
     # ── INSERT OR IGNORE -> INSERT ... ON CONFLICT DO NOTHING ──
@@ -447,11 +481,94 @@ def get_connection():
         return sqlite_conn, 'sqlite'
 
 
+def sql_amount_int(column="amount"):
+    """Portable integer expression for orders.amount (TEXT, NULL, or empty)."""
+    col = str(column or "amount").strip()
+    if not _AMOUNT_COLUMN_RE.fullmatch(col):
+        raise ValueError(f"unsupported amount column: {column}")
+    return f"CAST(COALESCE(NULLIF(TRIM(CAST({col} AS TEXT)), ''), '0') AS INTEGER)"
+
+
 def _connection_uses_postgres(connection):
     """True when this process or connection is talking to PostgreSQL."""
+    if isinstance(connection, PgConnectionWrapper):
+        return True
+    try:
+        import sqlite3
+        if isinstance(connection, sqlite3.Connection):
+            return False
+    except Exception:
+        pass
+    module_name = type(connection).__module__ if connection is not None else ""
+    if module_name.startswith("sqlite3"):
+        return False
     if USE_POSTGRES:
         return True
-    return isinstance(connection, PgConnectionWrapper)
+    return False
+
+
+def upgrade_telegram_id_columns_to_bigint(connection):
+    """
+    Idempotent PostgreSQL migration: widen 32-bit Telegram ID columns to BIGINT.
+    Safe to run on every boot. SQLite INTEGER already stores 64-bit values.
+    Returns a list of (table, column) pairs that were altered.
+    """
+    altered = []
+    if connection is None:
+        return altered
+    try:
+        import sqlite3
+        if isinstance(connection, sqlite3.Connection):
+            return altered
+    except Exception:
+        pass
+    if not _connection_uses_postgres(connection):
+        return altered
+
+    placeholders = ",".join("?" for _ in TELEGRAM_ID_COLUMN_NAMES)
+    scan_sql = f"""
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND data_type = 'integer'
+          AND (
+            column_name IN ({placeholders})
+            OR (table_name = 'admins' AND column_name = 'id')
+          )
+        ORDER BY table_name, ordinal_position
+    """
+    cur = connection.cursor()
+    try:
+        cur.execute(scan_sql, TELEGRAM_ID_COLUMN_NAMES)
+        rows = list(cur.fetchall() or [])
+    except Exception as exc:
+        logging.warning("telegram id BIGINT scan failed: %s", exc)
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        return altered
+
+    for row in rows:
+        table = str(row[0] or "")
+        column = str(row[1] or "")
+        if not _SAFE_SQL_IDENT.fullmatch(table) or not _SAFE_SQL_IDENT.fullmatch(column):
+            continue
+        if column not in TELEGRAM_ID_COLUMN_NAMES and not (table == "admins" and column == "id"):
+            continue
+        alter_sql = f'ALTER TABLE "{table}" ALTER COLUMN "{column}" TYPE BIGINT'
+        try:
+            cur.execute(alter_sql)
+            connection.commit()
+            altered.append((table, column))
+            logging.info("Upgraded %s.%s from INTEGER to BIGINT", table, column)
+        except Exception as exc:
+            logging.warning("telegram id BIGINT upgrade skipped for %s.%s: %s", table, column, exc)
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+    return altered
 
 
 def get_table_columns(connection, table_name):
