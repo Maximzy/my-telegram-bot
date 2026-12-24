@@ -485,7 +485,8 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_points_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, delta INTEGER, reason TEXT, created_at TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS wheel_data (user_id {id_type} PRIMARY KEY, last_free_spin TEXT, consecutive_losses INTEGER DEFAULT 0, paid_spin_count INTEGER DEFAULT 0)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS pending_wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, username TEXT, created_at TEXT, status TEXT DEFAULT 'pending', prize_id TEXT)")
-    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_profile (user_id {id_type} PRIMARY KEY, first_seen TEXT, last_seen TEXT, consecutive_days INTEGER DEFAULT 0, last_login_date TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_profile (user_id {id_type} PRIMARY KEY, first_seen TEXT, last_seen TEXT, consecutive_days INTEGER DEFAULT 0, last_login_date TEXT, username TEXT)")
+    _migration_add_column(connection, "user_profile", "username", "TEXT")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS price_overrides (pack_name TEXT PRIMARY KEY, price INTEGER, updated_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS points_price_overrides (item_id TEXT PRIMARY KEY, cost INTEGER, updated_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS custom_points_items (id TEXT PRIMARY KEY, name TEXT, cost INTEGER, bonus_type TEXT, created_at TEXT)")
@@ -1002,40 +1003,135 @@ def _parse_int(value, default=None):
         return default
 
 
+_NUMERIC_DM_TARGET_RE = re.compile(r"^\d+$")
+_USERNAME_NOT_FOUND_MSG = (
+    "❌ Користувача @{name} не знайдено в базі бота. "
+    "Вкажи числовий ID або попроси користувача написати боту /start."
+)
+
+
+def _normalize_dm_username(value) -> str:
+    text = str(value or "").strip()
+    if text.startswith("@"):
+        text = text[1:]
+    return text.strip().lower()
+
+
+def _username_sql_norm(column: str) -> str:
+    """SQLite and PostgreSQL both support LOWER/TRIM/LTRIM with a character set."""
+    return f"LTRIM(LOWER(TRIM(COALESCE({column}, ''))), '@')"
+
+
+def _table_column_names(table: str):
+    try:
+        return {str(c).lower() for c in get_table_columns(conn, table)}
+    except Exception:
+        return set()
+
+
+def _safe_username_lookup(sql, params):
+    try:
+        return db_query_one(sql, params)
+    except Exception as exc:
+        logging.warning("username lookup failed (%s): %s", sql, exc)
+        return None
+
+
+def resolve_message_target(target) -> int:
+    """Resolve a numeric Telegram ID or @username to a user/chat id.
+
+    Numeric strings matching ^\\d+$ are returned as int immediately.
+    Usernames are matched case-insensitively across tables that store them,
+    preferring the most recently seen match.
+    """
+    raw = str(target if target is not None else "").strip()
+    if not raw:
+        return 0
+    numeric_candidate = raw[1:].strip() if raw.startswith("@") else raw
+    if _NUMERIC_DM_TARGET_RE.fullmatch(raw) or (
+        raw.startswith("@") and _NUMERIC_DM_TARGET_RE.fullmatch(numeric_candidate)
+    ):
+        try:
+            value = int(numeric_candidate)
+        except (TypeError, ValueError):
+            return 0
+        return value if value > 0 else 0
+    uname = _normalize_dm_username(raw)
+    if not uname:
+        return 0
+
+    lookups = []
+    profile_cols = _table_column_names("user_profile")
+    if "username" in profile_cols:
+        lookups.append(
+            "SELECT user_id, last_seen FROM user_profile "
+            f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+            "ORDER BY last_seen DESC LIMIT 1"
+        )
+    lookups.extend((
+        "SELECT chat_id, created_at FROM orders "
+        f"WHERE {_username_sql_norm('user')}=? AND chat_id IS NOT NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+        "SELECT user_id, created_at FROM tickets "
+        f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+        "SELECT user_id, created_at FROM pending_wheel_spins "
+        f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+        "SELECT user_id, created_at FROM donations "
+        f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+        "SELECT user_id, created_at FROM refund_requests "
+        f"WHERE {_username_sql_norm('username')}=? AND user_id IS NOT NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+    ))
+    review_cols = _table_column_names("reviews")
+    if "user_id" in review_cols and "user" in review_cols:
+        order_col = "id" if "id" in review_cols else "rowid"
+        lookups.append(
+            f"SELECT user_id, {order_col} FROM reviews "
+            f"WHERE {_username_sql_norm('user')}=? AND user_id IS NOT NULL "
+            f"ORDER BY {order_col} DESC LIMIT 1"
+        )
+
+    candidates = []
+    for sql in lookups:
+        row = _safe_username_lookup(sql, (uname,))
+        if not row:
+            continue
+        found = _parse_int(row[0], 0) or 0
+        if found <= 0:
+            continue
+        stamp = str(row[1] or "") if len(row) > 1 else ""
+        candidates.append((stamp, found))
+    if not candidates:
+        return 0
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def username_not_found_error(target) -> str:
+    name = _normalize_dm_username(target) or str(target or "").strip().lstrip("@")
+    return _USERNAME_NOT_FOUND_MSG.format(name=name or "user")
+
+
 def _admin_lookup_user_id(query_raw: str) -> int:
     """Resolve a Telegram ID or @username from every table that stores either."""
-    q = (query_raw or "").strip().lstrip("@")
-    if not q:
-        return 0
-    as_id = _parse_int(q, None)
-    if as_id:
-        return as_id
-    q_lower = q.lower()
-    lookups = (
-        "SELECT chat_id FROM orders WHERE LOWER(user)=? AND chat_id IS NOT NULL LIMIT 1",
-        "SELECT user_id FROM tickets WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
-        "SELECT user_id FROM pending_wheel_spins WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
-        "SELECT user_id FROM donations WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
-    )
-    for sql in lookups:
-        try:
-            row = db_query_one(sql, (q_lower,))
-        except Exception as exc:
-            logging.warning(f"admin user lookup failed ({sql}): {exc}")
-            continue
-        found = _parse_int(row[0], 0) if row else 0
-        if found:
-            return found
-    return 0
+    return resolve_message_target(query_raw)
 
 
 def _admin_username_for_user(user_id: int):
-    lookups = (
+    lookups = []
+    if "username" in _table_column_names("user_profile"):
+        lookups.append(
+            "SELECT username FROM user_profile WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1"
+        )
+    lookups.extend((
         "SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user!='' LIMIT 1",
         "SELECT username FROM tickets WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
         "SELECT username FROM pending_wheel_spins WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
         "SELECT username FROM donations WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
-    )
+    ))
     for sql in lookups:
         try:
             row = db_query_one(sql, (user_id,))
@@ -1258,7 +1354,7 @@ def grant_achievement(user_id, ach_id):
         grant_achievement(user_id, "collector")
     return True
 
-def update_user_profile(user_id):
+def update_user_profile(user_id, username=None):
     today = datetime.now().strftime("%Y-%m-%d")
     profile = db_query_one("SELECT first_seen, last_login_date, consecutive_days FROM user_profile WHERE user_id=?", (user_id,))
     if not profile:
@@ -1278,6 +1374,22 @@ def update_user_profile(user_id):
                     (created_at_now(), cons, today, user_id))
         else:
             db_exec("UPDATE user_profile SET last_seen=? WHERE user_id=?", (created_at_now(), user_id))
+    if username is not None:
+        uname = str(username or "").strip().lstrip("@")[:64]
+        if uname:
+            try:
+                db_exec("UPDATE user_profile SET username=? WHERE user_id=?", (uname, user_id))
+            except Exception as exc:
+                logging.warning("could not save username for %s: %s", user_id, exc)
+
+
+def _username_from_webapp_request(handler, data=None) -> str:
+    init_data = _init_data_from_request(handler, data)
+    result = validate_telegram_init_data(init_data, TOKEN)
+    if not result.get("ok"):
+        return ""
+    user_obj = result.get("user") or {}
+    return str(user_obj.get("username") or "").strip()
 
 def check_achievements(user_id):
     update_user_profile(user_id)
@@ -1695,7 +1807,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            update_user_profile(user_id)
+            update_user_profile(user_id, username=_username_from_webapp_request(self, data=None) or None)
             profile = db_query_one("SELECT first_seen, last_seen, consecutive_days FROM user_profile WHERE user_id=?", (user_id,))
             done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (user_id,))
             total_orders = len(done_orders)
@@ -2244,8 +2356,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not user_id_matches_init_data(user_id, claimed):
                 _json_response(self, {"ok": False, "error": "user_id mismatch"}); return
             user_obj = result.get("user") or {}
-            uname_val = user_obj.get("username") or user_obj.get("first_name") or ""
-            update_user_profile(user_id)
+            uname_real = str(user_obj.get("username") or "").strip()
+            uname_val = uname_real or user_obj.get("first_name") or ""
+            update_user_profile(user_id, username=uname_real or None)
             _json_response(self, {"ok": True, "user_id": user_id, "username": uname_val}); return
 
         if path == "/api/track-visit":
@@ -2254,7 +2367,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _reject_user_auth(self, _auth_err); return
             if user_id:
                 if _rl_allow(f"visit:{user_id}", 5, 60):
-                    update_user_profile(user_id)
+                    update_user_profile(user_id, username=_username_from_webapp_request(self, data) or None)
                     threading.Thread(target=check_achievements, args=(user_id,), daemon=True).start()
             _json_response(self, {"ok": True}); return
 
@@ -2335,7 +2448,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                mix_packs_list=mix_packs if mix_packs is not None else None,
                                player_nick=player_nick or None,
                                payment_bank=payment_bank or None)
-            update_user_profile(user_id)
+            update_user_profile(user_id, username=username or None)
             if flash_order:
                 grant_achievement(user_id, "flash")
             _json_response(self, {"ok": True, "order_id": order_id, "final_price": final_price,
@@ -2379,7 +2492,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 urllib.request.urlopen(req, timeout=5)
             except Exception as e:
                 logging.warning(f"TG order admin notify error: {e}")
-            update_user_profile(user_id)
+            update_user_profile(user_id, username=username or None)
             _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount}); return
 
         if path == "/api/cart/add":
@@ -3417,16 +3530,35 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            user_id = _parse_int(data.get("user_id"), 0) or 0
+            raw_target = data.get("target")
+            if raw_target in (None, ""):
+                raw_target = data.get("username")
+            if raw_target in (None, ""):
+                raw_target = data.get("user_id")
             text = str(data.get("text", "") or "")
             order_id = str(data.get("order_id", "") or "").strip()
+            raw_target_text = str(raw_target if raw_target is not None else "").strip()
+            user_id = resolve_message_target(raw_target)
             if user_id <= 0:
+                looks_numeric = bool(
+                    _NUMERIC_DM_TARGET_RE.fullmatch(raw_target_text)
+                    or (
+                        raw_target_text.startswith("@")
+                        and _NUMERIC_DM_TARGET_RE.fullmatch(raw_target_text[1:].strip())
+                    )
+                )
+                if raw_target_text and not looks_numeric:
+                    _json_response(self, {"ok": False, "error": username_not_found_error(raw_target_text)}, 400); return
                 _json_response(self, {"ok": False, "error": "Невірний user_id"}, 400); return
             if not text.strip():
                 _json_response(self, {"ok": False, "error": "Текст повідомлення порожній"}, 400); return
             if len(text.strip()) > 3500:
                 _json_response(self, {"ok": False, "error": "Текст повідомлення задовгий"}, 400); return
             result = growth_features.message_customer(user_id, text, order_id or None)
+            if result.get("ok"):
+                resolved_username = _admin_username_for_user(user_id)
+                if resolved_username:
+                    result["username"] = resolved_username
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/saved-players":
@@ -4157,7 +4289,7 @@ def get_miniapp_url():
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     user_states[uid] = None
-    update_user_profile(uid)
+    update_user_profile(uid, username=(update.effective_user.username or None))
     if context.args:
         arg = context.args[0]
         if arg.startswith("ref_"):
@@ -4204,7 +4336,7 @@ async def achievements_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
-    update_user_profile(uid)
+    update_user_profile(uid, username=(update.effective_user.username or None))
     done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (uid,))
     total_spent = sum(order_amount_or_current_price(r[1], r[0]) for r in done_orders)
     total_uc = 0
@@ -4902,12 +5034,29 @@ async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(uid):
         await update.message.reply_text("⛔ Тільки для адміна."); return
     if not context.args or len(context.args) < 2:
-        await update.message.reply_text("Використання: /msg <user_id> <текст>"); return
-    target_id = _parse_int(context.args[0], 0) or 0
+        await update.message.reply_text("Використання: /msg @username текст або /msg user_id текст"); return
+    raw_target = str(context.args[0] or "").strip()
     text = " ".join(context.args[1:]).strip()
+    target_id = resolve_message_target(raw_target)
+    if target_id <= 0:
+        looks_numeric = bool(
+            _NUMERIC_DM_TARGET_RE.fullmatch(raw_target)
+            or (
+                raw_target.startswith("@")
+                and _NUMERIC_DM_TARGET_RE.fullmatch(raw_target[1:].strip())
+            )
+        )
+        if raw_target and not looks_numeric:
+            await update.message.reply_text(username_not_found_error(raw_target)); return
+        await update.message.reply_text("❌ Невірний user_id"); return
     result = growth_features.message_customer(target_id, text)
     if result.get("ok"):
-        await update.message.reply_text(f"✅ Повідомлення надіслано клієнту {target_id}.")
+        resolved_username = _admin_username_for_user(target_id)
+        if resolved_username:
+            confirm = f"✅ Повідомлення надіслано клієнту @{resolved_username} (ID {target_id})."
+        else:
+            confirm = f"✅ Повідомлення надіслано клієнту ID {target_id}."
+        await update.message.reply_text(confirm)
     else:
         await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося надіслати'}")
 
@@ -5466,7 +5615,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif disc_pct and disc_src == "ref":
             db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
 
-        update_user_profile(uid)
+        update_user_profile(uid, username=(update.effective_user.username or None))
 
         nick_line = f"\n🪪 Нік: *{nick}*" if nick else ""
         price_text = f"💵 Сума: *{final_price} грн*"
