@@ -20,13 +20,15 @@ venv/bin/pip install -r requirements.txt
 cp .env.example .env
 ```
 
+`ADMIN_PASSWORD` must be set in the environment before starting the bot. There is no hardcoded fallback.
+
 Fill in your values:
 
 | Variable | Where to get |
 |----------|-------------|
 | `TELEGRAM_BOT_TOKEN` | [@BotFather](https://t.me/BotFather) → `/newbot` |
 | `OWNER_ID` | [@userinfobot](https://t.me/userinfobot) → your numeric ID |
-| `ADMIN_PASSWORD` | Any password you want for admin panel |
+| `ADMIN_PASSWORD` | Required admin password (no default; set before deploy) |
 | `MONOBANK_TOKEN` | [api.monobank.ua](https://api.monobank.ua/) → get personal token |
 | `MONOBANK_ACCOUNT_ID` | Run `test_apis.py` after setting token — prints account ID |
 | `PAYMENT_CARD` | Your Monobank card number (users send money here) |

@@ -1597,16 +1597,18 @@ function discountedPrice(price, pct) {
 }
 
 // ─── API ─────────────────────────────────────────────────────────────────────
+function telegramInitData() {
+  return (tg && tg.initData) ? tg.initData : '';
+}
+
 async function api(path, method = 'GET', body = null) {
-  // Auto-inject auth_uid for all admin calls — trusted admins bypass password check
-  if (path.includes('/api/admin/') && uid) {
-    if (method === 'GET') {
-      path += (path.includes('?') ? '&' : '?') + 'auth_uid=' + uid;
-    } else {
-      body = Object.assign({ auth_uid: uid }, body || {});
-    }
+  const headers = { 'Content-Type': 'application/json' };
+  const initData = telegramInitData();
+  if (initData) headers['X-Telegram-Init-Data'] = initData;
+  if (adminPass) {
+    headers['X-Admin-Token'] = adminPass;
   }
-  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  const opts = { method, headers };
   if (body) opts.body = JSON.stringify(body);
   try {
     const r = await fetch(BASE + path, opts);
@@ -1670,29 +1672,47 @@ function updateNezukoMood(m) {
 
 function startSSE() {
   if (_sseSource) { try { _sseSource.close(); } catch(_){} _sseSource = null; }
-  const url = '/api/sse' + (uid ? '?user_id=' + uid : '');
+  const headers = {};
+  const initData = telegramInitData();
+  if (initData) headers['X-Telegram-Init-Data'] = initData;
   try {
-    _sseSource = new EventSource(url);
-    _sseSource.onmessage = function(e) {
-      try {
-        const d = JSON.parse(e.data);
-        if (d.online !== undefined) {
-          document.getElementById('onlineCnt').textContent = d.online;
-          const nz = document.getElementById('nezukoOnlineCnt');
-          if (nz) nz.textContent = d.online;
+    const controller = new AbortController();
+    _sseSource = { close() { try { controller.abort(); } catch(_){} } };
+    fetch(BASE + '/api/sse', { headers, signal: controller.signal }).then(async (resp) => {
+      if (!resp.ok || !resp.body) throw new Error('sse failed');
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop();
+        for (const part of parts) {
+          const line = part.split('\n').find(l => l.startsWith('data: '));
+          if (!line) continue;
+          try {
+            const d = JSON.parse(line.slice(6));
+            if (d.online !== undefined) {
+              document.getElementById('onlineCnt').textContent = d.online;
+              const nz = document.getElementById('nezukoOnlineCnt');
+              if (nz) nz.textContent = d.online;
+            }
+            if (d.mood) updateNezukoMood(d.mood);
+            if (d.notifications && d.notifications.length) {
+              d.notifications.forEach(n => showPushNotif(n.message, n.type));
+            }
+          } catch(_) {}
         }
-        if (d.mood) updateNezukoMood(d.mood);
-        if (d.notifications && d.notifications.length) {
-          d.notifications.forEach(n => showPushNotif(n.message, n.type));
-        }
-      } catch(_) {}
-    };
-    _sseSource.onerror = function() {
-      try { _sseSource.close(); } catch(_) {}
+      }
+      throw new Error('sse closed');
+    }).catch((err) => {
+      if (err && err.name === 'AbortError') return;
       _sseSource = null;
       if (_sseFallbackTimer) clearTimeout(_sseFallbackTimer);
       _sseFallbackTimer = setTimeout(startSSE, 10000);
-    };
+    });
   } catch(_) {
     // SSE не підтримується — fallback на polling
     setInterval(pollNotifications, 15000);
@@ -2640,7 +2660,7 @@ function switchOrdersTab(el, tab) {
 async function loadAdminCarts() {
   const el = document.getElementById('adminCartList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/carts?password=${adminPass}`);
+  const r = await api(`/api/admin/carts`);
   const items = r.items || [];
   if (!items.length) { el.innerHTML = '<div class="empty">🛒 Кошики порожні</div>'; return; }
   const byUser = {};
@@ -3118,7 +3138,7 @@ function showAch(a) {
 function aLogin() {
   const pwd = document.getElementById('aPassInput').value;
   api('/api/admin/auth', 'POST', { password: pwd }).then(r => {
-    if (r.ok) { adminPass = pwd; sessionStorage.setItem('ap', pwd); showAdminPanel(); loadAOrders(); }
+    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); loadAOrders(); }
     else toast(r.error || 'Невірний пароль', 'error');
   });
 }
@@ -3127,7 +3147,7 @@ let adminBadgeInterval = null;
 
 async function updateAdminBadge() {
   if (!adminPass) return;
-  const r = await api(`/api/admin/stats?password=${adminPass}`);
+  const r = await api(`/api/admin/stats`);
   const badge = document.getElementById('adminTicketBadge');
   if (!badge) return;
   const cnt = (r && r.ok && r.open_tickets > 0) ? r.open_tickets : 0;
@@ -3183,7 +3203,7 @@ async function loadAOrders() {
   const countEl = document.getElementById('aOrdsCount');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const q = encodeURIComponent((document.getElementById('aOrdsSearch')?.value || '').trim());
-  const r = await api(`/api/admin/search-orders?password=${encodeURIComponent(adminPass)}&status=${_aOrdsStatus}&q=${q}&limit=150`);
+  const r = await api(`/api/admin/search-orders?status=${_aOrdsStatus}&q=${q}&limit=150`);
   const orders = r.orders || [];
   if (countEl) countEl.textContent = orders.length ? `Знайдено: ${orders.length}${orders.length >= 150 ? '+ (показані перші 150)' : ''}` : '';
   if (!orders.length) {
@@ -3211,14 +3231,14 @@ async function loadAOrders() {
 }
 
 async function aAction(id, action) {
-  const r = await api('/api/admin/action', 'POST', { password: adminPass, order_id: id, action });
+  const r = await api('/api/admin/action', 'POST', { order_id: id, action });
   if (r.ok) { toast(r.message, 'success'); loadAOrders(); }
   else toast(r.error || 'Помилка', 'error');
 }
 
 async function loadAStats() {
   const el = document.getElementById('aStats');
-  const r = await api(`/api/admin/stats?password=${adminPass}`);
+  const r = await api(`/api/admin/stats`);
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
   el.innerHTML = `
     <div class="stats-grid">
@@ -3261,7 +3281,7 @@ async function loadAPolicy() {
 async function saveAPolicy() {
   const text = (document.getElementById('aPolicyInput').value || '').trim();
   if (!text) { toast('Текст порожній', 'error'); return; }
-  const r = await api('/api/admin/set_policy', 'POST', { password: adminPass, policy: text });
+  const r = await api('/api/admin/set_policy', 'POST', { policy: text });
   if (r.ok) {
     toast('Політику оновлено ✅', 'success');
     document.getElementById('aPolicyCurrentWrap').textContent = text;
@@ -3271,7 +3291,7 @@ async function saveAPolicy() {
 }
 
 async function loadAdmins() {
-  const r = await api(`/api/admin/admins?password=${adminPass}`);
+  const r = await api(`/api/admin/admins`);
   document.getElementById('aAdminsList').innerHTML = (r.admins || []).map(a => `
     <div class="card" style="margin-bottom:6px;padding:10px 14px;font-size:13px">
       👤 ID: ${a.id}${a.id === r.owner_id ? ' 👑 Власник' : ''}
@@ -3281,7 +3301,7 @@ async function loadAdmins() {
 async function toggleAdmin(action) {
   const id = parseInt(document.getElementById('aAdminId').value) || 0;
   if (!id) { toast('Введіть User ID', 'error'); return; }
-  const r = await api('/api/admin/toggle-admin', 'POST', { password: adminPass, user_id: id, action });
+  const r = await api('/api/admin/toggle-admin', 'POST', { user_id: id, action });
   if (r.ok) { toast(r.message, 'success'); loadAdmins(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3289,7 +3309,7 @@ async function toggleAdmin(action) {
 async function loadAPromos() {
   const el = document.getElementById('aPromosList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/promos?password=${adminPass}`);
+  const r = await api(`/api/admin/promos`);
   const promos = r.promos || [];
   if (!promos.length) { el.innerHTML = '<div class="empty">Промокодів немає</div>'; return; }
   el.innerHTML = promos.map(p => `
@@ -3320,7 +3340,7 @@ async function createPromo() {
   const uses = parseInt(document.getElementById('npUses').value) || -1;
   const secret = document.getElementById('npSecret').checked;
   if (!code || !type) { toast('Заповни всі поля', 'error'); return; }
-  let body = { password: adminPass, code, bonus_type: type, uses, secret };
+  let body = { code, bonus_type: type, uses, secret };
   if (type === 'discount_custom') {
     const pct = parseInt(document.getElementById('npDiscPct').value) || 0;
     const minUC = parseInt(document.getElementById('npMinUC').value) || 0;
@@ -3342,7 +3362,7 @@ async function createPromo() {
 
 function deletePromo(code) {
   showConfirmModal(`Видалити промокод ${code}?`, async () => {
-    const r = await api('/api/admin/delete-promo', 'POST', { password: adminPass, code });
+    const r = await api('/api/admin/delete-promo', 'POST', { code });
     if (r.ok) { toast(r.message, 'success'); loadAPromos(); }
     else toast(r.error || 'Помилка', 'error');
   });
@@ -3351,7 +3371,7 @@ function deletePromo(code) {
 async function loadAPrices() {
   const el = document.getElementById('aPricesList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/prices?password=${adminPass}`);
+  const r = await api(`/api/admin/prices`);
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
   const sel = document.getElementById('pricePackSel');
   sel.innerHTML = '<option value="">— Оберіть пак —</option>';
@@ -3396,7 +3416,7 @@ async function doUpdatePrice() {
   const price = parseInt(document.getElementById('priceNewVal').value) || 0;
   if (!pack) { toast('Оберіть пак', 'error'); return; }
   if (price < 1) { toast('Введіть ціну > 0', 'error'); return; }
-  const r = await api('/api/admin/update-price', 'POST', { password: adminPass, pack_name: pack, price });
+  const r = await api('/api/admin/update-price', 'POST', { pack_name: pack, price });
   if (r.ok) { toast(r.message, 'success'); loadAPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3404,7 +3424,7 @@ async function doUpdatePrice() {
 async function doResetPrice() {
   const pack = document.getElementById('pricePackSel').value;
   if (!pack) { toast('Оберіть пак', 'error'); return; }
-  const r = await api('/api/admin/reset-price', 'POST', { password: adminPass, pack_name: pack });
+  const r = await api('/api/admin/reset-price', 'POST', { pack_name: pack });
   if (r.ok) { toast(r.message, 'success'); loadAPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3412,7 +3432,7 @@ async function doResetPrice() {
 async function loadAPointsPrices() {
   const el = document.getElementById('aPointsPricesList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/points-shop-prices`, 'POST', { password: adminPass });
+  const r = await api(`/api/admin/points-shop-prices`, 'POST', {});
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
   const sel = document.getElementById('pointsPriceItemSel');
   sel.innerHTML = '<option value="">— Оберіть стандартний товар —</option>';
@@ -3461,7 +3481,7 @@ async function doAddCustomPrize() {
   if (!name) { toast('Введіть назву призу', 'error'); return; }
   if (cost < 1) { toast('Ціна має бути > 0', 'error'); return; }
   if (!bonus_type) { toast('Оберіть тип призу', 'error'); return; }
-  const r = await api('/api/admin/add_points_item', 'POST', { password: adminPass, name, cost, bonus_type });
+  const r = await api('/api/admin/add_points_item', 'POST', { name, cost, bonus_type });
   if (r.ok) {
     toast(r.message, 'success');
     document.getElementById('customPrizeName').value = '';
@@ -3472,14 +3492,14 @@ async function doAddCustomPrize() {
 }
 
 async function doTogglePointsItem(item_id) {
-  const r = await api('/api/admin/toggle-points-item', 'POST', { password: adminPass, item_id });
+  const r = await api('/api/admin/toggle-points-item', 'POST', { item_id });
   if (r.ok) { toast(r.message, 'success'); loadAPointsPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
 
 function doDeleteCustomPrize(item_id) {
   showConfirmModal('Видалити цей приз?', async () => {
-    const r = await api('/api/admin/delete_points_item', 'POST', { password: adminPass, item_id });
+    const r = await api('/api/admin/delete_points_item', 'POST', { item_id });
     if (r.ok) { toast(r.message, 'success'); loadAPointsPrices(); }
     else toast(r.error || 'Помилка', 'error');
   });
@@ -3490,7 +3510,7 @@ async function doUpdatePointsPrice() {
   const cost = parseInt(document.getElementById('pointsPriceNewVal').value) || 0;
   if (!item_id) { toast('Оберіть товар', 'error'); return; }
   if (cost < 1) { toast('Введіть ціну > 0', 'error'); return; }
-  const r = await api('/api/admin/update-points-price', 'POST', { password: adminPass, item_id, cost });
+  const r = await api('/api/admin/update-points-price', 'POST', { item_id, cost });
   if (r.ok) { toast(r.message, 'success'); loadAPointsPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3498,7 +3518,7 @@ async function doUpdatePointsPrice() {
 async function doResetPointsPrice() {
   const item_id = document.getElementById('pointsPriceItemSel').value;
   if (!item_id) { toast('Оберіть товар', 'error'); return; }
-  const r = await api('/api/admin/reset-points-price', 'POST', { password: adminPass, item_id });
+  const r = await api('/api/admin/reset-points-price', 'POST', { item_id });
   if (r.ok) { toast(r.message, 'success'); loadAPointsPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3506,7 +3526,7 @@ async function doResetPointsPrice() {
 async function loadATgPrices() {
   const el = document.getElementById('aTgPremList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/tg-prices?password=${adminPass}`);
+  const r = await api(`/api/admin/tg-prices`);
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error || 'Помилка') + '</div>'; return; }
   const starsInput = document.getElementById('tgStarsRateInput');
   starsInput.value = r.stars_rate;
@@ -3532,7 +3552,7 @@ async function doSaveTgPrices() {
     const rawRate = (document.getElementById('tgStarsRateInput').value || '').replace(',', '.');
   const rate = parseFloat(rawRate) || 0;
   if (rate <= 0) { toast('Введіть курс зірок > 0', 'error'); return; }
-  const payload = { password: adminPass, stars_rate: rate };
+  const payload = { stars_rate: rate };
   const premInputs = document.querySelectorAll('[id^="tgPremPrice_"]');
   premInputs.forEach(inp => {
     const packId = inp.id.replace('tgPremPrice_', '');
@@ -3545,7 +3565,7 @@ async function doSaveTgPrices() {
 }
 
 async function doResetTgPrice(key) {
-  const r = await api('/api/admin/reset-tg-prices', 'POST', { password: adminPass, key });
+  const r = await api('/api/admin/reset-tg-prices', 'POST', { key });
   if (r.ok) { toast(r.message, 'success'); loadATgPrices(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3553,7 +3573,7 @@ async function doResetTgPrice(key) {
 async function loadAReviews() {
   const el = document.getElementById('aReviewsList');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/reviews?password=${adminPass}`);
+  const r = await api(`/api/admin/reviews`);
   const revs = r.reviews || [];
   if (!revs.length) { el.innerHTML = '<div class="empty">Відгуків немає</div>'; return; }
   el.innerHTML = revs.map(rv => `
@@ -3569,7 +3589,7 @@ async function loadAReviews() {
 }
 
 async function delReview(id) {
-  const r = await api('/api/admin/delete-review', 'POST', { password: adminPass, review_id: id });
+  const r = await api('/api/admin/delete-review', 'POST', { review_id: id });
   if (r.ok) { toast('Видалено', 'success'); loadAReviews(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3578,7 +3598,7 @@ async function doGrantAch() {
   const uid2 = parseInt(document.getElementById('achUID').value) || 0;
   const id = document.getElementById('achSel').value;
   if (!uid2 || !id) { toast('Заповни всі поля', 'error'); return; }
-  const r = await api('/api/admin/grant-achievement', 'POST', { password: adminPass, user_id: uid2, achievement_id: id });
+  const r = await api('/api/admin/grant-achievement', 'POST', { user_id: uid2, achievement_id: id });
   if (r.ok) toast(r.message, 'success'); else toast(r.error || 'Помилка', 'error');
 }
 
@@ -3586,7 +3606,7 @@ async function doRevokeAch() {
   const uid2 = parseInt(document.getElementById('achUID').value) || 0;
   const id = document.getElementById('achSel').value;
   if (!uid2 || !id) { toast('Заповни всі поля', 'error'); return; }
-  const r = await api('/api/admin/revoke-achievement', 'POST', { password: adminPass, user_id: uid2, achievement_id: id });
+  const r = await api('/api/admin/revoke-achievement', 'POST', { user_id: uid2, achievement_id: id });
   if (r.ok) toast(r.message, 'success'); else toast(r.error || 'Помилка', 'error');
 }
 
@@ -3595,7 +3615,7 @@ async function doFind() {
   if (!oid) { toast('Введіть ID', 'error'); return; }
   const el = document.getElementById('findResult');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/find?password=${adminPass}&order_id=${encodeURIComponent(oid)}`);
+  const r = await api(`/api/admin/find?order_id=${encodeURIComponent(oid)}`);
   if (!r.ok) { el.innerHTML = `<div class="empty">${esc(r.error || 'Не знайдено')}</div>`; return; }
   const cls = { pending: 's-pending', done: 's-done', canceled: 's-canceled' };
   const lbl = { pending: '⏳ Очікує', done: '✅ Виконано', canceled: '❌ Відхилено' };
@@ -3619,7 +3639,7 @@ function doBroadcast() {
   const msg = document.getElementById('bcastMsg').value.trim();
   if (!msg) { toast('Повідомлення порожнє', 'error'); return; }
   showConfirmModal(`Надіслати всім: "${msg.slice(0,50)}${msg.length>50?'...':''}"?`, async () => {
-    const r = await api('/api/admin/broadcast', 'POST', { password: adminPass, message: msg });
+    const r = await api('/api/admin/broadcast', 'POST', { message: msg });
     if (r.ok) { toast(r.message, 'success'); document.getElementById('bcastMsg').value = ''; }
     else toast(r.error || 'Помилка', 'error');
   });
@@ -3628,7 +3648,7 @@ function doBroadcast() {
 async function loadPendingWheels() {
   const el = document.getElementById('pendingWheels');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/pending-wheels?password=${adminPass}`);
+  const r = await api(`/api/admin/pending-wheels`);
   const spins = r.spins || [];
   if (!spins.length) { el.innerHTML = '<div class="empty">🎰 Немає запитів на колесо</div>'; return; }
   el.innerHTML = spins.map(s => `
@@ -3642,7 +3662,7 @@ async function loadPendingWheels() {
 
 function approveWheel(spinId) {
   showConfirmModal(`Крутити колесо для запиту #${spinId}?`, async () => {
-    const r = await api('/api/admin/approve-wheel', 'POST', { password: adminPass, spin_id: spinId });
+    const r = await api('/api/admin/approve-wheel', 'POST', { spin_id: spinId });
     if (r.ok) { toast(`✅ Приз: ${r.prize?.name} — ${r.message}`, 'success'); loadPendingWheels(); }
     else toast(r.error || 'Помилка', 'error');
   });
@@ -3659,7 +3679,7 @@ function switchWheelTab(el, tab) {
 async function loadWheelHistory() {
   const el = document.getElementById('wheelHistory');
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/wheel-history?password=${adminPass}`);
+  const r = await api(`/api/admin/wheel-history`);
   const history = r.history || [];
   if (!history.length) { el.innerHTML = '<div class="empty">📊 Поки немає результатів</div>'; return; }
   const prizeIcon = p => {
@@ -3828,7 +3848,7 @@ async function loadATickets(filter) {
   const el = document.getElementById('aTicketsList');
   if (!el) return;
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/tickets?password=${encodeURIComponent(adminPass)}&status=${currentAdminTicketFilter}`);
+  const r = await api(`/api/admin/tickets?status=${currentAdminTicketFilter}`);
   if (!r.ok) { el.innerHTML = `<div class="empty">${r.error || 'Помилка'}</div>`; return; }
   if (!r.tickets.length) { el.innerHTML = '<div class="empty">Тікетів немає</div>'; return; }
   el.innerHTML = r.tickets.map(t => `
@@ -3857,7 +3877,7 @@ async function openAdminTicketChat(id) {
   document.getElementById('aTicketsListView').style.display = 'none';
   document.getElementById('aTicketChatView').style.display = 'block';
   document.getElementById('aTicketMessages').innerHTML = '<div class="empty"><div class="spinner"></div></div>';
-  const r = await api(`/api/admin/ticket/messages?password=${encodeURIComponent(adminPass)}&ticket_id=${id}`);
+  const r = await api(`/api/admin/ticket/messages?ticket_id=${id}`);
   if (!r.ok) { document.getElementById('aTicketMessages').innerHTML = `<div class="empty">${r.error||'Помилка'}</div>`; return; }
   const t = r.ticket || {};
   document.getElementById('aTicketChatTitle').textContent = `#${id} ${t.category||''} — ${t.user||''}`;
@@ -3885,9 +3905,7 @@ function closeAdminTicketChat() {
 
 async function setAdminTicketStatus(status) {
   if (!currentAdminTicketId) return;
-  const r = await api('/api/admin/ticket/status', 'POST', {
-    password: adminPass, ticket_id: currentAdminTicketId, status
-  });
+  const r = await api('/api/admin/ticket/status', 'POST', { ticket_id: currentAdminTicketId, status });
   if (r.ok) { toast('✅ Статус змінено', 'success'); updateAdminBadge(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -3896,9 +3914,7 @@ async function sendAdminTicketMessage() {
   const msg = (document.getElementById('aTicketReplyText').value || '').trim();
   if (!msg) { toast('Введіть повідомлення', 'error'); return; }
   if (!currentAdminTicketId) return;
-  const r = await api('/api/admin/ticket/message', 'POST', {
-    password: adminPass, ticket_id: currentAdminTicketId, message: msg
-  });
+  const r = await api('/api/admin/ticket/message', 'POST', { ticket_id: currentAdminTicketId, message: msg });
   if (r.ok) {
     document.getElementById('aTicketReplyText').value = '';
     toast('✅ Надіслано', 'success');
@@ -4040,7 +4056,7 @@ async function loadUserFull() {
   if (!q) { toast('Введіть @тег або ID', 'error'); return; }
   const el = document.getElementById('userFullResult');
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
-  const r = await api(`/api/admin/user-full?password=${encodeURIComponent(adminPass)}&query=${encodeURIComponent(q)}`);
+  const r = await api(`/api/admin/user-full?query=${encodeURIComponent(q)}`);
   if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
   const banBadge = r.is_banned ? `<span style="background:#e55;color:#fff;font-size:10px;border-radius:4px;padding:2px 7px;margin-left:8px">ЗАБЛОК.</span>` : '';
   const prof = r.profile || {};
@@ -4078,12 +4094,12 @@ async function loadUserFull() {
 async function adminBanUser(uid, action) {
   if (action === 'unban') {
     showConfirmModal(`Розблокувати користувача ${uid}?`, async () => {
-      const r = await api('/api/admin/ban-user', 'POST', { password: adminPass, user_id: uid, action: 'unban', reason: '' });
+      const r = await api('/api/admin/ban-user', 'POST', { user_id: uid, action: 'unban', reason: '' });
       if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
     });
   } else {
     showInputModal('Причина блокування (необов\'язково):', '', async (reason) => {
-      const r = await api('/api/admin/ban-user', 'POST', { password: adminPass, user_id: uid, action: 'ban', reason: reason || 'Заблокований адміном' });
+      const r = await api('/api/admin/ban-user', 'POST', { user_id: uid, action: 'ban', reason: reason || 'Заблокований адміном' });
       if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
     });
   }
@@ -4091,7 +4107,7 @@ async function adminBanUser(uid, action) {
 
 async function adminDeleteBonus(bonusId) {
   showConfirmModal('Видалити цей бонус?', async () => {
-    const r = await api('/api/admin/delete-bonus', 'POST', { password: adminPass, bonus_id: bonusId });
+    const r = await api('/api/admin/delete-bonus', 'POST', { bonus_id: bonusId });
     if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
   });
 }
@@ -4100,7 +4116,7 @@ async function adminAdjPoints(uid) {
   showInputModal('Зміна балів (напр. 50 або -20):', '', async (val) => {
     const delta = parseInt(val || '0');
     if (!delta) { toast('Введіть ненульове число', 'error'); return; }
-    const r = await api('/api/admin/adjust-points', 'POST', { password: adminPass, user_id: uid, delta });
+    const r = await api('/api/admin/adjust-points', 'POST', { user_id: uid, delta });
     if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
   });
 }
@@ -4110,7 +4126,7 @@ async function loadACards() {
   const el = document.getElementById('cardsListAdmin');
   if (!el) return;
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
-  const r = await api(`/api/admin/cards?password=${encodeURIComponent(adminPass)}`);
+  const r = await api(`/api/admin/cards`);
   if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
   if (!r.cards.length) {
     el.innerHTML = '<div class="empty" style="color:var(--muted)">Картки не додані. Буде використовуватись системна картка.</div>';
@@ -4137,7 +4153,7 @@ async function addCard() {
   const card_number = (document.getElementById('newCardNumber').value || '').trim().replace(/\s/g,'');
   if (!bank_name) { toast('Введіть назву банку', 'error'); return; }
   if (!card_number || card_number.length < 13) { toast('Невірний номер картки', 'error'); return; }
-  const r = await api('/api/admin/add-card', 'POST', { password: adminPass, bank_name, card_number });
+  const r = await api('/api/admin/add-card', 'POST', { bank_name, card_number });
   if (r.ok) {
     toast(r.message, 'success');
     document.getElementById('newCardBank').value = '';
@@ -4148,13 +4164,13 @@ async function addCard() {
 
 async function deleteCard(id) {
   showConfirmModal('Видалити цю картку?', async () => {
-    const r = await api('/api/admin/delete-card', 'POST', { password: adminPass, card_id: id });
+    const r = await api('/api/admin/delete-card', 'POST', { card_id: id });
     if (r.ok) { toast(r.message, 'success'); loadACards(); } else toast(r.error || 'Помилка', 'error');
   });
 }
 
 async function toggleCard(id) {
-  const r = await api('/api/admin/toggle-card', 'POST', { password: adminPass, card_id: id });
+  const r = await api('/api/admin/toggle-card', 'POST', { card_id: id });
   if (r.ok) { loadACards(); } else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4186,13 +4202,13 @@ async function doCreateSale() {
   if (!name) { toast('Введіть назву акції', 'error'); return; }
   if (pct < 1 || pct > 90) { toast('Відсоток: 1–90', 'error'); return; }
   if (!cats.length) { toast('Оберіть хоча б одну категорію', 'error'); return; }
-  const r = await api('/api/admin/create-sale', 'POST', { password: adminPass, name, pct, categories: cats, expires });
+  const r = await api('/api/admin/create-sale', 'POST', { name, pct, categories: cats, expires });
   if (r.ok) { toast(r.message, 'success'); loadASales(); } else toast(r.error || 'Помилка', 'error');
 }
 
 function doCancelSale() {
   showConfirmModal('Скасувати активну акцію?', async () => {
-    const r = await api('/api/admin/cancel-sale', 'POST', { password: adminPass });
+    const r = await api('/api/admin/cancel-sale', 'POST', {});
     if (r.ok) { toast(r.message, 'success'); loadASales(); } else toast(r.error || 'Помилка', 'error');
   });
 }
@@ -4208,7 +4224,7 @@ async function doLookupByUsername() {
     return;
   }
   const username = raw.replace(/^@/, '');
-  const r = await api('/api/admin/user-by-username', 'POST', { password: adminPass, username });
+  const r = await api('/api/admin/user-by-username', 'POST', { username });
   if (r.ok) {
     document.getElementById('achUID').value = r.user_id;
     toast(`Знайдено: @${r.username} → ID ${r.user_id}`, 'success');

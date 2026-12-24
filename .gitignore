@@ -10,6 +10,14 @@ bot.db-wal
 *.db
 *.db-shm
 *.db-wal
+attached_assets/*.db
+attached_assets/bot_backup_*.db
+
+# Logs and log dumps
+*.log
+logs.*.json
+attached_assets/logs.*.json
+attached_assets/*.log
 
 # Python
 __pycache__/
@@ -21,6 +29,7 @@ build/
 
 # Backups
 backup/
+backup/**
 
 # IDE
 .replit
