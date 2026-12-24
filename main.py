@@ -1,4 +1,4 @@
-import sqlite3, uuid, logging, threading, os, re, json, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod
+import sqlite3, uuid, logging, threading, os, re, json, math, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, KeyboardButton, LabeledPrice
@@ -76,7 +76,17 @@ _PRICE_SETTING_KEYS = {
     "auto_pricing_default_markup_pct",
     "usd_uah_manual",
     "usd_uah_use_manual",
+    "stars_rate",
+    "tg_stars_rate",
+    "tg_stars_min",
+    "tg_stars_max",
+    "paid_wheel_price",
 }
+STARS_MIN_DEFAULT = 50
+STARS_MAX_DEFAULT = 100000
+PAID_WHEEL_PRICE_DEFAULT = 40
+_PACK_PRICE_SUFFIX_RE = re.compile(r"\s*-\s*\d+\s*грн(?:\s*\([^)]*\))?\s*$", re.IGNORECASE)
+_STARS_PACK_RE = re.compile(r"⭐\s*(\d+)\s*Зірок", re.IGNORECASE)
 
 
 def _load_settings_cache_locked(force=False):
@@ -146,6 +156,7 @@ def get_pack_category(pack):
     if pack in PRIME_PACKS: return "prime"
     if pack in PRIME_PLUS_PACKS: return "prime_plus"
     if pack in RISE_PACKS: return "rise"
+    if pack in TG_GIFTS: return "gifts"
     return "other"
 
 def get_effective_price(pack):
@@ -161,11 +172,83 @@ def get_effective_price(pack):
     return base
 
 def get_stars_rate() -> float:
-    v = get_setting("stars_rate")
+    v = get_setting("stars_rate") or get_setting("tg_stars_rate")
     try:
         return float(v) if v else STARS_RATE_DEFAULT
     except Exception:
         return STARS_RATE_DEFAULT
+
+def get_stars_min() -> int:
+    raw = get_setting("tg_stars_min", str(STARS_MIN_DEFAULT))
+    try:
+        value = int(float(str(raw).replace(",", ".")))
+        return value if value >= 1 else STARS_MIN_DEFAULT
+    except Exception:
+        return STARS_MIN_DEFAULT
+
+def get_stars_max() -> int:
+    raw = get_setting("tg_stars_max", str(STARS_MAX_DEFAULT))
+    try:
+        value = int(float(str(raw).replace(",", ".")))
+        lo = get_stars_min()
+        return value if value >= lo else max(lo, STARS_MAX_DEFAULT)
+    except Exception:
+        return STARS_MAX_DEFAULT
+
+def get_paid_wheel_price() -> int:
+    raw = get_setting("paid_wheel_price", str(PAID_WHEEL_PRICE_DEFAULT))
+    try:
+        value = int(float(str(raw).replace(",", ".")))
+        return value if value >= 1 else PAID_WHEEL_PRICE_DEFAULT
+    except Exception:
+        return PAID_WHEEL_PRICE_DEFAULT
+
+def strip_pack_display_name(name: str) -> str:
+    text = str(name or "").strip()
+    return _PACK_PRICE_SUFFIX_RE.sub("", text).strip() or text
+
+def notify_price_drops_now():
+    try:
+        growth_features.check_and_notify_price_drops()
+    except Exception as drop_exc:
+        logging.warning(f"price drop check failed: {drop_exc}")
+
+def order_amount_or_current_price(amount, pack):
+    try:
+        if amount is None or str(amount).strip() == "":
+            stored = 0
+        else:
+            stored = int(float(str(amount).replace(",", ".")))
+    except Exception:
+        stored = 0
+    if stored > 0:
+        return stored
+    try:
+        return int(get_pack_price(pack) or 0)
+    except Exception:
+        return 0
+
+def resolve_tg_order_price(pack: str):
+    """Authoritative Telegram Stars / Premium / Gifts price from live settings."""
+    pack = str(pack or "").strip()
+    if not pack:
+        return {"ok": False, "error": "Відсутні дані"}
+    if pack in TG_GIFTS:
+        return {"ok": True, "amount": int(get_effective_price(pack)), "kind": "gift", "pack": pack}
+    for prem in get_premium_packs():
+        if pack == prem["label"] or pack == prem["id"]:
+            return {"ok": True, "amount": int(prem["price"]), "kind": "premium", "pack": prem["label"]}
+    match = _STARS_PACK_RE.search(pack)
+    if match:
+        stars = int(match.group(1))
+        lo, hi = get_stars_min(), get_stars_max()
+        if stars < lo or stars > hi:
+            return {"ok": False, "error": f"Кількість зірок має бути від {lo} до {hi}"}
+        amount = int(math.ceil(stars * get_stars_rate()))
+        if amount < 1:
+            return {"ok": False, "error": "Невірна сума"}
+        return {"ok": True, "amount": amount, "kind": "stars", "pack": pack, "stars": stars}
+    return {"ok": False, "error": "Невідомий пакет"}
 
 def get_premium_packs() -> list:
     result = []
@@ -1047,8 +1130,8 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
             from collections import Counter
             counts = Counter(mix_packs_list)
             pack_lines = "\n".join([
-                f"  • {p} × {cnt} = {get_pack_price(p) * cnt} грн"
-                if cnt > 1 else f"  • {p} — {get_pack_price(p)} грн"
+                f"  • {strip_pack_display_name(p)} × {cnt} = {get_effective_price(p) * cnt} грн"
+                if cnt > 1 else f"  • {strip_pack_display_name(p)} — {get_effective_price(p)} грн"
                 for p, cnt in counts.items()
             ])
             pack_info = f"🎮 МІК UC ({len(mix_packs_list)} пак{'и' if len(mix_packs_list) > 1 else ''}):\n{pack_lines}"
@@ -1684,7 +1767,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "has_extra_spin": has_extra,
                 "seconds_left": seconds_left,
                 "prizes": FREE_WHEEL_PRIZES,
-                "paid_prizes": PAID_WHEEL_PRIZES
+                "paid_prizes": PAID_WHEEL_PRIZES,
+                "paid_wheel_price": get_paid_wheel_price(),
             }); return
 
         if path == "/api/prices":
@@ -1702,6 +1786,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "shop_tag": SHOP_TAG,
                 "stars_rate": get_stars_rate(),
+                "stars_min": get_stars_min(),
+                "stars_max": get_stars_max(),
                 "payment_card": PAYMENT_CARD,
                 "payment_cards": _cards_list,
                 "premium_packs": get_premium_packs()
@@ -1837,9 +1923,32 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = {}
+            overrides = {}
+            try:
+                for row in db_query("SELECT pack_name, price FROM price_overrides") or []:
+                    if row and row[0] is not None:
+                        overrides[row[0]] = int(row[1])
+            except Exception:
+                overrides = {}
+            auto_on = growth_features.auto_pricing_enabled()
             for pack, base_price in ALL_PACKS.items():
-                result[pack] = {"current": get_pack_price(pack), "base": base_price}
-            _json_response(self, {"ok": True, "prices": result}); return
+                current = get_pack_price(pack)
+                has_override = pack in overrides
+                auto_price = growth_features.auto_price_for_pack(pack) if auto_on else None
+                if has_override:
+                    source = "manual"
+                elif auto_price:
+                    source = "auto"
+                else:
+                    source = "base"
+                result[pack] = {
+                    "current": current,
+                    "base": base_price,
+                    "has_manual_override": has_override,
+                    "source": source,
+                    "auto_price": auto_price,
+                }
+            _json_response(self, {"ok": True, "prices": result, "auto_pricing_enabled": auto_on}); return
 
         if path == "/api/admin/tg-prices":
             pwd = _admin_token_from_request(self)
@@ -1855,6 +1964,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "stars_rate": get_stars_rate(),
                 "stars_rate_default": STARS_RATE_DEFAULT,
+                "stars_min": get_stars_min(),
+                "stars_max": get_stars_max(),
                 "premium_packs": packs
             }); return
 
@@ -2245,12 +2356,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
             username = _sanitize(str(data.get("username", "")), 64)
             pack = _sanitize(str(data.get("pack", "")), 128)
             tg_tag = _sanitize(str(data.get("tg_tag", "")), 64).strip()
-            amount = int(data.get("amount", 0))
             tg_payment_bank = _sanitize(str(data.get("payment_bank", "") or ""), 64).strip()
-            if not pack or not tg_tag or amount <= 0:
-                _json_response(self, {"ok": False, "error": "Відсутні дані"}); return
+            if not pack or not tg_tag:
+                _json_response(self, {"ok": False, "error": "Відсутні дані"}, 400); return
             if len(tg_tag) < 3:
-                _json_response(self, {"ok": False, "error": "Введіть правильний Telegram тег"}); return
+                _json_response(self, {"ok": False, "error": "Введіть правильний Telegram тег"}, 400); return
+            resolved = resolve_tg_order_price(pack)
+            if not resolved.get("ok"):
+                _json_response(self, {"ok": False, "error": resolved.get("error") or "Невідомий пакет"}, 400); return
+            pack = resolved.get("pack") or pack
+            amount = int(resolved["amount"])
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec(
                 "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -2270,7 +2385,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 logging.warning(f"TG order admin notify error: {e}")
             update_user_profile(user_id)
-            _json_response(self, {"ok": True, "order_id": order_id}); return
+            _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount}); return
 
         if path == "/api/cart/add":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -2657,7 +2772,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 ]]})
                 params = urllib.parse.urlencode({
                     "chat_id": MY_ID,
-                    "text": f"🎰 ПЛАТНЕ КОЛЕСО!\n🆔 #{spin_id}\n👤 {user_label_str}\n💵 40 грн",
+                    "text": f"🎰 ПЛАТНЕ КОЛЕСО!\n🆔 #{spin_id}\n👤 {user_label_str}\n💵 {get_paid_wheel_price()} грн",
                     "reply_markup": ok_btn
                 }).encode()
                 req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
@@ -2839,10 +2954,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)",
                     (pack_name, price, created_at_now()))
             invalidate_prices_cache()
-            try:
-                growth_features.check_and_notify_price_drops()
-            except Exception as drop_exc:
-                logging.warning(f"price drop check after admin price update failed: {drop_exc}")
+            notify_price_drops_now()
             _json_response(self, {"ok": True, "message": f"Ціна оновлена: {pack_name} → {price} грн"}); return
 
         if path == "/api/admin/reset-price":
@@ -2853,7 +2965,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             pack_name = str(data.get("pack_name", ""))
             db_exec("DELETE FROM price_overrides WHERE pack_name=?", (pack_name,))
             invalidate_prices_cache()
-            _json_response(self, {"ok": True, "message": f"Ціна скинута до базової"}); return
+            notify_price_drops_now()
+            reset_msg = "Ціна скинута. Пак знову бере автоціну або базову ціну"
+            _json_response(self, {"ok": True, "message": reset_msg}); return
 
         if path == "/api/admin/points-shop-prices":
             pwd = _admin_token_from_request(self)
@@ -2949,6 +3063,22 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     import traceback
                     logging.error(f"[TG-PRICES] FAILED raw={stars_rate_raw!r} err={_e!r}\n{traceback.format_exc()}")
                     _json_response(self, {"ok": False, "error": f"V2: {_e}"}); return
+            if data.get("stars_min") is not None:
+                try:
+                    stars_min = int(data.get("stars_min"))
+                    if stars_min < 1: raise ValueError
+                    set_setting("tg_stars_min", str(stars_min))
+                    updated.append(f"Мін. зірок → {stars_min}")
+                except Exception:
+                    _json_response(self, {"ok": False, "error": "Невірний мінімум зірок"}); return
+            if data.get("stars_max") is not None:
+                try:
+                    stars_max = int(data.get("stars_max"))
+                    if stars_max < get_stars_min(): raise ValueError
+                    set_setting("tg_stars_max", str(stars_max))
+                    updated.append(f"Макс. зірок → {stars_max}")
+                except Exception:
+                    _json_response(self, {"ok": False, "error": "Невірний максимум зірок"}); return
             prem_ids = {p["id"] for p in PREMIUM_PACKS_BASE}
             for key, val in data.items():
                 if key.endswith("_price") and key[:-len("_price")] in prem_ids:
@@ -2963,6 +3093,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         _json_response(self, {"ok": False, "error": f"Невірна ціна для {key}"}); return
             if not updated:
                 _json_response(self, {"ok": False, "error": "Нічого не оновлено"}); return
+            invalidate_prices_cache()
             _json_response(self, {"ok": True, "message": "Оновлено: " + ", ".join(updated)}); return
 
         if path == "/api/admin/reset-tg-prices":
@@ -2980,6 +3111,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 invalidate_settings_cache(key)
             else:
                 _json_response(self, {"ok": False, "error": "Невідомий ключ"}); return
+            invalidate_prices_cache()
             _json_response(self, {"ok": True, "message": "Скинуто до базового"}); return
 
         if path == "/api/admin/grant-achievement":
@@ -3141,6 +3273,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if expires:
                 sale["expires"] = expires
             set_setting("active_sale", json.dumps(sale, ensure_ascii=False))
+            invalidate_prices_cache()
+            notify_price_drops_now()
             _json_response(self, {"ok": True, "message": f"✅ Акція «{name}» -{pct}% активована!"}); return
 
         if path == "/api/admin/cancel-sale":
@@ -3262,6 +3396,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = growth_features.save_growth_settings(data if isinstance(data, dict) else {})
+            if result.get("ok"):
+                invalidate_prices_cache()
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/referral-withdraw":
@@ -3668,10 +3804,10 @@ def compute_base_pack_prices():
         logging.warning(f"auto prices bulk read failed: {exc}")
     result = {}
     for pack, base in ALL_PACKS.items():
-        if pack in auto_map and auto_map[pack]:
-            result[pack] = int(auto_map[pack])
-        elif pack in overrides:
+        if pack in overrides:
             result[pack] = int(overrides[pack])
+        elif pack in auto_map and auto_map[pack]:
+            result[pack] = int(auto_map[pack])
         else:
             result[pack] = int(base)
     return result
@@ -3702,7 +3838,12 @@ def compute_prices_payload():
                 if pct > 0:
                     price = max(1, int(price * (100 - pct) // 100))
         result[pack] = price
-    return {"ok": True, "prices": result, "sale": sale}
+    return {
+        "ok": True,
+        "prices": result,
+        "sale": sale,
+        "paid_wheel_price": get_paid_wheel_price(),
+    }
 
 
 def get_cached_prices_payload():
@@ -3743,12 +3884,12 @@ def get_pack_price(pack):
     prices = get_cached_base_pack_prices()
     if pack in prices:
         return prices[pack]
-    auto_price = growth_features.auto_price_for_pack(pack)
-    if auto_price:
-        return auto_price
     override = db_query_one("SELECT price FROM price_overrides WHERE pack_name=?", (pack,))
     if override:
         return override[0]
+    auto_price = growth_features.auto_price_for_pack(pack)
+    if auto_price:
+        return auto_price
     if pack in ALL_PACKS: return ALL_PACKS[pack]
     m = re.search(r"(\d+)\s*грн", pack)
     return int(m.group(1)) if m else 0
@@ -3788,22 +3929,31 @@ def get_nezuko_mood() -> dict:
     return {"mood": mood, "emoji": emoji, "text": text, "orders_today": today_count}
 
 def dynamic_label(pack_key: str) -> str:
-    current_price = get_pack_price(pack_key)
+    current_price = get_effective_price(pack_key)
     updated = re.sub(r'-\s*\d+\s*грн$', f'- {current_price} грн', pack_key)
     return updated
 
 def label_to_pack_key(label: str):
-    if label in ALL_PACKS:
-        return label
+    if not label:
+        return None
+    text = str(label).strip()
+    if text in ALL_PACKS:
+        return text
     for key in ALL_PACKS:
-        if dynamic_label(key) == label:
+        if dynamic_label(key) == text:
             return key
+    stripped = strip_pack_display_name(text)
+    if stripped in ALL_PACKS:
+        return stripped
+    matches = [key for key in ALL_PACKS if strip_pack_display_name(key) == stripped]
+    if len(matches) == 1:
+        return matches[0]
     return None
 
 def calc_best_uc(budget: int) -> tuple:
     uc_packs = []
     for pack_key in PACKS:
-        price = get_pack_price(pack_key)
+        price = get_effective_price(pack_key)
         m = re.search(r'^(\d+)\s*UC', pack_key)
         if m and price > 0:
             uc_packs.append((pack_key, int(m.group(1)), price))
@@ -3834,7 +3984,7 @@ def calc_best_uc(budget: int) -> tuple:
 def format_calc_result(budget: int) -> str:
     combos, leftover = calc_best_uc(budget)
     if not combos:
-        min_price = min(get_pack_price(p) for p in PACKS)
+        min_price = min(get_effective_price(p) for p in PACKS)
         return f"❌ Бюджет {budget} грн замалий. Мінімальний пак — {min_price} грн."
     total_uc = sum(c[2] for c in combos)
     total_spent = budget - leftover
@@ -3842,7 +3992,7 @@ def format_calc_result(budget: int) -> str:
     lines = [f"🧮 *UC Калькулятор*\n💰 Бюджет: {budget} грн\n\n📦 Найкраща комбінація:"]
     for pack_key, count, uc_total, price_total in combos:
         label = re.sub(r'\s*-\s*\d+\s*грн$', '', pack_key)
-        price_each = get_pack_price(pack_key)
+        price_each = get_effective_price(pack_key)
         if count == 1:
             lines.append(f"  • {label} — {price_total} грн")
         else:
@@ -3978,10 +4128,10 @@ async def achievements_command(update: Update, context: ContextTypes.DEFAULT_TYP
 async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     update_user_profile(uid)
-    done_orders = db_query("SELECT pack FROM orders WHERE chat_id=? AND status='done'", (uid,))
-    total_spent = sum(get_pack_price(r[0]) for r in done_orders)
+    done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (uid,))
+    total_spent = sum(order_amount_or_current_price(r[1], r[0]) for r in done_orders)
     total_uc = 0
-    for (pack,) in done_orders:
+    for pack, _amount in done_orders:
         m = re.search(r"(\d+)\s*UC", pack)
         if m: total_uc += int(m.group(1))
     pts = get_points(uid)
@@ -4018,7 +4168,7 @@ async def shop_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("🛍 Оберіть категорію:\n· · · K · · ·", reply_markup=SHOP_KB)
 
 async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Оберіть пакет:", reply_markup=ReplyKeyboardMarkup([[p] for p in PACKS.keys()], resize_keyboard=True))
+    await update.message.reply_text("Оберіть пакет:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True))
 
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     btns = InlineKeyboardMarkup([
@@ -4643,6 +4793,7 @@ async def setprice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("❌ Ціна повинна бути числом > 0"); return
     db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)", (pack_name, price, created_at_now()))
     invalidate_prices_cache()
+    notify_price_drops_now()
     await update.message.reply_text(f"✅ Ціна оновлена:\n{pack_name} → {price} грн")
 
 async def find_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5077,7 +5228,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ); return
 
     if text == "🎁 Старі подарки Telegram":
-        gift_price = get_pack_price(list(TG_GIFTS.keys())[0])
+        gift_price = get_effective_price(list(TG_GIFTS.keys())[0])
         msg = f"🎁 *Старі подарки Telegram*\n\n_Ці подарки більше не продаються в Telegram — колекційні!\nЦіна кожного: {gift_price} грн_\n\nОбери подарунок:"
         kb = [[g] for g in TG_GIFTS.keys()]
         kb.append(["🔙 Назад"])
@@ -5133,7 +5284,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     _matched_pack = label_to_pack_key(text)
     if _matched_pack:
-        price = get_pack_price(_matched_pack)
+        price = get_effective_price(_matched_pack)
         user_states[uid] = {"pack": _matched_pack, "step": "ID", "price": price}
         await update.message.reply_text(f"🎮 Введіть ваш ігровий ID:", reply_markup=ReplyKeyboardRemove()); return
 
@@ -5225,7 +5376,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pack = state["pack"]
         pid = state["pid"]
         nick = state.get("nick", "")
-        price = get_pack_price(pack)
+        price = get_effective_price(pack)
         disc_pct, disc_src, disc_id = get_user_discount(uid, pack)
         final_price = apply_discount(price, disc_pct) if disc_pct else price
 

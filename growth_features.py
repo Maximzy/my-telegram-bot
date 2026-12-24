@@ -841,6 +841,13 @@ def auto_prices_map():
 def get_auto_pricing_config():
     rate_info = effective_usd_uah_rate()
     packs = _ctx.get("all_packs") or {}
+    overrides = {}
+    try:
+        for row in _db_query("SELECT pack_name, price FROM price_overrides") or []:
+            if row and row[0] is not None:
+                overrides[row[0]] = int(row[1])
+    except Exception:
+        overrides = {}
     items = []
     for pack in packs:
         calc = calculate_pack_price(pack, rate=rate_info.get("rate") if rate_info.get("ok") else None)
@@ -852,6 +859,8 @@ def get_auto_pricing_config():
             "markup_uah": (row[2] if row else None),
             "region": (row[3] if row else "UA"),
             "calc": calc,
+            "has_manual_override": pack in overrides,
+            "manual_price": overrides.get(pack),
         })
     return {
         "ok": True,
@@ -945,6 +954,7 @@ def growth_public_settings():
         "referral_min_withdraw_uah": _setting_float("referral_min_withdraw_uah", 50.0),
         "referral_fallback_margin_pct": _setting_float("referral_fallback_margin_pct", 20.0),
         "price_drop_alert_min_uah": _parse_int(_get_setting("price_drop_alert_min_uah", "10"), 10) or 10,
+        "paid_wheel_price": _parse_int(_get_setting("paid_wheel_price", "40"), 40) or 40,
     }
 
 
@@ -964,6 +974,7 @@ def save_growth_settings(data):
         "review_reminder_max_count": (1, 5),
         "referral_max_orders": (1, 100),
         "price_drop_alert_min_uah": (1, 10000),
+        "paid_wheel_price": (1, 100000),
     }
     float_mapping = {
         "referral_margin_pct": (0.0, 100.0),
@@ -2613,6 +2624,17 @@ def last_uc_order(user_id):
     items = []
     if pack in (_ctx.get("all_packs") or {}):
         items = [pack]
+    price_fn = _ctx.get("get_effective_price")
+    current_prices = []
+    current_total = 0
+    for item in items:
+        live = 0
+        try:
+            live = int(price_fn(item) or 0) if price_fn else 0
+        except Exception:
+            live = 0
+        current_prices.append({"pack": item, "price": live})
+        current_total += live
     return {
         "pack": pack or "",
         "player_id": player_id or "",
@@ -2620,6 +2642,8 @@ def last_uc_order(user_id):
         "created_at": (created_at or "")[:16],
         "status": status or "",
         "items": items,
+        "current_price": current_total if items else None,
+        "current_prices": current_prices,
     }
 
 
