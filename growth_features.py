@@ -865,34 +865,42 @@ def auto_price_for_pack(pack):
     return int(calc["price"])
 
 
+def calculate_all_pack_prices(rate=None):
+    """Compute auto-price details for every PUBG pack with one pack_usd_costs SELECT."""
+    if rate is None:
+        info = effective_usd_uah_rate()
+        if not info.get("ok"):
+            return {}
+        rate = info["rate"]
+    try:
+        rate = float(rate)
+    except Exception:
+        return {}
+    if rate <= 0:
+        return {}
+    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
+    costs = load_pack_cost_map()
+    packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
+    result = {}
+    for pack in packs:
+        if not is_auto_pricing_pack(pack):
+            continue
+        calc = calculate_pack_price_from_row(pack, costs.get(pack), rate=rate, step=step)
+        if calc:
+            result[pack] = calc
+    return result
+
+
 def auto_prices_map():
     """Compute auto-prices for PUBG packs that have a USD cost, using one SELECT."""
     if not auto_pricing_enabled():
         return {}
-    info = effective_usd_uah_rate()
-    if not info.get("ok"):
-        return {}
-    rate = float(info["rate"])
-    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
-    try:
-        rows = _db_query(
-            "SELECT pack_name, usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs"
-        )
-    except Exception:
-        return {}
+    calcs = calculate_all_pack_prices()
     result = {}
-    for row in rows or []:
-        pack = row[0]
-        usd_cost = _parse_float(row[1], None)
-        if not pack or usd_cost is None or usd_cost <= 0:
-            continue
-        if not is_auto_pricing_pack(pack):
-            continue
-        markup_pct = _parse_float(row[2], 0) or 0
-        markup_uah = _parse_float(row[3], 0) or 0
-        cost_uah = usd_cost * rate
-        raw = cost_uah * (1.0 + markup_pct / 100.0) + markup_uah
-        result[pack] = max(1, round_up_to_step(raw, step))
+    for pack, calc in (calcs or {}).items():
+        price = calc.get("price") if isinstance(calc, dict) else None
+        if price:
+            result[pack] = int(price)
     return result
 
 
@@ -987,7 +995,11 @@ def save_auto_pricing_config(data):
     if data.get("refresh_rate"):
         fetch_monobank_usd_uah(force=True)
     try:
-        check_and_notify_price_drops()
+        trigger = _ctx.get("trigger_price_drop_check_async")
+        if trigger:
+            trigger()
+        else:
+            check_and_notify_price_drops()
     except Exception as exc:
         logging.warning(f"price drop check after auto-pricing failed: {exc}")
     invalidate = _ctx.get("invalidate_prices_cache")
@@ -1895,25 +1907,122 @@ def _referral_paid_count(user_id):
         return 0
 
 
+def _sql_in_placeholders(count):
+    return ",".join(["?"] * int(count))
+
+
+def _bulk_referral_balances(user_ids):
+    balances = {
+        uid: {"balance_uah": 0.0, "total_earned_uah": 0.0, "total_withdrawn_uah": 0.0}
+        for uid in user_ids
+    }
+    if not user_ids:
+        return balances
+    try:
+        rows = _db_query(
+            "SELECT user_id, balance_uah, total_earned_uah, total_withdrawn_uah FROM referral_balances "
+            f"WHERE user_id IN ({_sql_in_placeholders(len(user_ids))})",
+            tuple(user_ids),
+        )
+    except Exception:
+        return balances
+    for row in rows or []:
+        uid = _parse_int(row[0], 0) or 0
+        if uid not in balances:
+            continue
+        balances[uid] = {
+            "balance_uah": round(_parse_float(row[1], 0.0) or 0.0, 2),
+            "total_earned_uah": round(_parse_float(row[2], 0.0) or 0.0, 2),
+            "total_withdrawn_uah": round(_parse_float(row[3], 0.0) or 0.0, 2),
+        }
+    return balances
+
+
+def _bulk_referral_counts(user_ids):
+    referred = {uid: 0 for uid in user_ids}
+    paid = {uid: 0 for uid in user_ids}
+    if not user_ids:
+        return referred, paid
+    params = tuple(user_ids)
+    placeholders = _sql_in_placeholders(len(user_ids))
+    try:
+        rows = _db_query(
+            f"SELECT referrer_id, COUNT(*) FROM referrals WHERE referrer_id IN ({placeholders}) GROUP BY referrer_id",
+            params,
+        )
+        for row in rows or []:
+            uid = _parse_int(row[0], 0) or 0
+            if uid in referred:
+                referred[uid] = int(row[1] or 0)
+    except Exception:
+        pass
+    try:
+        rows = _db_query(
+            "SELECT referrer_id, COUNT(DISTINCT referred_id) FROM referral_earnings "
+            f"WHERE referrer_id IN ({placeholders}) AND COALESCE(reward_uah, 0) > 0 GROUP BY referrer_id",
+            params,
+        )
+        for row in rows or []:
+            uid = _parse_int(row[0], 0) or 0
+            if uid in paid:
+                paid[uid] = int(row[1] or 0)
+    except Exception:
+        pass
+    return referred, paid
+
+
+def _bulk_lookup_referral_identities(user_ids):
+    identities = {uid: {"username": "", "display_name": ""} for uid in user_ids}
+    if not user_ids:
+        return identities
+    remaining = set(user_ids)
+    params = tuple(user_ids)
+    placeholders = _sql_in_placeholders(len(user_ids))
+    lookups = (
+        f"SELECT chat_id, user FROM orders WHERE chat_id IN ({placeholders}) AND user IS NOT NULL AND user!=''",
+        f"SELECT user_id, username FROM tickets WHERE user_id IN ({placeholders}) AND username IS NOT NULL AND username!=''",
+        f"SELECT user_id, username FROM pending_wheel_spins WHERE user_id IN ({placeholders}) AND username IS NOT NULL AND username!=''",
+        f"SELECT user_id, username FROM donations WHERE user_id IN ({placeholders}) AND username IS NOT NULL AND username!=''",
+    )
+    for sql in lookups:
+        if not remaining:
+            break
+        try:
+            rows = _db_query(sql, params)
+        except Exception:
+            continue
+        for row in rows or []:
+            uid = _parse_int(row[0], 0) or 0
+            if uid not in remaining:
+                continue
+            name = str(row[1] or "").strip().lstrip("@")
+            if name:
+                identities[uid] = {"username": name, "display_name": name}
+                remaining.discard(uid)
+    return identities
+
+
 def list_referral_admin_referrers(min_withdraw_uah=None):
     """Users with referrals or any referral money, sorted for the admin reserve view."""
     settings = growth_public_settings()
     min_withdraw = _parse_float(min_withdraw_uah, None)
     if min_withdraw is None:
         min_withdraw = float(settings["referral_min_withdraw_uah"])
+    user_ids = sorted(_collect_referral_admin_user_ids())
+    balances = _bulk_referral_balances(user_ids)
+    identities = _bulk_lookup_referral_identities(user_ids)
+    referred_counts, paid_counts = _bulk_referral_counts(user_ids)
     referrers = []
-    for uid in _collect_referral_admin_user_ids():
-        balance = get_referral_balance(uid)
-        identity = _lookup_referral_user_identity(uid)
-        referred_count = _referral_referred_count(uid)
-        paid_count = _referral_paid_count(uid)
+    for uid in user_ids:
+        balance = balances.get(uid) or {"balance_uah": 0.0, "total_earned_uah": 0.0, "total_withdrawn_uah": 0.0}
+        identity = identities.get(uid) or {"username": "", "display_name": ""}
         balance_uah = _round_uah(balance["balance_uah"])
         referrers.append({
             "user_id": uid,
             "username": identity["username"],
             "display_name": identity["display_name"],
-            "referred_count": referred_count,
-            "paid_referrals_count": paid_count,
+            "referred_count": referred_counts.get(uid, 0),
+            "paid_referrals_count": paid_counts.get(uid, 0),
             "balance_uah": balance_uah,
             "total_earned_uah": _round_uah(balance["total_earned_uah"]),
             "total_withdrawn_uah": _round_uah(balance["total_withdrawn_uah"]),
@@ -2678,6 +2787,14 @@ def relative_time_uk(stamp, now=None):
 
 
 def live_pack_prices():
+    bulk_fn = _ctx.get("get_all_effective_prices")
+    if bulk_fn:
+        try:
+            prices = bulk_fn() or {}
+            if prices:
+                return {pack: float(price or 0) for pack, price in prices.items()}
+        except Exception as exc:
+            logging.warning(f"bulk live pack prices failed: {exc}")
     packs = _ctx.get("all_packs") or {}
     price_fn = _ctx.get("get_effective_price")
     out = {}

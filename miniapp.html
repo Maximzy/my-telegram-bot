@@ -2038,7 +2038,7 @@ document.querySelectorAll('.nav-item').forEach(el => {
     else if (tab === 'orders') loadOrders();
     if (tab === 'services' && !lazyLoaded.svcBonus) { lazyLoaded.svcBonus = true; loadBonuses(); }
     if (tab === 'profile') loadProfile();
-    if (tab === 'admin') { if (adminPass) { showAdminPanel(); loadAOrders(); } }
+    if (tab === 'admin') { if (adminPass) { showAdminPanel(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
     setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.pack-item,.category-card,.ach-card,.calc-chip'), 350);
   });
 });
@@ -2077,12 +2077,12 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
     else if (tab === 'astats') loadAStats();
     else if (tab === 'aadmins') loadAdmins();
     else if (tab === 'apromos') loadAPromos();
-    else if (tab === 'aprices') { loadAPrices(); loadAutoPricing(); }
+    else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
     else if (tab === 'apointsprices') loadAPointsPrices();
     else if (tab === 'acards') loadACards();
     else if (tab === 'atgprices') loadATgPrices();
     else if (tab === 'areviews') loadAReviews();
-    else if (tab === 'awheel') loadPendingWheels();
+    else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
     else if (tab === 'atickets') loadATickets();
     else if (tab === 'apolicy') loadAPolicy();
     else if (tab === 'asales') loadASales();
@@ -3955,7 +3955,7 @@ function showAch(a) {
 function aLogin() {
   const pwd = document.getElementById('aPassInput').value;
   api('/api/admin/auth', 'POST', { password: pwd }).then(r => {
-    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); loadAOrders(); }
+    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); Promise.all([loadAOrders(), updateAdminBadge()]); }
     else toast(r.error || 'Невірний пароль', 'error');
   });
 }
@@ -4193,7 +4193,7 @@ function deletePromo(code) {
 
 async function loadAPrices() {
   const el = document.getElementById('aPricesList');
-  el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+  if (!el.dataset.ready) el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/admin/prices`);
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
   const sel = document.getElementById('pricePackSel');
@@ -4243,6 +4243,7 @@ async function loadAPrices() {
   });
 
   el.innerHTML = listHtml;
+  el.dataset.ready = '1';
 }
 
 async function doUpdatePrice() {
@@ -4251,7 +4252,10 @@ async function doUpdatePrice() {
   if (!pack) { toast('Оберіть пак', 'error'); return; }
   if (price < 1) { toast('Введіть ціну > 0', 'error'); return; }
   const r = await api('/api/admin/update-price', 'POST', { pack_name: pack, price });
-  if (r.ok) { toast(r.message, 'success'); loadAPrices(); loadAutoPricing(); refreshShopPrices(true); }
+  if (r.ok) {
+    toast(r.message, 'success');
+    await Promise.all([loadAPrices(), loadAutoPricing(), refreshShopPrices(true)]);
+  }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4259,7 +4263,10 @@ async function doResetPrice() {
   const pack = document.getElementById('pricePackSel').value;
   if (!pack) { toast('Оберіть пак', 'error'); return; }
   const r = await api('/api/admin/reset-price', 'POST', { pack_name: pack });
-  if (r.ok) { toast(r.message, 'success'); loadAPrices(); loadAutoPricing(); refreshShopPrices(true); }
+  if (r.ok) {
+    toast(r.message, 'success');
+    await Promise.all([loadAPrices(), loadAutoPricing(), refreshShopPrices(true)]);
+  }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4698,12 +4705,20 @@ async function saveAutoPricing() {
     default_markup_pct: parseFloat(document.getElementById('apDefaultMarkup').value || '18'),
     packs,
   });
-  if (r.ok) { toast('Автоціни збережено', 'success'); renderAutoPricing(r); loadAPrices(); refreshShopPrices(true); }
+  if (r.ok) {
+    toast('Автоціни збережено', 'success');
+    renderAutoPricing(r);
+    await Promise.all([loadAPrices(), refreshShopPrices(true)]);
+  }
   else toast(r.error || 'Помилка', 'error');
 }
 
 async function loadGrowthSettings() {
-  const r = await api('/api/admin/growth-settings');
+  const [r] = await Promise.all([
+    api('/api/admin/growth-settings'),
+    loadPriceAlertAdminCounts(),
+    loadReferralAdminSummary(),
+  ]);
   const s = r.settings || {};
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
   set('gCartThreshold', s.cart_upsell_threshold);
@@ -4731,8 +4746,6 @@ async function loadGrowthSettings() {
   set('gRefFallbackPct', s.referral_fallback_margin_pct);
   set('gPriceDropMin', s.price_drop_alert_min_uah);
   set('gPaidWheelPrice', s.paid_wheel_price);
-  loadPriceAlertAdminCounts();
-  loadReferralAdminSummary();
 }
 
 function referralAdminName(item) {
