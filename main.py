@@ -449,9 +449,11 @@ def _sqlite_db_query_one(sql, params=()):
 
 def _pg_run(kind, sql, params=()):
     last_exc = None
+    read_only = kind in ("one", "query")
     for attempt in range(2):
         wrapper = None
         borrowed = False
+        raw = None
         try:
             wrapper, borrowed = borrow_pg_connection()
             if wrapper is None:
@@ -460,6 +462,10 @@ def _pg_run(kind, sql, params=()):
                 if kind == "one":
                     return _sqlite_db_query_one(sql, params)
                 return _sqlite_db_query(sql, params)
+            raw = getattr(wrapper, "_conn", None)
+            if raw is not None:
+                # Reads skip the extra ROLLBACK round-trip; writes keep a transaction.
+                raw.autocommit = True if read_only else False
             cur = wrapper.cursor()
             cur.execute(sql, params)
             if kind == "exec":
@@ -467,20 +473,22 @@ def _pg_run(kind, sql, params=()):
                 return _DbExecResult(getattr(cur, "lastrowid", None), getattr(cur, "rowcount", -1))
             if kind == "one":
                 row = cur.fetchone()
+                if not read_only or raw is None or not getattr(raw, "autocommit", False):
+                    try:
+                        wrapper.rollback()
+                    except Exception:
+                        pass
+                return row
+            rows = cur.fetchall()
+            if not read_only or raw is None or not getattr(raw, "autocommit", False):
                 try:
                     wrapper.rollback()
                 except Exception:
                     pass
-                return row
-            rows = cur.fetchall()
-            try:
-                wrapper.rollback()
-            except Exception:
-                pass
             return rows
         except Exception as exc:
             last_exc = exc
-            if wrapper is not None:
+            if wrapper is not None and not (read_only and raw is not None and getattr(raw, "autocommit", False)):
                 try:
                     wrapper.rollback()
                 except Exception:
@@ -492,6 +500,11 @@ def _pg_run(kind, sql, params=()):
                 continue
             raise
         finally:
+            if raw is not None:
+                try:
+                    raw.autocommit = False
+                except Exception:
+                    pass
             if borrowed and wrapper is not None:
                 return_pg_connection(wrapper, close=False)
     raise last_exc
@@ -1133,11 +1146,31 @@ def _username_sql_norm(column: str) -> str:
     return f"LTRIM(LOWER(TRIM(COALESCE({column}, ''))), '@')"
 
 
+_TABLE_COLUMN_NAMES_CACHE = {}
+_TABLE_COLUMN_NAMES_LOCK = threading.Lock()
+
+
 def _table_column_names(table: str):
+    key = str(table or "")
+    cached = _TABLE_COLUMN_NAMES_CACHE.get(key)
+    if cached is not None:
+        return set(cached)
     try:
-        return {str(c).lower() for c in get_table_columns(conn, table)}
+        cols = frozenset(str(c).lower() for c in get_table_columns(conn, table))
     except Exception:
         return set()
+    with _TABLE_COLUMN_NAMES_LOCK:
+        _TABLE_COLUMN_NAMES_CACHE[key] = cols
+    return set(cols)
+
+
+def _custom_discount_bonus_name(pct, min_uc, max_uc):
+    pct = int(pct or 0)
+    min_uc = int(min_uc or 0)
+    max_uc = int(max_uc or 0)
+    if min_uc == 0 and max_uc == 0:
+        return f"💸 Знижка {pct}% (на будь-який пак)"
+    return f"💸 Знижка {pct}% ({min_uc}–{max_uc} UC)"
 
 
 def _safe_username_lookup(sql, params):
@@ -1903,17 +1936,33 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            bonuses_raw = db_query("SELECT bonus_type, bonus_value, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND used=0", (user_id,))
+            try:
+                bonuses_raw = db_query("SELECT bonus_type, bonus_value, min_uc, max_uc, min_amount FROM user_bonuses WHERE user_id=? AND used=0", (user_id,))
+            except Exception:
+                bonuses_raw = [
+                    (bt, bv, min_uc, max_uc, 0)
+                    for bt, bv, min_uc, max_uc in db_query(
+                        "SELECT bonus_type, bonus_value, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND used=0",
+                        (user_id,),
+                    )
+                ]
             ref_disc = db_query("SELECT id FROM ref_discounts WHERE user_id=?", (user_id,))
             result = []
             counts = {}
-            for bt, bv, min_uc, max_uc in bonuses_raw:
+            for bt, bv, min_uc, max_uc, min_amount in bonuses_raw:
                 if bt.startswith("discount_custom_"):
                     pct = 0
                     try: pct = int(bt.split("_")[2])
                     except: pass
-                    label = f"💸 Знижка {pct}% ({min_uc}–{max_uc} UC)"
-                    result.append({"type": bt, "name": label, "count": 1, "min_uc": min_uc or 0, "max_uc": max_uc or 0})
+                    label = _custom_discount_bonus_name(pct, min_uc, max_uc)
+                    result.append({
+                        "type": bt,
+                        "name": label,
+                        "count": 1,
+                        "min_uc": min_uc or 0,
+                        "max_uc": max_uc or 0,
+                        "min_amount": min_amount or 0,
+                    })
                 else:
                     counts[bt] = counts.get(bt, 0) + 1
             for bt, cnt in counts.items():
@@ -1960,6 +2009,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
+            try:
+                shop_plus.maybe_grant_vip_weekly_spin(user_id)
+            except Exception as vip_spin_exc:
+                logging.warning("vip weekly spin on profile failed: %s", vip_spin_exc)
             cached_profile = get_user_read_cache(user_id, "profile")
             if cached_profile is not None:
                 _json_response(self, cached_profile); return
@@ -2055,6 +2108,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
+            try:
+                shop_plus.maybe_grant_vip_weekly_spin(user_id)
+            except Exception as vip_spin_exc:
+                logging.warning("vip weekly spin on wheel status failed: %s", vip_spin_exc)
             wheel = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
             can_spin = True
             seconds_left = 0
@@ -2637,6 +2694,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
             if is_gift and len(gift_note) > growth_features.GIFT_NOTE_MAX:
                 _json_response(self, {"ok": False, "error": "Текст подарунка задовгий"}); return
+            vip_pct = 0
+            original_price = 0
             if mix_packs is not None:
                 if not isinstance(mix_packs, list) or len(mix_packs) < 2:
                     _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
@@ -2649,11 +2708,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if true_sum != base_amount:
                     _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
                 final_price = true_sum
+                vip_pct = int(quote.get("vip_pct") or 0)
+                original_price = sum(int(get_effective_price(mp) or 0) for mp in mix_packs)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
-                disc_pct = 0
             else:
                 if pack not in ALL_PACKS:
                     _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
@@ -2662,13 +2722,25 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     price = get_effective_price(pack)
                     final_price = price
                     disc_pct = 0
+                    original_price = int(price or 0)
                 else:
                     quote = shop_plus.quote_pubg_order(user_id, [pack], disc_pct)
                     final_price = int(quote.get("final_price") or 0)
+                    vip_pct = int(quote.get("vip_pct") or 0)
+                    original_price = int(get_effective_price(pack) or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+            price_before_points = int(final_price or 0)
+            total_discount = int(disc_pct or 0)
+            if original_price > 0 and price_before_points < original_price:
+                total_discount = max(
+                    total_discount,
+                    int(round((original_price - price_before_points) * 100.0 / original_price)),
+                )
+            elif vip_pct and not total_discount:
+                total_discount = vip_pct
             points_quote = growth_features.apply_points_discount(user_id, final_price, data.get("points_to_spend", 0))
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
@@ -2681,11 +2753,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if is_gift:
                     growth_features.save_order_gift(order_id, gift_note)
                 buyer_pid = _sanitize(str(data.get("buyer_player_id", "") or ""), 32).strip()
-                growth_features.autosave_player_id(
-                    user_id,
-                    buyer_pid if is_gift and buyer_pid else player_id,
-                    is_gift=is_gift and not buyer_pid,
-                )
+                if not shop_plus.is_vip_pack(pack):
+                    growth_features.autosave_player_id(
+                        user_id,
+                        buyer_pid if is_gift and buyer_pid else player_id,
+                        is_gift=is_gift and not buyer_pid,
+                    )
             except Exception as gift_exc:
                 logging.warning(f"order extras save failed: {gift_exc}")
             _notify_admin_order(order_id, pack, player_id, final_price, user_id, username,
@@ -2697,7 +2770,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 grant_achievement(user_id, "flash")
             invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "order_id": order_id, "final_price": final_price,
-                                  "discount": disc_pct, "points_used": points_quote.get("points_used", 0),
+                                  "discount": total_discount, "vip_pct": vip_pct,
+                                  "promo_discount": disc_pct, "points_used": points_quote.get("points_used", 0),
                                   "points_discount_uah": points_quote.get("discount_uah", 0)}); return
 
         if path == "/api/submit-tg-order":
@@ -2974,7 +3048,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 pct = 0
                 try: pct = int(bonus_type.split("_")[2])
                 except: pass
-                bonus_name = f"💸 Знижка {pct}% ({promo_min_uc}–{promo_max_uc} UC)"
+                bonus_name = _custom_discount_bonus_name(pct, promo_min_uc, promo_max_uc)
             elif bonus_type.startswith("points_"):
                 pts = int(bonus_type.split("_")[1])
                 bonus_name = f"🪙 {pts} балів"
@@ -4567,38 +4641,81 @@ def get_admin_prices_payload():
         }
     return {"ok": True, "prices": result, "auto_pricing_enabled": auto_on}
 
+def _bonus_row_min_amount_ok(min_amount, order_amount):
+    try:
+        needed = int(min_amount or 0)
+    except (TypeError, ValueError):
+        needed = 0
+    if needed <= 0:
+        return True
+    try:
+        return float(order_amount or 0) >= needed
+    except (TypeError, ValueError):
+        return False
+
+
 def get_user_discount(uid, pack_name):
+    if shop_plus.is_vip_pack(pack_name):
+        return 0, None, None
     pack_uc = 0
     m = re.search(r"^(\d+)\s*UC", pack_name)
     if m:
         pack_uc = int(m.group(1))
     pack_price_for_min = get_effective_price(pack_name)
-    if pack_name in SMALL_UC:
-        for pct in [5, 4, 3, 2, 1]:
-            b = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (uid, f"discount_small_{pct}"))
-            if b and growth_features.bonus_min_amount_ok(b[0], pack_price_for_min):
-                return pct, "promo", b[0]
-    if pack_name in MEDIUM_UC:
-        for pct in [2, 1]:
-            b = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (uid, f"discount_medium_{pct}"))
-            if b and growth_features.bonus_min_amount_ok(b[0], pack_price_for_min):
-                return pct, "promo", b[0]
-    custom = db_query("SELECT id, bonus_type, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND bonus_type LIKE 'discount_custom_%' AND used=0", (uid,))
-    best_pct, best_id = 0, None
-    for row in custom:
-        bid, bt, min_uc, max_uc = row
-        uc_ok = True
-        if pack_uc > 0 and ((min_uc or 0) or (max_uc or 0)):
-            uc_ok = (min_uc or 0) <= pack_uc <= (max_uc or 999999)
-        if uc_ok and growth_features.bonus_min_amount_ok(bid, pack_price_for_min):
+    try:
+        rows = db_query(
+            "SELECT id, bonus_type, min_uc, max_uc, min_amount FROM user_bonuses WHERE user_id=? AND used=0",
+            (uid,),
+        )
+    except Exception:
+        rows = [
+            (bid, bt, min_uc, max_uc, 0)
+            for bid, bt, min_uc, max_uc in db_query(
+                "SELECT id, bonus_type, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND used=0",
+                (uid,),
+            )
+        ]
+    small_best = None
+    medium_best = None
+    custom_best_pct, custom_best_id = 0, None
+    for row in rows or []:
+        bid, bt, min_uc, max_uc, min_amount = row
+        bt = str(bt or "")
+        if not _bonus_row_min_amount_ok(min_amount, pack_price_for_min):
+            continue
+        if pack_name in SMALL_UC and bt.startswith("discount_small_"):
             try:
-                pct = int(bt.split("_")[2])
-            except:
+                pct = int(bt.split("_")[-1])
+            except Exception:
                 pct = 0
-            if pct > best_pct:
-                best_pct, best_id = pct, bid
-    if best_pct > 0:
-        return best_pct, "promo", best_id
+            if pct in (1, 2, 3, 4, 5) and (small_best is None or pct > small_best[0]):
+                small_best = (pct, bid)
+        elif pack_name in MEDIUM_UC and bt.startswith("discount_medium_"):
+            try:
+                pct = int(bt.split("_")[-1])
+            except Exception:
+                pct = 0
+            if pct in (1, 2) and (medium_best is None or pct > medium_best[0]):
+                medium_best = (pct, bid)
+        elif bt.startswith("discount_custom_"):
+            uc_ok = True
+            min_uc_n = int(min_uc or 0)
+            max_uc_n = int(max_uc or 0)
+            if pack_uc > 0 and (min_uc_n or max_uc_n):
+                uc_ok = min_uc_n <= pack_uc <= (max_uc_n or 999999)
+            if uc_ok:
+                try:
+                    pct = int(bt.split("_")[2])
+                except Exception:
+                    pct = 0
+                if pct > custom_best_pct:
+                    custom_best_pct, custom_best_id = pct, bid
+    if small_best:
+        return small_best[0], "promo", small_best[1]
+    if medium_best:
+        return medium_best[0], "promo", medium_best[1]
+    if custom_best_pct > 0:
+        return custom_best_pct, "promo", custom_best_id
     r = db_query_one("SELECT id FROM ref_discounts WHERE user_id=? LIMIT 1", (uid,))
     if r: return 1, "ref", r[0]
     return 0, None, None
@@ -5598,7 +5715,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if bonus_type.startswith("discount_custom_"):
             try: pct = int(bonus_type.split("_")[2])
             except: pct = 0
-            bonus_name = f"💸 Знижка {pct}% ({promo_min_uc}–{promo_max_uc} UC)"
+            bonus_name = _custom_discount_bonus_name(pct, promo_min_uc, promo_max_uc)
         elif bonus_type.startswith("points_"):
             bonus_name = f"🪙 {int(bonus_type.split('_')[1])} балів"
         else:

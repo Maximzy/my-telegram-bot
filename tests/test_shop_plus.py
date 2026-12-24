@@ -542,6 +542,10 @@ function toast() {}
 function stripPackPrice(name) { return String(name || ''); }
 function getPackDiscount() { return 0; }
 function discountedPrice(base) { return base; }
+function pricedPack(name) { return prices[name] || 0; }
+function effectivePackDiscountPct() { return 0; }
+function vipDiscountForPack() { return 0; }
+function isVipPackName() { return false; }
 function renderSavedPlayerChips() {}
 function loadSavedPlayers() {}
 """ + helpers + r"""
