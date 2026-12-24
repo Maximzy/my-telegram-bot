@@ -1432,6 +1432,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <input type="number" id="gDelayMin" min="1" max="120">
           <label style="font-size:12px;color:var(--muted)">Текст повідомлення. Можна використати {order_id}</label>
           <textarea id="gDelayText" rows="4" style="resize:vertical"></textarea>
+          <div class="divider"></div>
+          <div class="section-title">🌸 Нагадування про відгук після замовлення</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gReviewEnabled"> <span>Нагадувати залишити відгук після виконання замовлення</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Інтервал між нагадуваннями (хв)</label>
+          <input type="number" id="gReviewInterval" min="5" max="180">
+          <label style="font-size:12px;color:var(--muted)">Максимум нагадувань</label>
+          <input type="number" id="gReviewMax" min="1" max="5">
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
         </div>
       </div>
@@ -3987,6 +3996,10 @@ async function loadGrowthSettings() {
   set('gDelayMin', s.order_delay_notice_min);
   const delayText = document.getElementById('gDelayText');
   if (delayText) delayText.value = s.order_delay_notice_text || '';
+  const reviewEnabled = document.getElementById('gReviewEnabled');
+  if (reviewEnabled) reviewEnabled.checked = !!Number(s.review_reminder_enabled);
+  set('gReviewInterval', s.review_reminder_interval_min);
+  set('gReviewMax', s.review_reminder_max_count);
 }
 
 async function saveGrowthSettings() {
@@ -4004,6 +4017,9 @@ async function saveGrowthSettings() {
     order_delay_notice_enabled: !!document.getElementById('gDelayEnabled')?.checked,
     order_delay_notice_min: num('gDelayMin'),
     order_delay_notice_text: (document.getElementById('gDelayText')?.value || '').trim(),
+    review_reminder_enabled: !!document.getElementById('gReviewEnabled')?.checked,
+    review_reminder_interval_min: num('gReviewInterval'),
+    review_reminder_max_count: num('gReviewMax'),
   });
   if (r.ok) toast('Налаштування росту збережено', 'success');
   else toast(r.error || 'Помилка', 'error');

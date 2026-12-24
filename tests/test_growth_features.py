@@ -29,6 +29,7 @@ DELAY_USER = 880106
 REFUND_USER = 880107
 OTHER_USER = 880108
 MSG_USER = 880109
+REVIEW_USER = 880111
 BLOCKED_MSG_USER = 880110
 OWNER_ID = 1440236609
 
@@ -445,6 +446,79 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertFalse(payload.get("ok"))
         self.assertIn("заблокував", payload.get("error") or "")
+
+    def _seed_done_order(self, order_id, completed_at):
+        self.main.db_exec("DELETE FROM orders WHERE id=?", (order_id,))
+        self.main.db_exec("DELETE FROM review_reminders WHERE order_id=?", (order_id,))
+        try:
+            self.main.db_exec("DELETE FROM reviews WHERE order_id=?", (order_id,))
+        except Exception:
+            pass
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, completed_at, amount) VALUES (?,?,?,?,?,?,?,?,?)",
+            (order_id, "reviewuser", "60 UC", "done", REVIEW_USER, "51236601", completed_at, completed_at, "40"),
+        )
+
+    def test_review_reminders_schedule_stop_and_skip_old_orders(self):
+        self.growth.ensure_schema()
+        self.growth.save_growth_settings({
+            "review_reminder_enabled": True,
+            "review_reminder_interval_min": 30,
+            "review_reminder_max_count": 2,
+        })
+        now = datetime.now()
+        completed_30 = (now - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S")
+        completed_old = (now - timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S")
+        self._seed_done_order("REV30", completed_30)
+        self._seed_done_order("REVOLD", completed_old)
+        self.sent.clear()
+        first = self.growth.send_review_reminders(now=now)
+        self.assertTrue(first.get("ok"), first)
+        msgs = [item for item in self.sent if item["chat_id"] == REVIEW_USER and "REV30" in item["text"]]
+        self.assertEqual(len(msgs), 1, self.sent)
+        self.assertFalse([item for item in self.sent if "REVOLD" in item["text"]])
+        buttons = [btn.get("callback_data") for row in (msgs[0].get("markup") or {}).get("inline_keyboard") or [] for btn in row]
+        self.assertIn("rev_star:REV30:5", buttons)
+        self.assertIn("rev_dismiss:REV30", buttons)
+        row = self.main.db_query_one("SELECT reminders_sent FROM review_reminders WHERE order_id=?", ("REV30",))
+        self.assertEqual(row[0], 1)
+
+        self.sent.clear()
+        again = self.growth.send_review_reminders(now=now + timedelta(minutes=10))
+        self.assertEqual(again.get("sent"), 0)
+        self.assertFalse([item for item in self.sent if "REV30" in item["text"]])
+
+        self.sent.clear()
+        second = self.growth.send_review_reminders(now=now + timedelta(minutes=30))
+        self.assertTrue(second.get("ok"), second)
+        second_msgs = [item for item in self.sent if "REV30" in item["text"]]
+        self.assertEqual(len(second_msgs), 1, self.sent)
+        row = self.main.db_query_one("SELECT reminders_sent FROM review_reminders WHERE order_id=?", ("REV30",))
+        self.assertEqual(row[0], 2)
+
+        self.sent.clear()
+        third = self.growth.send_review_reminders(now=now + timedelta(minutes=70))
+        self.assertTrue(third.get("ok"), third)
+        self.assertFalse([item for item in self.sent if "REV30" in item["text"]])
+        row = self.main.db_query_one("SELECT reminders_sent FROM review_reminders WHERE order_id=?", ("REV30",))
+        self.assertEqual(row[0], 2)
+
+        self._seed_done_order("REVDIS", completed_30)
+        self.growth.send_review_reminders(now=now)
+        dismissed = self.growth.dismiss_review_reminder(REVIEW_USER, "REVDIS")
+        self.assertTrue(dismissed.get("ok"), dismissed)
+        self.sent.clear()
+        after_dismiss = self.growth.send_review_reminders(now=now + timedelta(minutes=30))
+        self.assertFalse([item for item in self.sent if "REVDIS" in item["text"]])
+
+        self._seed_done_order("REVHAS", completed_30)
+        self.main.db_exec(
+            "INSERT INTO reviews (user, text, order_id, rating, user_id) VALUES (?,?,?,?,?)",
+            ("@reviewuser", "Все супер", "REVHAS", 5, REVIEW_USER),
+        )
+        self.sent.clear()
+        reviewed = self.growth.send_review_reminders(now=now)
+        self.assertFalse([item for item in self.sent if "REVHAS" in item["text"]])
 
     def test_growth_settings_require_admin(self):
         status, payload = _http_json(f"{self.base}/api/admin/growth-settings")

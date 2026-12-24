@@ -278,6 +278,19 @@ def ensure_schema():
             resolved_at TEXT,
             resolved_by INTEGER
         )""",
+        """CREATE TABLE IF NOT EXISTS review_reminders (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            reminders_sent INTEGER DEFAULT 0,
+            last_sent_at TEXT,
+            dismissed INTEGER DEFAULT 0
+        )""",
+        """CREATE TABLE IF NOT EXISTS review_pending (
+            user_id INTEGER PRIMARY KEY,
+            order_id TEXT,
+            rating INTEGER,
+            created_at TEXT
+        )""",
     ]
     for sql in statements:
         try:
@@ -285,6 +298,9 @@ def ensure_schema():
         except Exception as exc:
             logging.warning(f"growth schema create failed: {exc}")
     _ensure_column("user_bonuses", "min_amount", "INTEGER DEFAULT 0")
+    _ensure_column("reviews", "order_id", "TEXT")
+    _ensure_column("reviews", "rating", "INTEGER")
+    _ensure_column("reviews", "user_id", "INTEGER")
     seed_default_usd_costs()
 
 
@@ -796,6 +812,9 @@ def growth_public_settings():
         "order_delay_notice_enabled": 1 if _get_setting("order_delay_notice_enabled", "1") != "0" else 0,
         "order_delay_notice_min": _parse_int(_get_setting("order_delay_notice_min", "5"), 5) or 5,
         "order_delay_notice_text": _get_setting("order_delay_notice_text", DEFAULT_ORDER_DELAY_NOTICE) or DEFAULT_ORDER_DELAY_NOTICE,
+        "review_reminder_enabled": 1 if _get_setting("review_reminder_enabled", "1") != "0" else 0,
+        "review_reminder_interval_min": _parse_int(_get_setting("review_reminder_interval_min", "30"), 30) or 30,
+        "review_reminder_max_count": _parse_int(_get_setting("review_reminder_max_count", "2"), 2) or 2,
     }
 
 
@@ -811,6 +830,8 @@ def save_growth_settings(data):
         "abandoned_cart_delay_min": (30, 180),
         "abandoned_cart_cooldown_hours": (6, 168),
         "order_delay_notice_min": (1, 120),
+        "review_reminder_interval_min": (5, 180),
+        "review_reminder_max_count": (1, 5),
     }
     for key, (lo, hi) in mapping.items():
         if key not in data:
@@ -819,6 +840,11 @@ def save_growth_settings(data):
         if val is None or val < lo or val > hi:
             return {"ok": False, "error": f"Невірне значення: {key}"}
         _set_setting(key, str(val))
+    if "review_reminder_enabled" in data:
+        enabled = data.get("review_reminder_enabled")
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        _set_setting("review_reminder_enabled", "1" if enabled else "0")
     if "order_delay_notice_enabled" in data:
         enabled = data.get("order_delay_notice_enabled")
         if isinstance(enabled, str):
@@ -1520,6 +1546,186 @@ def reject_refund(admin_id, order_id):
     return {"ok": True, "already": False, "message": "❌ Запит на повернення відхилено"}
 
 
+REVIEW_REMINDER_MAX_AGE_HOURS = 24
+
+
+def review_reminder_markup(order_id):
+    stars = [{"text": f"{n}⭐", "callback_data": f"rev_star:{order_id}:{n}"} for n in range(1, 6)]
+    return {"inline_keyboard": [
+        stars[:3],
+        stars[3:],
+        [{"text": "✍️ Написати відгук", "callback_data": f"rev_comment:{order_id}"}],
+        [{"text": "🔕 Не нагадувати", "callback_data": f"rev_dismiss:{order_id}"}],
+    ]}
+
+
+def order_has_review(order_id):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return False
+    try:
+        row = _db_query_one("SELECT 1 FROM reviews WHERE order_id=? LIMIT 1", (order_id,))
+        return bool(row)
+    except Exception:
+        return False
+
+
+def dismiss_review_reminder(user_id, order_id):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    row = _db_query_one("SELECT chat_id FROM orders WHERE id=?", (order_id,))
+    if not row or int(row[0] or 0) != uid:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    existing = _db_query_one("SELECT order_id FROM review_reminders WHERE order_id=?", (order_id,))
+    if existing:
+        _db_exec("UPDATE review_reminders SET dismissed=1 WHERE order_id=?", (order_id,))
+    else:
+        _db_exec(
+            "INSERT OR REPLACE INTO review_reminders (order_id, user_id, reminders_sent, last_sent_at, dismissed) VALUES (?,?,?,?,?)",
+            (order_id, uid, 0, "", 1),
+        )
+    send_telegram_message(uid, "🔕 Добре, більше не нагадуватимемо про відгук за це замовлення.")
+    return {"ok": True}
+
+
+def start_order_review(user_id, order_id, rating=None):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    row = _db_query_one("SELECT chat_id, status FROM orders WHERE id=?", (order_id,))
+    if not row or int(row[0] or 0) != uid:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    if row[1] != "done":
+        return {"ok": False, "error": "Відгук можна залишити після виконання замовлення"}
+    if order_has_review(order_id):
+        return {"ok": False, "error": "Відгук за це замовлення вже збережено"}
+    stars = _parse_int(rating, 0) or 0
+    if stars and (stars < 1 or stars > 5):
+        return {"ok": False, "error": "Оцінка має бути від 1 до 5"}
+    _db_exec(
+        "INSERT OR REPLACE INTO review_pending (user_id, order_id, rating, created_at) VALUES (?,?,?,?)",
+        (uid, order_id, stars or None, _now()),
+    )
+    if stars:
+        prompt = f"⭐ Дякуємо за оцінку {stars}/5 для замовлення #{order_id}!\nНапиши короткий коментар одним повідомленням."
+    else:
+        prompt = f"✍️ Напиши короткий відгук про замовлення #{order_id}."
+    send_telegram_message(uid, prompt)
+    return {"ok": True, "order_id": order_id, "rating": stars or None}
+
+
+def get_review_pending(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        row = _db_query_one("SELECT order_id, rating FROM review_pending WHERE user_id=?", (uid,))
+    except Exception:
+        return None
+    if not row:
+        return None
+    return {"order_id": row[0], "rating": row[1]}
+
+
+def save_order_review(user_id, text, username=""):
+    pending = get_review_pending(user_id)
+    if not pending:
+        return {"ok": False, "error": "Немає активного відгуку"}
+    body = str(text or "").strip()
+    if len(body) < 3:
+        send_telegram_message(user_id, "❌ Відгук занадто короткий. Напиши хоча б кілька слів.")
+        return {"ok": False, "error": "too_short", "retry": True}
+    if len(body) > 500:
+        send_telegram_message(user_id, "❌ Відгук занадто довгий (макс. 500 символів).")
+        return {"ok": False, "error": "too_long", "retry": True}
+    order_id = pending["order_id"]
+    rating = pending.get("rating")
+    if order_has_review(order_id):
+        _db_exec("DELETE FROM review_pending WHERE user_id=?", (user_id,))
+        return {"ok": False, "error": "Відгук уже збережено"}
+    label = f"@{username}" if username else str(user_id)
+    stars = f"{'⭐' * int(rating)} " if rating else ""
+    stored = f"{stars}{body} (#{order_id})"
+    try:
+        _db_exec(
+            "INSERT INTO reviews (user, text, order_id, rating, user_id) VALUES (?,?,?,?,?)",
+            (label, stored, order_id, rating, user_id),
+        )
+    except Exception:
+        _db_exec("INSERT INTO reviews (user, text) VALUES (?,?)", (label, stored))
+    _db_exec("DELETE FROM review_pending WHERE user_id=?", (user_id,))
+    send_telegram_message(user_id, "✅ Відгук збережено. Дякуємо 🌸")
+    return {"ok": True, "order_id": order_id}
+
+
+def send_review_reminders(now=None):
+    settings = growth_public_settings()
+    if not settings.get("review_reminder_enabled"):
+        return {"ok": True, "sent": 0, "skipped": 0, "disabled": True}
+    interval = settings.get("review_reminder_interval_min") or 30
+    max_count = settings.get("review_reminder_max_count") or 2
+    now = now or datetime.now()
+    try:
+        rows = _db_query(
+            "SELECT id, chat_id, completed_at, created_at FROM orders WHERE status='done'"
+        )
+    except Exception as exc:
+        logging.warning(f"review reminder scan failed: {exc}")
+        return {"ok": False, "sent": 0, "error": str(exc)}
+    sent = 0
+    skipped = 0
+    for order_id, chat_id, completed_at, created_at in rows:
+        uid = _parse_int(chat_id, 0) or 0
+        stamp = completed_at or created_at
+        done_dt = _parse_dt(stamp)
+        if uid <= 0 or not order_id or not done_dt:
+            skipped += 1
+            continue
+        age_min = (now - done_dt).total_seconds() / 60.0
+        if age_min > REVIEW_REMINDER_MAX_AGE_HOURS * 60:
+            skipped += 1
+            continue
+        if order_has_review(order_id):
+            skipped += 1
+            continue
+        rem = _db_query_one(
+            "SELECT reminders_sent, last_sent_at, dismissed FROM review_reminders WHERE order_id=?",
+            (order_id,),
+        )
+        sent_count = int(rem[0] or 0) if rem else 0
+        dismissed = bool(rem[2]) if rem else False
+        if dismissed or sent_count >= max_count:
+            skipped += 1
+            continue
+        next_n = sent_count + 1
+        due_after = interval * next_n
+        if age_min < due_after:
+            skipped += 1
+            continue
+        if rem and rem[1]:
+            last_dt = _parse_dt(rem[1])
+            if last_dt and (now - last_dt).total_seconds() / 60.0 < interval:
+                skipped += 1
+                continue
+        text = (
+            f"🌸 Замовлення #{order_id} виконано!\n\n"
+            "Будь ласка, оціни сервіс зірками і залиш короткий коментар — це дуже допомагає магазину."
+        )
+        ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=review_reminder_markup(order_id))
+        stamp_now = now.strftime("%Y-%m-%d %H:%M:%S")
+        if rem:
+            _db_exec(
+                "UPDATE review_reminders SET reminders_sent=?, last_sent_at=?, user_id=? WHERE order_id=?",
+                (next_n, stamp_now, uid, order_id),
+            )
+        else:
+            _db_exec(
+                "INSERT OR REPLACE INTO review_reminders (order_id, user_id, reminders_sent, last_sent_at, dismissed) VALUES (?,?,?,?,?)",
+                (order_id, uid, next_n, stamp_now, 0),
+            )
+        if ok:
+            sent += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "skipped": skipped}
+
+
 def _growth_worker_loop():
     while True:
         try:
@@ -1530,6 +1736,10 @@ def _growth_worker_loop():
             notify_delayed_orders()
         except Exception as exc:
             logging.warning(f"order delay worker: {exc}")
+        try:
+            send_review_reminders()
+        except Exception as exc:
+            logging.warning(f"review reminder worker: {exc}")
         try:
             scan_completed_orders_for_rewards()
         except Exception as exc:
@@ -1556,6 +1766,7 @@ async def job_queue_tick(context=None):
     try:
         remind_abandoned_carts()
         notify_delayed_orders()
+        send_review_reminders()
         scan_completed_orders_for_rewards()
         if auto_pricing_enabled():
             fetch_monobank_usd_uah()

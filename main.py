@@ -4307,6 +4307,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Mini App тимчасово недоступний.")
         return
 
+    if growth_features.get_review_pending(uid):
+        result = growth_features.save_order_review(uid, text, username=(update.effective_user.username or ""))
+        if result.get("retry"):
+            return
+        user_states[uid] = None
+        if not result.get("ok"):
+            await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося зберегти відгук'}")
+        return
+
     if state == "WAIT_REVIEW":
         user_states[uid] = None
         user_name = f"@{update.effective_user.username}" if update.effective_user.username else "Анонім"
@@ -4835,6 +4844,37 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
         except Exception:
             pass
+        return
+
+    if data.startswith("rev_star:"):
+        parts = data.split(":")
+        order_id = parts[1] if len(parts) > 1 else ""
+        rating = _parse_int(parts[2] if len(parts) > 2 else 0, 0) or 0
+        result = growth_features.start_order_review(q.from_user.id, order_id, rating)
+        if result.get("ok"):
+            user_states[q.from_user.id] = "WAIT_REVIEW"
+        else:
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("rev_comment:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.start_order_review(q.from_user.id, order_id, None)
+        if result.get("ok"):
+            user_states[q.from_user.id] = "WAIT_REVIEW"
+        else:
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("rev_dismiss:"):
+        order_id = data.split(":", 1)[1]
+        growth_features.dismiss_review_reminder(q.from_user.id, order_id)
         return
 
     if data == "leave_review":

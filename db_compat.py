@@ -26,6 +26,8 @@ _INSERT_OR_REPLACE_PKS = {
     'order_delay_notices': 'order_id',
     'refund_awaiting': 'user_id',
     'refund_requests': 'order_id',
+    'review_reminders': 'order_id',
+    'review_pending': 'user_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -54,6 +56,8 @@ _INSERT_OR_IGNORE_PKS = {
     'order_delay_notices': 'order_id',
     'refund_awaiting': 'user_id',
     'refund_requests': 'order_id',
+    'review_reminders': 'order_id',
+    'review_pending': 'user_id',
 }
 
 
