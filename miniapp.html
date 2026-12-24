@@ -674,7 +674,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="card" style="background:linear-gradient(135deg,#100d1e,#161228);border-color:rgba(180,130,255,.25);margin-bottom:12px">
           <div style="font-size:18px;font-weight:800;margin-bottom:6px">⭐ Зірки Telegram</div>
           <div id="tgStarsRateDisplay" style="font-size:14px;color:#e8c840;font-weight:700">1 ⭐ = 0.81 грн</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:5px">Мінімальна кількість: 50 зірок</div>
+          <div id="tgStarsMinHint" style="font-size:11px;color:var(--muted);margin-top:5px">Мінімальна кількість: 50 зірок</div>
         </div>
         <div class="section-title">Кількість зірок</div>
         <input type="number" id="starsAmountInput" placeholder="Введіть кількість (мін. 50)" min="50" step="10" inputmode="numeric" oninput="updateStarsPrice()" style="font-size:16px">
@@ -709,50 +709,50 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <img src="/nezuko_tg_gifts_banner.png" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55" draggable="false">
         <div style="position:relative;z-index:2;padding:12px 16px;width:100%;background:linear-gradient(0,rgba(60,0,40,.8),transparent)">
           <div style="font-size:15px;font-weight:800;color:#fff;margin-bottom:2px">🧸 Старі подарки Telegram</div>
-          <div style="font-size:11px;color:rgba(255,255,255,.65)">Колекційні — більше не продаються в Telegram · <span style="color:#ff6ba8;font-weight:700">50 грн / шт</span></div>
+          <div style="font-size:11px;color:rgba(255,255,255,.65)">Колекційні — більше не продаються в Telegram · <span id="giftBannerPrice" style="color:#ff6ba8;font-weight:700">… грн / шт</span></div>
         </div>
       </div>
       <div class="section-title">Оберіть подарунок</div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px">
-        <div class="gift-item-card" onclick="selectGift('🐣 Пасхальний','gift_easter.png',this)">
+        <div class="gift-item-card" data-gift-pack="🐣 Пасхальний" onclick="selectGift('🐣 Пасхальний','gift_easter.png',this)">
           <img src="/gift_easter.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🐣 Пасхальний</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('🎉 1 Квітня','gift_april.png',this)">
+        <div class="gift-item-card" data-gift-pack="🎉 1 Квітня" onclick="selectGift('🎉 1 Квітня','gift_april.png',this)">
           <img src="/gift_april.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🎉 1 Квітня</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('🍀 Патрика','gift_patrick.png',this)">
+        <div class="gift-item-card" data-gift-pack="🍀 Патрика" onclick="selectGift('🍀 Патрика','gift_patrick.png',this)">
           <img src="/gift_patrick.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🍀 Патрика</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('🌸 8 Березня','gift_march8.png',this)">
+        <div class="gift-item-card" data-gift-pack="🌸 8 Березня" onclick="selectGift('🌸 8 Березня','gift_march8.png',this)">
           <img src="/gift_march8.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🌸 8 Березня</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('❤️ Валентина','gift_valentine.png',this)">
+        <div class="gift-item-card" data-gift-pack="❤️ Валентина" onclick="selectGift('❤️ Валентина','gift_valentine.png',this)">
           <img src="/gift_valentine.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">❤️ Валентина</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('💝 Серце Валентина','gift_loveu.png',this)">
+        <div class="gift-item-card" data-gift-pack="💝 Серце Валентина" onclick="selectGift('💝 Серце Валентина','gift_loveu.png',this)">
           <img src="/gift_loveu.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">💝 Серце</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('🧸 Новорічний','gift_xmas_bear.png',this)">
+        <div class="gift-item-card" data-gift-pack="🧸 Новорічний" onclick="selectGift('🧸 Новорічний','gift_xmas_bear.png',this)">
           <img src="/gift_xmas_bear.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🧸 Новорічний</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
-        <div class="gift-item-card" onclick="selectGift('🎄 Ялинка Новорічна','gift_xmas_tree.png',this)">
+        <div class="gift-item-card" data-gift-pack="🎄 Ялинка Новорічна" onclick="selectGift('🎄 Ялинка Новорічна','gift_xmas_tree.png',this)">
           <img src="/gift_xmas_tree.png" class="gift-item-img" draggable="false">
           <div class="gift-item-name">🎄 Ялинка</div>
-          <div class="gift-item-price">₴50</div>
+          <div class="gift-item-price">₴…</div>
         </div>
       </div>
       <div class="section-title">Ваш Telegram тег</div>
@@ -764,7 +764,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <img id="giftSelImg" src="" style="width:44px;height:44px;object-fit:contain">
           <div>
             <div id="giftSelName" style="font-size:14px;font-weight:800;color:#fff"></div>
-            <div style="font-size:16px;font-weight:900;color:var(--acc)">50 грн</div>
+            <div id="giftSelPrice" style="font-size:16px;font-weight:900;color:var(--acc)">… грн</div>
           </div>
         </div>
       </div>
@@ -784,7 +784,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           </div>
         </div>
         <div class="divider"></div>
-        <div style="font-size:26px;font-weight:900;color:var(--acc)">50 грн</div>
+        <div id="giftPayPrice" style="font-size:26px;font-weight:900;color:var(--acc)">… грн</div>
       </div>
       <div class="card">
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
@@ -917,7 +917,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="divider" style="margin:20px 0"></div>
 
       <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платна рулетка</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
+      <div id="paidWheelHint" style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
 
       <div class="wheel-wrap" id="pwWrap">
         <div class="wheel-ptr"></div>
@@ -928,7 +928,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="prizes-legend" id="paidLegend"></div>
       <div class="card" style="margin:10px 0">
         <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як отримати?</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6">1. Натисни кнопку нижче<br>2. Оплати 40 грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!</div>
+        <div id="paidWheelHow" style="font-size:12px;color:var(--muted);line-height:1.6">1. Натисни кнопку нижче<br>2. Оплати 40 грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!</div>
       </div>
       <button class="btn-purple" id="paidSpinOrderBtn" onclick="reqPaidSpin()"><img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> Замовити платне колесо (40 грн)</button>
 
@@ -937,7 +937,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="back-btn" onclick="cancelPaidSpinPay()">← Назад</div>
         <div class="card">
           <div class="section-title" style="margin-top:0;display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платне колесо</div>
-          <div style="font-size:14px;margin-bottom:4px">Вартість: <span style="font-weight:800;color:var(--acc)">40 грн</span></div>
+          <div style="font-size:14px;margin-bottom:4px">Вартість: <span id="paidWheelCost" style="font-weight:800;color:var(--acc)">40 грн</span></div>
           <div style="font-size:12px;color:var(--muted)">Адмін отримає запит і крутне колесо особисто</div>
         </div>
         <div class="card">
@@ -1310,8 +1310,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         </div>
         <div id="aPricesList" style="margin-top:8px;max-height:280px;overflow-y:auto"></div>
         <div class="divider"></div>
-        <div class="section-title">💵 Автоціни UC за курсом USD/UAH</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Курс береться з публічного API Monobank і не пов’язаний із перевіркою оплат. Якщо автоціни увімкнені, магазин показує розраховану ціну з націнкою, щоб не продавати в мінус.</div>
+        <div class="section-title">💵 Автоціни PUBG (UC, Prime, Підйом) за курсом USD/UAH</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Курс береться з публічного API Monobank і не пов’язаний із перевіркою оплат. Якщо автоціни увімкнені, магазин показує розраховану ціну з націнкою, щоб не продавати в мінус. Ручна ціна пака завжди сильніша за автоціну, доки ви не скинете її кнопкою «Скинути ручну ціну».</div>
         <div class="promo-form">
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
             <input type="checkbox" id="apEnabled"> <span>Увімкнути автоціни</span>
@@ -1329,7 +1329,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <option value="10">Округлення вгору до 10 грн</option>
           </select>
           <label style="font-size:12px;color:var(--muted)">Базова націнка %</label>
-          <input type="number" id="apDefaultMarkup" placeholder="Базова націнка %" min="0" step="0.1">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="apDefaultMarkup" placeholder="Базова націнка %" min="0" step="0.1" style="flex:1">
+            <button class="btn-ghost btn btn-sm" type="button" onclick="applyDefaultMarkupToAllPacks()">⚡ Застосувати % до всіх паків</button>
+          </div>
           <button class="btn-ghost btn" onclick="refreshAutoPricing(true)">↻ Оновити курс</button>
           <div id="apPackList" style="max-height:320px;overflow-y:auto;margin-top:8px"></div>
           <button class="btn" onclick="saveAutoPricing()">💾 Зберегти автоціни</button>
@@ -1340,7 +1343,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <select id="pricePackSel"><option value="">— Оберіть пак —</option></select>
           <input type="number" id="priceNewVal" placeholder="Нова ціна (грн)" min="1">
           <button class="btn" onclick="doUpdatePrice()">💾 Оновити ціну</button>
-          <button class="btn-ghost btn" onclick="doResetPrice()">↺ Скинути до базової</button>
+          <button class="btn-ghost btn" onclick="doResetPrice()">↺ Скинути ручну ціну</button>
         </div>
       </div>
 
@@ -1507,6 +1510,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div class="section-title">🔔 Сповіщення про ціну та Royal Pass</div>
           <label style="font-size:12px;color:var(--muted)">Мінімальне зниження ціни для пуша (грн)</label>
           <input type="number" id="gPriceDropMin" min="1">
+          <label style="font-size:12px;color:var(--muted)">Ціна платного колеса (грн)</label>
+          <input type="number" id="gPaidWheelPrice" min="1">
           <div id="priceAlertCounts" style="font-size:13px;margin:8px 0;color:var(--muted)">Підписники: завантаження...</div>
           <textarea id="newRpNotifyText" rows="3" placeholder="Свій текст для підписників нового RP (необов'язково)" style="resize:vertical"></textarea>
           <button class="btn-ghost btn mt-8" onclick="notifyNewRpSubscribers()">🔔 Сповістити підписників про новий RP</button>
@@ -1714,9 +1719,11 @@ let visitTs = Date.now();
 let spinning = false;
 let freePrizes = [], paidPrizes = [];
 let prices = {};
+let curGiftName = '', curGiftImg = '';
 let curCat = null, curPack = null;
 let curTgCat = null, curTgPack = null, tgStarsAmount = 0;
-let tgStarsRate = 0.81, tgShopTag = '', tgPremiumPacks = [];
+let tgStarsRate = 0.81, tgStarsMin = 50, tgStarsMax = 100000, tgShopTag = '', tgPremiumPacks = [];
+let paidWheelPrice = 40;
 let mixExtra = [], mixFinalPack = '', mixFinalAmount = 0, mixCounts = {}, _mixUcPacks = [];
 let userBonuses = [];
 let bonusesFetchedAt = 0;
@@ -2095,13 +2102,59 @@ function applySaleBanner(sale) {
   }
 }
 
+function giftLivePrice(name) {
+  const value = prices[name];
+  return (value || value === 0) ? value : null;
+}
+
+function applyPaidWheelPrice(price) {
+  const n = parseInt(price, 10);
+  if (!n || n < 1) return;
+  paidWheelPrice = n;
+  const hint = document.getElementById('paidWheelHint');
+  if (hint) hint.textContent = `${n} грн — Адмін особисто крутить після оплати!`;
+  const how = document.getElementById('paidWheelHow');
+  if (how) how.innerHTML = `1. Натисни кнопку нижче<br>2. Оплати ${n} грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!`;
+  const btn = document.getElementById('paidSpinOrderBtn');
+  if (btn) btn.innerHTML = `<img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> Замовити платне колесо (${n} грн)`;
+  const cost = document.getElementById('paidWheelCost');
+  if (cost) cost.textContent = `${n} грн`;
+}
+
+function renderGiftPrices() {
+  const cards = document.querySelectorAll('.gift-item-card[data-gift-pack]');
+  const live = [];
+  cards.forEach(card => {
+    const pack = card.getAttribute('data-gift-pack');
+    const price = giftLivePrice(pack);
+    const el = card.querySelector('.gift-item-price');
+    if (el) el.textContent = price != null ? `₴${price}` : '₴…';
+    if (price != null) live.push(price);
+  });
+  const banner = document.getElementById('giftBannerPrice');
+  if (banner) {
+    if (!live.length) banner.textContent = 'ціна з магазину';
+    else if (live.every(p => p === live[0])) banner.textContent = `${live[0]} грн / шт`;
+    else banner.textContent = `від ${Math.min(...live)} грн / шт`;
+  }
+  if (curGiftName) {
+    const price = giftLivePrice(curGiftName);
+    const sel = document.getElementById('giftSelPrice');
+    const pay = document.getElementById('giftPayPrice');
+    if (sel && price != null) sel.textContent = `${price} грн`;
+    if (pay && price != null) pay.textContent = `${price} грн`;
+  }
+}
+
 function applyPricesPayload(r) {
   if (!r || !r.ok) return false;
   prices = r.prices || {};
   pricesFetchedAt = Date.now();
   applySaleBanner(r.sale);
+  if (r.paid_wheel_price) applyPaidWheelPrice(r.paid_wheel_price);
+  renderGiftPrices();
   try {
-    localStorage.setItem(PRICES_LS_KEY, JSON.stringify({ prices: r.prices, sale: r.sale || null, at: pricesFetchedAt }));
+    localStorage.setItem(PRICES_LS_KEY, JSON.stringify({ prices: r.prices, sale: r.sale || null, paid_wheel_price: r.paid_wheel_price || paidWheelPrice, at: pricesFetchedAt }));
   } catch (e) {}
   return true;
 }
@@ -2114,6 +2167,8 @@ function loadPricesFromStorage() {
     if (!data || !data.prices) return false;
     prices = data.prices;
     applySaleBanner(data.sale);
+    if (data.paid_wheel_price) applyPaidWheelPrice(data.paid_wheel_price);
+    renderGiftPrices();
     return true;
   } catch (e) {
     return false;
@@ -2142,7 +2197,36 @@ api('/api/prices').then(r => {
 });
 
 function stripPackPrice(name) {
-  return name.replace(/\s*-\s*\d+\s*грн$/, '').trim();
+  return String(name || '').replace(/\s*-\s*\d+\s*грн(?:\s*\([^)]*\))?\s*$/i, '').trim();
+}
+
+async function refreshShopPrices(force=true) {
+  const r = await refreshPrices(!!force);
+  renderGiftPrices();
+  if (r && r.paid_wheel_price) applyPaidWheelPrice(r.paid_wheel_price);
+  try {
+    const tgCfg = await api('/api/tg-config');
+    if (tgCfg && tgCfg.ok) {
+      tgStarsRate = tgCfg.stars_rate || tgStarsRate;
+      tgStarsMin = tgCfg.stars_min || tgStarsMin;
+      tgStarsMax = tgCfg.stars_max || tgStarsMax;
+      if (tgCfg.premium_packs && tgCfg.premium_packs.length) tgPremiumPacks = tgCfg.premium_packs;
+      const rateEl = document.getElementById('tgStarsRateDisplay');
+      if (rateEl) rateEl.textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      const minHint = document.getElementById('tgStarsMinHint');
+      if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
+      const starsInput = document.getElementById('starsAmountInput');
+      if (starsInput) {
+        starsInput.min = String(tgStarsMin);
+        starsInput.placeholder = `Введіть кількість (мін. ${tgStarsMin})`;
+      }
+    }
+  } catch (e) {}
+  try {
+    const gs = await api('/api/growth-settings');
+    if (gs && gs.ok && gs.settings && gs.settings.paid_wheel_price) applyPaidWheelPrice(gs.settings.paid_wheel_price);
+  } catch (e) {}
+  return r;
 }
 
 function renderPopular() {
@@ -2691,9 +2775,18 @@ async function showTgShop(cat) {
     const r = await api('/api/tg-config');
     if (r.ok) {
       tgStarsRate = r.stars_rate || 0.81;
+      tgStarsMin = r.stars_min || 50;
+      tgStarsMax = r.stars_max || 100000;
       tgShopTag = r.shop_tag || '';
       if (r.premium_packs && r.premium_packs.length > 0) tgPremiumPacks = r.premium_packs;
       document.getElementById('tgStarsRateDisplay').textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      const minHint = document.getElementById('tgStarsMinHint');
+      if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
+      const starsInput = document.getElementById('starsAmountInput');
+      if (starsInput) {
+        starsInput.min = String(tgStarsMin);
+        starsInput.placeholder = `Введіть кількість (мін. ${tgStarsMin})`;
+      }
     }
   } catch(e) {}
   if (!tgPremiumPacks.length) {
@@ -2729,7 +2822,7 @@ function selectTgPremPack(id) {
 function updateStarsPrice() {
   const amt = parseInt(document.getElementById('starsAmountInput').value) || 0;
   const calc = document.getElementById('starsPriceCalc');
-  if (amt >= 50) {
+  if (amt >= tgStarsMin && amt <= tgStarsMax) {
     const price = Math.ceil(amt * tgStarsRate);
     document.getElementById('starsPriceValue').textContent = price + ' грн';
     calc.style.display = '';
@@ -2744,7 +2837,8 @@ function goToTgPay() {
   let packName, amount;
   if (curTgCat === 'stars') {
     const amt = parseInt(document.getElementById('starsAmountInput').value) || 0;
-    if (amt < 50) { toast('Мінімум 50 зірок', 'error'); return; }
+    if (amt < tgStarsMin) { toast(`Мінімум ${tgStarsMin} зірок`, 'error'); return; }
+    if (amt > tgStarsMax) { toast(`Максимум ${tgStarsMax} зірок`, 'error'); return; }
     tgStarsAmount = amt;
     packName = `⭐ ${amt} Зірок Telegram`;
     amount = Math.ceil(amt * tgStarsRate);
@@ -2772,7 +2866,6 @@ function backTgToCats() {
 }
 
 /* ── GIFTS ── */
-let curGiftName = '', curGiftImg = '';
 function showGifts() {
   ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay','shopGiftPay'].forEach(id => {
     const el = document.getElementById(id); if (el) el.style.display = 'none';
@@ -2781,6 +2874,7 @@ function showGifts() {
   document.querySelectorAll('.gift-item-card').forEach(c => c.classList.remove('selected'));
   document.getElementById('giftSelected').style.display = 'none';
   document.getElementById('giftTgTagInput').value = '';
+  renderGiftPrices();
   showWithAnim(document.getElementById('shopGifts'));
 }
 function backGiftsToCats() {
@@ -2797,6 +2891,9 @@ function selectGift(name, imgFile, el) {
   if (el) el.classList.add('selected'); else if (event && event.currentTarget) event.currentTarget.classList.add('selected');
   document.getElementById('giftSelName').textContent = name;
   document.getElementById('giftSelImg').src = curGiftImg;
+  const giftPrice = giftLivePrice(name);
+  const giftSelPrice = document.getElementById('giftSelPrice');
+  if (giftSelPrice) giftSelPrice.textContent = giftPrice != null ? `${giftPrice} грн` : '… грн';
   document.getElementById('giftSelected').style.display = 'block';
 }
 function goToGiftPay() {
@@ -2806,6 +2903,9 @@ function goToGiftPay() {
   document.getElementById('giftPayName').textContent = curGiftName;
   document.getElementById('giftPayImg').src = curGiftImg;
   document.getElementById('giftPayTag').textContent = tag;
+  const giftPayPrice = giftLivePrice(curGiftName);
+  const giftPayEl = document.getElementById('giftPayPrice');
+  if (giftPayEl) giftPayEl.textContent = giftPayPrice != null ? `${giftPayPrice} грн` : '… грн';
   document.getElementById('shopGifts').style.display = 'none';
   showWithAnim(document.getElementById('shopGiftPay'));
   _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay');
@@ -2831,7 +2931,7 @@ async function submitGiftOrder(btn) {
     const _gc = _payCards[_selectedCardIdx] || null;
     const _gBank = _gc ? _gc.bank_name : '';
     const r = await api('/api/submit-tg-order', 'POST', {
-      user_id: uid, username: uname, pack: curGiftName, tg_tag: tag, amount: 50, category: 'gift', payment_bank: _gBank
+      user_id: uid, username: uname, pack: curGiftName, tg_tag: tag, amount: giftLivePrice(curGiftName) || 0, category: 'gift', payment_bank: _gBank
     });
     if (r.ok) {
       document.getElementById('shopGiftPay').style.display = 'none';
@@ -2901,7 +3001,7 @@ async function loadCart() {
   }
   el.innerHTML = items.map(item => `
     <div class="order-card">
-      <div style="font-size:13px;font-weight:600;margin-bottom:4px">${esc(item.pack)}</div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:4px">${esc(stripPackPrice(item.pack))}</div>
       <div style="font-size:20px;font-weight:800;color:var(--acc);margin-bottom:6px">${prices[item.pack] || '?'} грн</div>
       <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Збережено: ${esc(item.added_at)}</div>
       <div style="display:flex;gap:8px">
@@ -2953,7 +3053,7 @@ async function loadAdminCarts() {
       <div style="font-size:12px;font-weight:700;color:var(--acc);margin-bottom:8px">👤 User ID: ${userId} · ${userItems.length} товар${userItems.length > 1 ? 'и' : ''}</div>
       ${userItems.map(item => `
         <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
-          <span style="font-size:12px;flex:1">${esc(item.pack)}</span>
+          <span style="font-size:12px;flex:1">${esc(stripPackPrice(item.pack))}</span>
           <span style="font-size:12px;color:var(--acc);font-weight:700;margin-left:8px">${prices[item.pack] || '?'} грн</span>
         </div>`).join('')}
     </div>`).join('');
@@ -3142,8 +3242,17 @@ function renderRepeatOrderCard() {
   if (!lastUcOrder || !lastUcOrder.pack) { card.style.display = 'none'; return; }
   card.style.display = '';
   const packLabel = stripPackPrice(lastUcOrder.pack);
+  const live = lastUcOrder.current_price;
+  const hist = lastUcOrder.amount;
+  let priceText = '';
+  if (live != null && live !== '') {
+    priceText = `${live} грн зараз`;
+    if (hist && String(hist) !== String(live)) priceText += ` · раніше ${hist} грн`;
+  } else {
+    priceText = `${hist || ''} грн`;
+  }
   card.innerHTML = `<h4>🔁 Повторити минуле замовлення</h4>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(packLabel)} · ID ${esc(lastUcOrder.player_id || '—')} · ${esc(String(lastUcOrder.amount || ''))} грн</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(packLabel)} · ID ${esc(lastUcOrder.player_id || '—')} · ${esc(priceText)}</div>
     <button class="btn" onclick="repeatLastOrder()">🔁 Повторити минуле замовлення</button>`;
 }
 
@@ -3532,6 +3641,7 @@ async function initWheel() {
   const r = await api('/api/wheel/status?user_id=' + uid);
   freePrizes = r.prizes || [];
   paidPrizes = r.paid_prizes || [];
+  if (r.paid_wheel_price) applyPaidWheelPrice(r.paid_wheel_price);
   // Render idle tapes
   const cw = document.getElementById('fwWrap').offsetWidth;
   const fItems = buildTapeItems(freePrizes, 12);
@@ -4089,6 +4199,7 @@ async function loadAPrices() {
     { key: 'prime',    label: '👑 Prime',            match: p => p.includes('Prime') && !p.includes('Plus') },
     { key: 'primeplus',label: '👑 Prime Plus',       match: p => p.includes('Prime Plus') },
     { key: 'rise',     label: '⭐️ Набори Підйом',  match: p => p.includes('Набір') || p.includes('Підйом') },
+    { key: 'gifts',    label: '🎁 Telegram Gifts', match: p => !p.includes('UC') && !p.includes('Prime') && !p.includes('Набір') && !p.includes('Підйом') },
   ];
 
   const entries = Object.entries(r.prices);
@@ -4105,12 +4216,22 @@ async function loadAPrices() {
       opt.value = pack; opt.textContent = pack;
       grp.appendChild(opt);
       const changed = data.current !== data.base;
+      const source = data.source || (data.has_manual_override ? 'manual' : (r.auto_pricing_enabled ? 'auto' : 'base'));
+      const badge = source === 'manual'
+        ? `<span style="font-size:9px;background:#ff6ba8;color:#fff;padding:1px 6px;border-radius:4px;margin-left:6px">Ручна ціна</span>`
+        : (source === 'auto'
+          ? `<span style="font-size:9px;background:#7ab4ff;color:#081018;padding:1px 6px;border-radius:4px;margin-left:6px">Автоціна</span>`
+          : `<span style="font-size:9px;background:#444;color:#ddd;padding:1px 6px;border-radius:4px;margin-left:6px">Базова</span>`);
+      const resetHint = source === 'manual'
+        ? `<div style="font-size:10px;color:var(--muted);margin-top:3px">Скидання поверне ${r.auto_pricing_enabled && data.auto_price ? 'автоціну' : 'базову ціну'}</div>`
+        : '';
       listHtml += `<div class="card" style="margin-bottom:6px;padding:9px 13px">
-        <div style="font-size:11px;font-weight:600">${esc(pack)}</div>
+        <div style="font-size:11px;font-weight:600">${esc(pack)}${badge}</div>
         <div style="font-size:13px;margin-top:2px">
           <span style="color:var(--acc);font-weight:700">${data.current} грн</span>
           ${changed ? `<span style="font-size:10px;color:var(--muted);margin-left:6px">база: ${data.base} грн</span>` : ''}
         </div>
+        ${resetHint}
       </div>`;
     });
     sel.appendChild(grp);
@@ -4125,7 +4246,7 @@ async function doUpdatePrice() {
   if (!pack) { toast('Оберіть пак', 'error'); return; }
   if (price < 1) { toast('Введіть ціну > 0', 'error'); return; }
   const r = await api('/api/admin/update-price', 'POST', { pack_name: pack, price });
-  if (r.ok) { toast(r.message, 'success'); loadAPrices(); }
+  if (r.ok) { toast(r.message, 'success'); loadAPrices(); loadAutoPricing(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4133,7 +4254,7 @@ async function doResetPrice() {
   const pack = document.getElementById('pricePackSel').value;
   if (!pack) { toast('Оберіть пак', 'error'); return; }
   const r = await api('/api/admin/reset-price', 'POST', { pack_name: pack });
-  if (r.ok) { toast(r.message, 'success'); loadAPrices(); }
+  if (r.ok) { toast(r.message, 'success'); loadAPrices(); loadAutoPricing(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4268,7 +4389,7 @@ async function doSaveTgPrices() {
     if (price > 0) payload[packId + '_price'] = price;
   });
   const r = await api('/api/admin/update-tg-prices', 'POST', payload);
-  if (r.ok) { toast(r.message, 'success'); loadATgPrices(); }
+  if (r.ok) { toast(r.message, 'success'); loadATgPrices(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4502,9 +4623,8 @@ function sendPushAll() {
   });
 }
 
-async function loadAutoPricing() {
-  const r = await api('/api/admin/auto-pricing');
-  if (!r.ok) return;
+function renderAutoPricing(r) {
+  if (!r || !r.ok) return;
   document.getElementById('apEnabled').checked = !!r.enabled;
   document.getElementById('apUseManual').checked = !!r.use_manual_rate;
   document.getElementById('apManualRate').value = r.manual_rate || '';
@@ -4519,7 +4639,7 @@ async function loadAutoPricing() {
     const profit = calc.profit_uah;
     const profitColor = calc.below_cost ? 'var(--err)' : 'var(--success)';
     return `<div class="card" style="margin-bottom:6px;padding:9px 12px" data-pack="${esc(p.pack)}">
-      <div style="font-size:11px;font-weight:700">${esc(p.pack)}</div>
+      <div style="font-size:11px;font-weight:700">${esc(p.pack)}${p.has_manual_override ? ' <span style="font-size:9px;background:#ff6ba8;color:#fff;padding:1px 6px;border-radius:4px">Ручна ціна</span>' : (r.enabled && calc.price ? ' <span style="font-size:9px;background:#7ab4ff;color:#081018;padding:1px 6px;border-radius:4px">Автоціна</span>' : '')}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
         <label style="font-size:10px;color:var(--muted)">Собівартість USD<input type="number" step="0.01" min="0.01" data-f="usd" value="${p.usd_cost ?? ''}" placeholder="USD"></label>
         <label style="font-size:10px;color:var(--muted)">Націнка %<input type="number" step="0.1" data-f="pct" value="${p.markup_pct ?? ''}" placeholder="%"></label>
@@ -4527,15 +4647,32 @@ async function loadAutoPricing() {
         <label style="font-size:10px;color:var(--muted)">Регіон<input type="text" data-f="region" value="${esc(p.region || 'UA')}" placeholder="UA"></label>
       </div>
       <div style="font-size:11px;margin-top:6px;color:${profitColor}">
+        ${p.has_manual_override ? `У магазині зараз ручна ціна ${p.manual_price} грн. Авторозрахунок ${calc.price || '—'} грн застосується після скидання ручної ціни.<br>` : ''}
         ${calc.price ? `Ціна ${calc.price} грн · собівартість ${calc.cost_uah} грн · прибуток ${profit} грн (${calc.margin_pct}%)` : 'Немає розрахунку'}
       </div>
     </div>`;
   }).join('');
 }
 
+async function loadAutoPricing() {
+  const r = await api('/api/admin/auto-pricing');
+  renderAutoPricing(r);
+}
+
+function applyDefaultMarkupToAllPacks() {
+  const pct = document.getElementById('apDefaultMarkup').value;
+  if (pct === '' || Number.isNaN(parseFloat(pct))) {
+    toast('Введіть базову націнку %', 'error');
+    return;
+  }
+  document.querySelectorAll('#apPackList [data-f="pct"]').forEach(inp => { inp.value = pct; });
+  toast('Націнку підставлено в усі паки. Натисніть «💾 Зберегти автоціни».', 'success');
+}
+
 async function refreshAutoPricing(force) {
   if (force) {
-    await api('/api/admin/auto-pricing', 'POST', { refresh_rate: true });
+    const r = await api('/api/admin/auto-pricing', 'POST', { refresh_rate: true });
+    if (r && r.ok) { renderAutoPricing(r); return; }
   }
   loadAutoPricing();
 }
@@ -4556,7 +4693,7 @@ async function saveAutoPricing() {
     default_markup_pct: parseFloat(document.getElementById('apDefaultMarkup').value || '18'),
     packs,
   });
-  if (r.ok) { toast('Автоціни збережено', 'success'); loadAutoPricing(); loadAPrices(); api('/api/prices').then(pr => { if (pr.ok) prices = pr.prices; }); }
+  if (r.ok) { toast('Автоціни збережено', 'success'); renderAutoPricing(r); loadAPrices(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4588,6 +4725,7 @@ async function loadGrowthSettings() {
   set('gRefMinWithdraw', s.referral_min_withdraw_uah);
   set('gRefFallbackPct', s.referral_fallback_margin_pct);
   set('gPriceDropMin', s.price_drop_alert_min_uah);
+  set('gPaidWheelPrice', s.paid_wheel_price);
   loadPriceAlertAdminCounts();
   loadReferralAdminSummary();
 }
@@ -4653,13 +4791,14 @@ async function saveGrowthSettings() {
     review_reminder_interval_min: num('gReviewInterval'),
     review_reminder_max_count: num('gReviewMax'),
     price_drop_alert_min_uah: num('gPriceDropMin'),
+    paid_wheel_price: num('gPaidWheelPrice'),
     referral_margin_pct: parseFloat(document.getElementById('gRefMarginPct').value),
     referral_max_orders: num('gRefMaxOrders'),
     referral_max_uah: parseFloat(document.getElementById('gRefMaxUah').value),
     referral_min_withdraw_uah: parseFloat(document.getElementById('gRefMinWithdraw').value),
     referral_fallback_margin_pct: parseFloat(document.getElementById('gRefFallbackPct').value),
   });
-  if (r.ok) { toast('Налаштування росту збережено', 'success'); loadReferralAdminSummary(); }
+  if (r.ok) { toast('Налаштування росту збережено', 'success'); loadReferralAdminSummary(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -4778,6 +4917,9 @@ function onAppReactivated() {
   });
   // Close stuck modals
   document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+  refreshShopPrices(true).then(() => {
+    if (typeof renderPopular === 'function') renderPopular();
+  });
 }
 
 // Telegram activation event (user returns to mini app)
@@ -5259,13 +5401,13 @@ async function doCreateSale() {
   if (pct < 1 || pct > 90) { toast('Відсоток: 1–90', 'error'); return; }
   if (!cats.length) { toast('Оберіть хоча б одну категорію', 'error'); return; }
   const r = await api('/api/admin/create-sale', 'POST', { name, pct, categories: cats, expires });
-  if (r.ok) { toast(r.message, 'success'); loadASales(); } else toast(r.error || 'Помилка', 'error');
+  if (r.ok) { toast(r.message, 'success'); loadASales(); refreshShopPrices(true); } else toast(r.error || 'Помилка', 'error');
 }
 
 function doCancelSale() {
   showConfirmModal('Скасувати активну акцію?', async () => {
     const r = await api('/api/admin/cancel-sale', 'POST', {});
-    if (r.ok) { toast(r.message, 'success'); loadASales(); } else toast(r.error || 'Помилка', 'error');
+    if (r.ok) { toast(r.message, 'success'); loadASales(); refreshShopPrices(true); } else toast(r.error || 'Помилка', 'error');
   });
 }
 

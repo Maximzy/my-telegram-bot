@@ -389,10 +389,34 @@ def init_growth_tables():
     ensure_schema()
 
 
-def seed_default_usd_costs():
+def gift_pack_names():
+    gifts = _ctx.get("gift_packs") or {}
+    if isinstance(gifts, dict):
+        return set(gifts.keys())
+    return {str(item) for item in gifts}
+
+
+def is_auto_pricing_pack(pack):
+    """Auto-pricing applies only to PUBG packs, never Telegram gifts/Stars/Premium."""
+    name = str(pack or "")
+    if not name or name in gift_pack_names():
+        return False
+    pubg = _ctx.get("pubg_packs")
+    if isinstance(pubg, dict) and pubg:
+        return name in pubg
     packs = _ctx.get("all_packs") or {}
+    return name in packs and name not in gift_pack_names()
+
+
+def seed_default_usd_costs():
+    packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
     if not packs:
         return
+    for gift in gift_pack_names():
+        try:
+            _db_exec("DELETE FROM pack_usd_costs WHERE pack_name=?", (gift,))
+        except Exception:
+            pass
     existing = set()
     try:
         existing = {r[0] for r in _db_query("SELECT pack_name FROM pack_usd_costs")}
@@ -400,7 +424,7 @@ def seed_default_usd_costs():
         return
     default_markup = _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0)
     for pack, uah in packs.items():
-        if pack in existing:
+        if pack in existing or not is_auto_pricing_pack(pack):
             continue
         usd = round(max(0.1, float(uah) / 42.0), 2)
         try:
@@ -764,9 +788,34 @@ def get_pack_cost_row(pack):
         return None
 
 
-def calculate_pack_price(pack, rate=None):
-    row = get_pack_cost_row(pack)
-    if not row:
+def load_pack_cost_map():
+    costs = {}
+    try:
+        rows = _db_query(
+            "SELECT pack_name, usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs"
+        )
+    except Exception:
+        return costs
+    for row in rows or []:
+        if row and row[0] is not None:
+            costs[row[0]] = (row[1], row[2], row[3], row[4])
+    return costs
+
+
+def load_price_override_map():
+    overrides = {}
+    try:
+        rows = _db_query("SELECT pack_name, price FROM price_overrides")
+    except Exception:
+        return overrides
+    for row in rows or []:
+        if row and row[0] is not None:
+            overrides[row[0]] = int(row[1])
+    return overrides
+
+
+def calculate_pack_price_from_row(pack, row, rate=None, step=None):
+    if not is_auto_pricing_pack(pack) or not row:
         return None
     usd_cost = _parse_float(row[0], None)
     if usd_cost is None or usd_cost <= 0:
@@ -780,7 +829,8 @@ def calculate_pack_price(pack, rate=None):
     markup_uah = _parse_float(row[2], 0) or 0
     cost_uah = usd_cost * float(rate)
     raw = cost_uah * (1.0 + markup_pct / 100.0) + markup_uah
-    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
+    if step is None:
+        step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
     price = max(1, round_up_to_step(raw, step))
     profit = round(price - cost_uah, 2)
     margin_pct = round((profit / price) * 100, 1) if price else 0
@@ -800,6 +850,12 @@ def calculate_pack_price(pack, rate=None):
     }
 
 
+def calculate_pack_price(pack, rate=None):
+    if not is_auto_pricing_pack(pack):
+        return None
+    return calculate_pack_price_from_row(pack, get_pack_cost_row(pack), rate=rate)
+
+
 def auto_price_for_pack(pack):
     if not auto_pricing_enabled():
         return None
@@ -810,7 +866,7 @@ def auto_price_for_pack(pack):
 
 
 def auto_prices_map():
-    """Compute auto-prices for every pack that has a USD cost, using one SELECT."""
+    """Compute auto-prices for PUBG packs that have a USD cost, using one SELECT."""
     if not auto_pricing_enabled():
         return {}
     info = effective_usd_uah_rate()
@@ -830,6 +886,8 @@ def auto_prices_map():
         usd_cost = _parse_float(row[1], None)
         if not pack or usd_cost is None or usd_cost <= 0:
             continue
+        if not is_auto_pricing_pack(pack):
+            continue
         markup_pct = _parse_float(row[2], 0) or 0
         markup_uah = _parse_float(row[3], 0) or 0
         cost_uah = usd_cost * rate
@@ -840,11 +898,17 @@ def auto_prices_map():
 
 def get_auto_pricing_config():
     rate_info = effective_usd_uah_rate()
-    packs = _ctx.get("all_packs") or {}
+    packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
+    costs = load_pack_cost_map()
+    overrides = load_price_override_map()
+    rate = rate_info.get("rate") if rate_info.get("ok") else None
+    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
     items = []
     for pack in packs:
-        calc = calculate_pack_price(pack, rate=rate_info.get("rate") if rate_info.get("ok") else None)
-        row = get_pack_cost_row(pack)
+        if not is_auto_pricing_pack(pack):
+            continue
+        row = costs.get(pack)
+        calc = calculate_pack_price_from_row(pack, row, rate=rate, step=step) if rate is not None else None
         items.append({
             "pack": pack,
             "usd_cost": (row[0] if row else None),
@@ -852,11 +916,13 @@ def get_auto_pricing_config():
             "markup_uah": (row[2] if row else None),
             "region": (row[3] if row else "UA"),
             "calc": calc,
+            "has_manual_override": pack in overrides,
+            "manual_price": overrides.get(pack),
         })
     return {
         "ok": True,
         "enabled": auto_pricing_enabled(),
-        "round_step": _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5,
+        "round_step": step,
         "default_markup_pct": _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0),
         "manual_rate": _parse_float(_get_setting("usd_uah_manual", ""), None),
         "use_manual_rate": _get_setting("usd_uah_use_manual", "0") == "1",
@@ -865,6 +931,20 @@ def get_auto_pricing_config():
         "rate_ok": bool(rate_info.get("ok")),
         "packs": items,
     }
+
+
+def upsert_pack_usd_costs(rows):
+    if not rows:
+        return
+    placeholders = ",".join(["(?,?,?,?,?)"] * len(rows))
+    params = []
+    for pack, usd, markup_pct, markup_uah, region in rows:
+        params.extend([pack, usd, markup_pct, markup_uah, region])
+    _db_exec(
+        "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES "
+        + placeholders,
+        tuple(params),
+    )
 
 
 def save_auto_pricing_config(data):
@@ -890,10 +970,11 @@ def save_auto_pricing_config(data):
             _set_setting("usd_uah_manual", str(rate))
     packs = data.get("packs")
     known = _ctx.get("all_packs") or {}
+    upserts = []
     if isinstance(packs, list):
         for item in packs:
             pack = str(item.get("pack") or "")
-            if pack not in known:
+            if pack not in known or not is_auto_pricing_pack(pack):
                 continue
             usd = _parse_float(item.get("usd_cost"), None)
             markup_pct = _parse_float(item.get("markup_pct"), 0) or 0
@@ -901,10 +982,8 @@ def save_auto_pricing_config(data):
             region = str(item.get("region") or "UA")[:16]
             if usd is None or usd <= 0:
                 continue
-            _db_exec(
-                "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
-                (pack, usd, markup_pct, markup_uah, region),
-            )
+            upserts.append((pack, usd, markup_pct, markup_uah, region))
+    upsert_pack_usd_costs(upserts)
     if data.get("refresh_rate"):
         fetch_monobank_usd_uah(force=True)
     try:
@@ -945,6 +1024,7 @@ def growth_public_settings():
         "referral_min_withdraw_uah": _setting_float("referral_min_withdraw_uah", 50.0),
         "referral_fallback_margin_pct": _setting_float("referral_fallback_margin_pct", 20.0),
         "price_drop_alert_min_uah": _parse_int(_get_setting("price_drop_alert_min_uah", "10"), 10) or 10,
+        "paid_wheel_price": _parse_int(_get_setting("paid_wheel_price", "40"), 40) or 40,
     }
 
 
@@ -964,6 +1044,7 @@ def save_growth_settings(data):
         "review_reminder_max_count": (1, 5),
         "referral_max_orders": (1, 100),
         "price_drop_alert_min_uah": (1, 10000),
+        "paid_wheel_price": (1, 100000),
     }
     float_mapping = {
         "referral_margin_pct": (0.0, 100.0),
@@ -2613,6 +2694,17 @@ def last_uc_order(user_id):
     items = []
     if pack in (_ctx.get("all_packs") or {}):
         items = [pack]
+    price_fn = _ctx.get("get_effective_price")
+    current_prices = []
+    current_total = 0
+    for item in items:
+        live = 0
+        try:
+            live = int(price_fn(item) or 0) if price_fn else 0
+        except Exception:
+            live = 0
+        current_prices.append({"pack": item, "price": live})
+        current_total += live
     return {
         "pack": pack or "",
         "player_id": player_id or "",
@@ -2620,6 +2712,8 @@ def last_uc_order(user_id):
         "created_at": (created_at or "")[:16],
         "status": status or "",
         "items": items,
+        "current_price": current_total if items else None,
+        "current_prices": current_prices,
     }
 
 
