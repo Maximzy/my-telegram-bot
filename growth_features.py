@@ -1479,7 +1479,14 @@ def award_referral_for_paid_order(buyer_id, order_id=None, order_amount=None, it
     settings = growth_public_settings()
     amount = _parse_float(paid["amount"], 0.0) or 0.0
     margin_uah, _source = compute_order_margin_uah(amount, paid.get("pack"))
-    raw_reward = round(margin_uah * (float(settings["referral_margin_pct"]) / 100.0), 2)
+    extra_pct = 0.0
+    extra_fn = _ctx.get("vip_referral_extra_pct")
+    if extra_fn:
+        try:
+            extra_pct = float(extra_fn(referrer_id) or 0)
+        except Exception:
+            extra_pct = 0.0
+    raw_reward = round(margin_uah * ((float(settings["referral_margin_pct"]) + extra_pct) / 100.0), 2)
     prior_count_row = _db_query_one(
         "SELECT COUNT(*) FROM referral_earnings WHERE referrer_id=? AND referred_id=?",
         (referrer_id, buyer_id),
@@ -1535,6 +1542,12 @@ def process_completed_order_rewards(order_id, user_id, amount):
         user_id, order_id=order_id, order_amount=amount, item_name=pack
     )
     awarded_cart = maybe_award_cart_upsell(order_id, user_id, amount)
+    hook = _ctx.get("on_order_completed")
+    if hook:
+        try:
+            hook(order_id, user_id, amount, pack)
+        except Exception as exc:
+            logging.warning(f"on_order_completed hook failed: {exc}")
     return {"referral": awarded_ref, "cart_bonus": awarded_cart}
 
 
@@ -2669,7 +2682,7 @@ def save_order_review(user_id, text, username=""):
         _db_exec("INSERT INTO reviews (user, text) VALUES (?,?)", (label, stored))
     _db_exec("DELETE FROM review_pending WHERE user_id=?", (user_id,))
     send_telegram_message(user_id, "✅ Відгук збережено. Дякуємо 🌸")
-    return {"ok": True, "order_id": order_id}
+    return {"ok": True, "order_id": order_id, "rating": rating}
 
 
 def send_review_reminders(now=None):

@@ -16,6 +16,7 @@ from db_compat import (
     is_pg_disconnect_error,
 )
 import growth_features
+import shop_plus
 from auth_security import (
     INIT_DATA_HEADER,
     ADMIN_TOKEN_HEADER,
@@ -156,20 +157,23 @@ def get_pack_category(pack):
     if pack in PRIME_PACKS: return "prime"
     if pack in PRIME_PLUS_PACKS: return "prime_plus"
     if pack in RISE_PACKS: return "rise"
+    if pack in RP_PACKS: return "rp"
+    if pack in BONUS_PASS_PACKS: return "bonus_pass"
+    if pack in VIP_PACKS: return "vip"
     if pack in TG_GIFTS: return "gifts"
     return "other"
 
 def get_effective_price(pack):
     base = get_pack_price(pack)
     sale = get_active_sale()
-    if not sale:
-        return base
-    cats = sale.get("categories", [])
-    if "all" in cats or get_pack_category(pack) in cats:
-        pct = int(sale.get("pct", 0))
-        if pct > 0:
-            return max(1, int(base * (100 - pct) / 100))
-    return base
+    price = base
+    if sale:
+        cats = sale.get("categories", [])
+        if "all" in cats or get_pack_category(pack) in cats:
+            pct = int(sale.get("pct", 0))
+            if pct > 0:
+                price = max(1, int(base * (100 - pct) / 100))
+    return shop_plus.apply_happy_hour_price(pack, price)
 
 def get_stars_rate() -> float:
     v = get_setting("stars_rate") or get_setting("tg_stars_rate")
@@ -570,13 +574,16 @@ RISE_PACKS = {
     "⭐️ Набір Підйом 2 (180 UC + 9 міні матеріалів) - 119 грн": 119,
     "⭐️ Набір Підйом 3 (300 UC + 79 міні емблем) - 199 грн": 199,
 }
+RP_PACKS = dict(shop_plus.RP_PACKS)
+BONUS_PASS_PACKS = dict(shop_plus.BONUS_PASS_PACKS)
+VIP_PACKS = dict(shop_plus.VIP_PACKS)
 TG_GIFTS = {
     "🐣 Пасхальний": 50, "🎉 1 Квітня": 50, "🍀 Патрика": 50, "🌸 8 Березня": 50,
     "❤️ Валентина": 50, "💝 Серце Валентина": 50, "🧸 Новорічний": 50, "🎄 Ялинка Новорічна": 50,
 }
 GIFT_PACKS = TG_GIFTS
-ALL_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **TG_GIFTS}
-PUBG_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS}
+ALL_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **RP_PACKS, **BONUS_PASS_PACKS, **VIP_PACKS, **TG_GIFTS}
+PUBG_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **RP_PACKS, **BONUS_PASS_PACKS}
 SMALL_UC = set(list(PACKS.keys())[:6])
 MEDIUM_UC = set(list(PACKS.keys())[6:9])
 
@@ -720,7 +727,7 @@ def get_main_kb(uid):
     return kb
 
 SHOP_KB = ReplyKeyboardMarkup(
-    [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["🎁 Старі подарки Telegram"], ["🔙 Назад"]],
+    [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🎁 Старі подарки Telegram"], ["🔙 Назад"]],
     resize_keyboard=True
 )
 ADMIN_KB = [
@@ -1219,11 +1226,13 @@ def _html_response(handler, html):
     handler.end_headers()
     handler.wfile.write(body)
 
-def _send_tg_message(chat_id, text, parse_mode=None):
+def _send_tg_message(chat_id, text, parse_mode=None, reply_markup=None):
     try:
         payload = {"chat_id": chat_id, "text": text}
         if parse_mode:
             payload["parse_mode"] = parse_mode
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False) if not isinstance(reply_markup, str) else reply_markup
         params = urllib.parse.urlencode(payload).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
         urllib.request.urlopen(req, timeout=5)
@@ -1266,7 +1275,9 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
         nick_line = f"\n🪪 Нік: {player_nick}" if player_nick else ""
         bank_line = f"\n🏦 Банк: {payment_bank}" if payment_bank else ""
         gift_line = growth_features.gift_admin_lines(order_id, player_id)
-        text = (f"💰 ОПЛАТА (Mini App)!\n{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}{gift_line}")
+        vip_badge = shop_plus.vip_badge_for_user(user_id)
+        vip_line = f"{vip_badge}\n" if vip_badge else ""
+        text = (f"💰 ОПЛАТА (Mini App)!\n{vip_line}{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}{gift_line}")
         ok_btn = json.dumps({"inline_keyboard": [
             [
                 {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
@@ -1573,7 +1584,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 _json_response(self, {"ok": False, "error": "Доступ заборонено."}, 403); return
             self.send_response(403); self.end_headers(); return
-        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg"}
+        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg","/rp.png","/rp_plus.png","/bonus_pass.png","/bonus_pass_plus.png"}
         if path not in _STATIC_IMG_SET:
             if not _rl_allow(f"ip-get:{ip}", 200, 60):
                 if path.startswith("/api/"):
@@ -1589,7 +1600,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             "nezuko_pubg_banner.png","nezuko_tg_gifts_banner.png",
             "gift_easter.png","gift_april.png","gift_patrick.png","gift_march8.png",
             "gift_valentine.png","gift_loveu.png","gift_xmas_bear.png","gift_xmas_tree.png",
-            "price_uc_banner.jpg",
+            "price_uc_banner.jpg","rp.png","rp_plus.png","bonus_pass.png","bonus_pass_plus.png",
         }
         if path in ("/nezuko.png", "/nezuko_bg.png", "/uc_icon.png", "/prime_crown.png", "/points_coin.png", "/nezuko_love.png", "/crate_icon.png") or path.lstrip("/") in _STATIC_IMAGES:
             fname = path.lstrip("/")
@@ -1831,6 +1842,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "badge": badge,
                 "checkin": growth_features.get_checkin_status(user_id),
                 "growth": growth_features.growth_public_settings(),
+                "vip": shop_plus.get_user_vip(user_id),
+                "vip_catalog": shop_plus.vip_public_catalog(),
+                "leaderboard": shop_plus.monthly_leaderboard(user_id),
             }); return
 
         if path == "/api/points":
@@ -1904,6 +1918,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         seconds_left = int(86400 - diff)
                 except: pass
             has_extra = bool(db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type='extra_spin' AND used=0 LIMIT 1", (user_id,)))
+            channel = shop_plus.check_channel_subscription(user_id)
             _json_response(self, {
                 "can_spin_free": can_spin or has_extra,
                 "has_extra_spin": has_extra,
@@ -1911,6 +1926,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "prizes": FREE_WHEEL_PRIZES,
                 "paid_prizes": PAID_WHEEL_PRIZES,
                 "paid_wheel_price": get_paid_wheel_price(),
+                "channel_gate": channel,
             }); return
 
         if path == "/api/prices":
@@ -1962,6 +1978,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             rows = db_query("SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank FROM orders WHERE status='pending' ORDER BY rowid DESC")
             orders = [{"id": r[0], "user": f"@{r[1]}" if r[1] else str(r[4]), "pack": r[2],
                        "player_id": r[3], "chat_id": r[4], "created_at": (r[5] or "")[:16], "amount": r[6] or "?", "player_nick": r[7] or "", "payment_bank": r[8] or ""} for r in rows]
+            orders = shop_plus.decorate_admin_orders(orders)
             _json_response(self, {"ok": True, "orders": orders}); return
 
         if path == "/api/admin/search-orders":
@@ -2002,6 +2019,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 })
                 if len(result) >= limit_n:
                     break
+            result = shop_plus.decorate_admin_orders(result)
             _json_response(self, {"ok": True, "orders": result, "total": len(result)}); return
 
         if path == "/api/admin/stats":
@@ -2144,7 +2162,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             rows = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (user_id,))
             items = [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in rows]
             progress = growth_features.cart_progress_for_user(user_id)
-            _json_response(self, {"ok": True, "items": items, "progress": progress}); return
+            clan = shop_plus.clan_discount_quote(len(items), progress.get("cart_total") or 0)
+            _json_response(self, {"ok": True, "items": items, "progress": progress, "clan": clan}); return
 
         if path == "/api/admin/carts":
             pwd = _admin_token_from_request(self)
@@ -2205,7 +2224,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         "user": f"@{r[2]}" if r[2] else str(r[1]),
                         "category": r[3], "message": r[4], "status": r[5],
                         "created_at": (r[6] or "")[:16], "rating": r[7]} for r in rows]
-            _json_response(self, {"ok": True, "tickets": tickets}); return
+            tickets = shop_plus.decorate_admin_tickets(tickets)
+            _json_response(self, {"ok": True, "tickets": tickets, "quick_replies": shop_plus.QUICK_REPLIES}); return
 
         if path == "/api/admin/ticket/messages":
             pwd = _admin_token_from_request(self)
@@ -2227,7 +2247,42 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }}); return
 
         if path == "/api/growth-settings":
-            _json_response(self, {"ok": True, "settings": growth_features.growth_public_settings()}); return
+            settings = growth_features.growth_public_settings()
+            settings.update(shop_plus.public_settings())
+            _json_response(self, {"ok": True, "settings": settings}); return
+
+        if path == "/api/shop-plus":
+            payload = shop_plus.public_settings()
+            payload.update(shop_plus.catalog_public_payload())
+            _json_response(self, {"ok": True, **payload}); return
+
+        if path == "/api/leaderboard":
+            user_id, _auth_err = _optional_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, shop_plus.monthly_leaderboard(user_id)); return
+
+        if path == "/api/channel-sub":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, shop_plus.check_channel_subscription(user_id)); return
+
+        if path == "/api/admin/utm-stats":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, shop_plus.utm_admin_stats()); return
+
+        if path == "/api/admin/shop-plus":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            payload = shop_plus.public_settings()
+            payload["utm"] = shop_plus.utm_admin_stats()
+            _json_response(self, {"ok": True, **payload}); return
 
         if path == "/api/checkin":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -2272,7 +2327,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            _json_response(self, {"ok": True, "settings": growth_features.growth_public_settings()}); return
+            settings = growth_features.growth_public_settings()
+            settings.update(shop_plus.public_settings())
+            _json_response(self, {"ok": True, "settings": settings}); return
 
         if path == "/api/live-feed":
             if not _rl_allow(f"livefeed:{ip}", 30, 60):
@@ -2390,9 +2447,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             base_amount = int(data.get("amount", 0))
             flash_order = bool(data.get("flash_order", False))
             mix_packs = data.get("mix_packs", None)
+            if shop_plus.is_vip_pack(pack):
+                player_id = str(user_id)
+                player_nick = player_nick or "VIP"
             if not pack or not player_id:
                 _json_response(self, {"ok": False, "error": "Відсутні дані"}); return
-            if not _valid_player_id(player_id):
+            if not shop_plus.is_vip_pack(pack) and not _valid_player_id(player_id):
                 _ip_violation(ip, path, f"invalid player_id={player_id[:32]}")
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
             if is_gift and len(gift_note) > growth_features.GIFT_NOTE_MAX:
@@ -2404,9 +2464,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     if mp not in ALL_PACKS:
                         _json_response(self, {"ok": False, "error": f"Пак не знайдено: {mp}"}); return
                 disc_pct, disc_src, disc_id = get_user_discount(user_id, mix_packs[0])
-                first_price = apply_discount(get_effective_price(mix_packs[0]), disc_pct) if disc_pct else get_effective_price(mix_packs[0])
-                extras_sum = sum(get_effective_price(mp) for mp in mix_packs[1:])
-                true_sum = first_price + extras_sum
+                quote = shop_plus.quote_pubg_order(user_id, mix_packs, disc_pct)
+                true_sum = int(quote.get("final_price") or 0)
                 if true_sum != base_amount:
                     _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
                 final_price = true_sum
@@ -2419,8 +2478,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if pack not in ALL_PACKS:
                     _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
                 disc_pct, disc_src, disc_id = get_user_discount(user_id, pack)
-                price = get_effective_price(pack)
-                final_price = apply_discount(price, disc_pct) if disc_pct else price
+                if shop_plus.is_vip_pack(pack):
+                    price = get_effective_price(pack)
+                    final_price = price
+                    disc_pct = 0
+                else:
+                    quote = shop_plus.quote_pubg_order(user_id, [pack], disc_pct)
+                    final_price = int(quote.get("final_price") or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
@@ -2832,6 +2896,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if user_id and not _rl_allow(f"wheelf:{user_id}", 3, 60):
                 _json_response(self, {"ok": False, "error": "Забагато спроб крутити колесо."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
+            gate = shop_plus.channel_gate_block_payload(user_id)
+            if gate:
+                _json_response(self, gate, 403); return
             wheel = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
             can_spin = True
             if wheel and wheel[0]:
@@ -2938,13 +3005,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), order_id))
                 amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
                 growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
+                shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=True)
                 if "Мікс UC" in pack:
-                    _send_tg_message(chat_id, f"✅ Мікс UC нараховано! 🎉\n💎 {pack}\nУсі UC вже у грі. Дякуємо за покупку! 🌸")
+                    _send_tg_message(chat_id, f"✅ Мікс UC нараховано! 🎉\n💎 {pack}\nУсі UC вже у грі. Дякуємо за покупку! 🌸", reply_markup=shop_plus.share_markup(chat_id))
                 else:
-                    _send_tg_message(chat_id, f"✅ {pack} нараховано! Дякуємо за покупку 🌸")
+                    _send_tg_message(chat_id, f"✅ {pack} нараховано! Дякуємо за покупку 🌸", reply_markup=shop_plus.share_markup(chat_id))
                 check_achievements(chat_id)
                 push_notification(chat_id, "order_done", f"✅ {pack} нараховано! Дякуємо за покупку 🌸")
                 _json_response(self, {"ok": True, "message": f"Замовлення {order_id} виконано"}); return
+            elif action == "channel":
+                result = shop_plus.publish_completed_order(order_id)
+                _json_response(self, result, 200 if result.get("ok") else 400); return
             elif action == "no":
                 db_exec("UPDATE orders SET status='canceled' WHERE id=?", (order_id,))
                 _send_tg_message(chat_id, f"❌ Ваше замовлення ({pack}) відхилено. Зверніться в підтримку.")
@@ -3504,8 +3575,58 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = growth_features.save_growth_settings(data if isinstance(data, dict) else {})
-            if result.get("ok"):
+            plus = shop_plus.save_settings(data if isinstance(data, dict) else {})
+            if result.get("ok") and plus.get("ok"):
                 invalidate_prices_cache()
+                result["settings"] = {**(result.get("settings") or {}), **(plus.get("settings") or {})}
+            elif not plus.get("ok"):
+                result = plus
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/happy-hour":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            action = str((data or {}).get("action") or "").strip().lower()
+            if action in ("stop", "off"):
+                result = shop_plus.stop_happy_hour()
+            else:
+                result = shop_plus.start_happy_hour((data or {}).get("pct"), (data or {}).get("hours"))
+            invalidate_prices_cache()
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/vip":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            target = resolve_message_target((data or {}).get("user_id") or (data or {}).get("target"))
+            action = str((data or {}).get("action") or "grant").strip().lower()
+            if action in ("revoke", "remove"):
+                result = shop_plus.revoke_vip(target)
+            else:
+                result = shop_plus.grant_vip(target, (data or {}).get("tier"), (data or {}).get("days"), source="admin")
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/leaderboard-rewards":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = shop_plus.issue_monthly_top_coupons((data or {}).get("month"))
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/channel-post":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            kind = str((data or {}).get("kind") or "order")
+            if kind == "review":
+                result = shop_plus.publish_five_star_review((data or {}).get("order_id"), (data or {}).get("text") or "")
+            else:
+                result = shop_plus.publish_completed_order((data or {}).get("order_id"))
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/referral-withdraw":
@@ -3731,6 +3852,7 @@ def start_policy_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     logging.info(f"Веб-сервер запущено на порту {port}")
     growth_features.start_background_jobs()
+    shop_plus.start_background_jobs()
 
 
 def _db_backup_worker():
@@ -3964,12 +4086,15 @@ def compute_prices_payload():
                 pct = int(sale.get("pct", 0))
                 if pct > 0:
                     price = max(1, int(price * (100 - pct) // 100))
-        result[pack] = price
+        result[pack] = shop_plus.apply_happy_hour_price(pack, price)
     return {
         "ok": True,
         "prices": result,
         "sale": sale,
         "paid_wheel_price": get_paid_wheel_price(),
+        "happy_hour": shop_plus.get_happy_hour(),
+        "fulfillment": shop_plus.get_fulfillment_badge(),
+        "catalog": shop_plus.catalog_public_payload(),
     }
 
 
@@ -4289,6 +4414,7 @@ def get_miniapp_url():
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     user_states[uid] = None
+    existed = db_query_one("SELECT user_id FROM user_profile WHERE user_id=?", (uid,))
     update_user_profile(uid, username=(update.effective_user.username or None))
     if context.args:
         arg = context.args[0]
@@ -4298,6 +4424,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if referrer_id != uid and not db_query_one("SELECT referred_id FROM referrals WHERE referred_id=?", (uid,)):
                     db_exec("INSERT OR IGNORE INTO referrals (referrer_id, referred_id, created_at) VALUES (?,?,?)", (referrer_id, uid, created_at_now()))
             except: pass
+        elif arg.startswith("src_"):
+            shop_plus.record_acquisition_source(uid, arg, is_new_user=not bool(existed))
     webapp_url = get_miniapp_url()
     if webapp_url:
         mini_app_btn = InlineKeyboardMarkup([[
@@ -4347,10 +4475,15 @@ async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ach_count = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE user_id=?", (uid,))[0]
     profile = db_query_one("SELECT first_seen FROM user_profile WHERE user_id=?", (uid,))
     first_seen = (profile[0] or "")[:10] if profile else "—"
+    vip = shop_plus.get_user_vip(uid)
+    vip_line = ""
+    if vip.get("active"):
+        vip_line = f"{vip.get('name')} до {vip.get('expires_at')}\nЗнижка {vip.get('discount_pct')}% · бонус балів {vip.get('points_pct')}%\n\n"
     await update.message.reply_text(
         f"👤 ПРОФІЛЬ\n\n"
         f"🆔 ID: {uid}\n"
         f"📅 З нами з: {first_seen}\n\n"
+        f"{vip_line}"
         f"💰 Витрачено: {total_spent} грн\n"
         f"💎 Донатовано UC: {total_uc} UC\n"
         f"📦 Замовлень: {len(done_orders)}\n\n"
@@ -5033,7 +5166,13 @@ async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not is_admin(uid):
         await update.message.reply_text("⛔ Тільки для адміна."); return
-    if not context.args or len(context.args) < 2:
+    if not context.args:
+        templates = "\n".join([f"• {item}" for item in shop_plus.QUICK_REPLIES])
+        await update.message.reply_text(
+            "Використання: /msg @username текст або /msg user_id текст\n\n"
+            f"Швидкі шаблони:\n{templates}"
+        ); return
+    if len(context.args) < 2:
         await update.message.reply_text("Використання: /msg @username текст або /msg user_id текст"); return
     raw_target = str(context.args[0] or "").strip()
     text = " ".join(context.args[1:]).strip()
@@ -5174,6 +5313,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_states[uid] = None
         if not result.get("ok"):
             await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося зберегти відгук'}")
+        elif int(result.get("rating") or 0) == 5:
+            shop_plus.maybe_offer_review_channel_post(result.get("order_id"), 5, text)
         return
 
     if state == "WAIT_REVIEW":
@@ -5442,6 +5583,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text == "👑 Prime Plus":
         await update.message.reply_text("Оберіть Prime Plus:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PLUS_PACKS.keys()], resize_keyboard=True)); return
 
+    if text == "👑 Royal Pass":
+        await update.message.reply_text("Оберіть Royal Pass:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RP_PACKS.keys()], resize_keyboard=True)); return
+
+    if text == "🎁 Бонус Пасс":
+        await update.message.reply_text("Оберіть Бонус Пасс:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in BONUS_PASS_PACKS.keys()], resize_keyboard=True)); return
+
     if text == "⭐️ Набори Підйом":
         await update.message.reply_text(
             "⭐️ *Набори Підйом*\n\n"
@@ -5604,7 +5751,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         nick = state.get("nick", "")
         price = get_effective_price(pack)
         disc_pct, disc_src, disc_id = get_user_discount(uid, pack)
-        final_price = apply_discount(price, disc_pct) if disc_pct else price
+        quote = shop_plus.quote_pubg_order(uid, [pack], disc_pct)
+        final_price = int(quote.get("final_price") or price)
 
         oid = str(uuid.uuid4()).replace("-", "")[:12].upper()
         db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment, player_nick) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -5625,8 +5773,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if MY_ID != 0:
             try:
                 btns = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Готово", callback_data=f"ok_{oid}"), InlineKeyboardButton("❌ Відхилити", callback_data=f"no_{oid}")]])
+                vip_badge = shop_plus.vip_badge_for_user(uid)
+                vip_line = f"{vip_badge}\n" if vip_badge else ""
                 await context.bot.send_message(MY_ID,
-                    f"💰 ОПЛАТА (Bot)!\n🆔 {oid}\n👤 {user_label(update.effective_user.username, uid)}\n🎁 {dynamic_label(pack)}\n🎮 ID: {pid}{nick_line.replace('*','')}\n💵 Сума: {final_price} грн",
+                    f"💰 ОПЛАТА (Bot)!\n{vip_line}🆔 {oid}\n👤 {user_label(update.effective_user.username, uid)}\n🎁 {dynamic_label(pack)}\n🎮 ID: {pid}{nick_line.replace('*','')}\n💵 Сума: {final_price} грн",
                     reply_markup=btns)
                 db_exec("UPDATE orders SET notified_admin=1 WHERE id=?", (oid,))
             except: pass
@@ -5654,6 +5804,29 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    data = q.data if q else ""
+    if data.startswith("chpost_order:"):
+        if not is_admin(q.from_user.id):
+            return
+        order_id = data.split(":", 1)[1]
+        result = shop_plus.publish_completed_order(order_id)
+        try:
+            await q.answer(result.get("message") or result.get("error") or "Готово", show_alert=not result.get("ok"))
+        except Exception:
+            pass
+        return
+    if data.startswith("chpost_review:"):
+        if not is_admin(q.from_user.id):
+            return
+        order_id = data.split(":", 1)[1]
+        result = shop_plus.publish_five_star_review(order_id)
+        try:
+            await q.answer(result.get("message") or result.get("error") or "Готово", show_alert=not result.get("ok"))
+        except Exception:
+            pass
+        return
+
     q = update.callback_query
     await q.answer()
     data = q.data
@@ -5929,14 +6102,20 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log_admin_action(q.from_user.id, "ORDER_DONE", f"order={order_id} pack={pack} user={chat_id}")
         amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
+        shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=False)
         if "Мікс UC" in pack:
             done_msg = f"✅ Мікс UC нараховано! 🎉\n💎 {dynamic_label(pack)}\nУсі UC вже у грі. Дякуємо! 🌸"
         else:
             done_msg = f"✅ {dynamic_label(pack)} нараховано! Дякуємо 🌸"
-        try: await context.bot.send_message(chat_id, done_msg)
+        share = shop_plus.share_markup(chat_id)
+        share_btn = InlineKeyboardMarkup([[InlineKeyboardButton("📣 Поділитися з кланом", url=share["inline_keyboard"][0][0]["url"])]])
+        try: await context.bot.send_message(chat_id, done_msg, reply_markup=share_btn)
         except: pass
         check_achievements(chat_id)
-        await q.edit_message_text(f"✅ Замовлення {order_id} виконано.")
+        await q.edit_message_text(
+            f"✅ Замовлення {order_id} виконано.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 В канал", callback_data=f"chpost_order:{order_id}")]]),
+        )
         return
 
     if data.startswith("no_"):
@@ -6240,6 +6419,7 @@ def main():
     if app.job_queue:
         app.job_queue.run_repeating(_send_db_to_owner, interval=3600, first=3600)
         app.job_queue.run_repeating(growth_features.job_queue_tick, interval=300, first=60)
+        app.job_queue.run_repeating(shop_plus.job_queue_tick, interval=300, first=90)
     logging.info("Бот запущено!")
     app.run_polling(drop_pending_updates=True)
 
@@ -6268,8 +6448,32 @@ def _configure_growth_features():
         invalidate_prices_cache=invalidate_prices_cache,
         is_admin=is_admin,
         trigger_price_drop_check_async=trigger_price_drop_check_async,
+        on_order_completed=lambda order_id, user_id, amount, pack=None: shop_plus.on_order_completed(order_id, user_id, amount, pack, send_share=True),
+        vip_referral_extra_pct=lambda uid: (shop_plus.get_user_vip(uid) or {}).get("referral_extra_pct") or 0,
     )
     growth_features.ensure_schema()
+    shop_plus.configure(
+        db_query=db_query,
+        db_query_one=db_query_one,
+        db_exec=db_exec,
+        get_setting=get_setting,
+        set_setting=set_setting,
+        created_at_now=created_at_now,
+        owner_id=MY_ID,
+        get_miniapp_url=get_miniapp_url,
+        add_points=add_points,
+        send_tg_message=_send_tg_message,
+        bot_token=TOKEN,
+        get_table_columns=get_table_columns,
+        conn=conn,
+        gift_packs=GIFT_PACKS,
+        pubg_packs=PUBG_PACKS,
+        get_effective_price=get_effective_price,
+        invalidate_prices_cache=invalidate_prices_cache,
+        shop_tag=SHOP_TAG,
+        growth_settings=growth_features.growth_public_settings,
+    )
+    shop_plus.ensure_schema()
 
 
 _configure_growth_features()

@@ -450,9 +450,12 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <!-- Header -->
 <div class="header">
   <div class="header-logo">🌸 UC Shop · Nezuko</div>
-  <div class="online-badge">
-    <span class="online-dot"></span>
-    <span id="onlineCnt">0</span> онлайн
+  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+    <div class="online-badge">
+      <span class="online-dot"></span>
+      <span id="onlineCnt">0</span> онлайн
+    </div>
+    <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
   </div>
 </div>
 
@@ -519,6 +522,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:14px;font-weight:800;color:#fff" id="saleBannerText">🎉 Акція!</div>
         <div style="font-size:11px;color:rgba(255,255,255,.85)" id="saleBannerSub"></div>
       </div>
+      <div id="happyHourBanner" style="display:none;background:linear-gradient(135deg,#b45309,#db2777);border-radius:12px;padding:10px 14px;margin-bottom:10px;text-align:center">
+        <div style="font-size:14px;font-weight:800;color:#fff" id="happyHourText">🔥 Щасливі години</div>
+        <div style="font-size:11px;color:rgba(255,255,255,.85)" id="happyHourSub"></div>
+      </div>
       <div class="section-title">Оберіть категорію</div>
       <!-- PUBG group card -->
       <div class="group-card glow-pink-card" onclick="showGroup('pubg')" style="background:#071220">
@@ -526,7 +533,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="banner-shimmer"></div>
         <div class="group-card-inner">
           <div class="group-card-title">🔫 PUBG Mobile</div>
-          <div class="group-card-sub">UC · Prime · Prime Plus · Набори Підйом</div>
+          <div class="group-card-sub">UC · Prime · RP · Бонус Пасс · Набори Підйом</div>
         </div>
       </div>
       <!-- Telegram group card -->
@@ -913,6 +920,12 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="prizes-legend" id="freeLegend"></div>
       <button class="spin-btn" id="freeSpinBtn" onclick="doFreeSpin()">🎰 Крутити (безкоштовно)</button>
       <div class="cooldown-text" id="freeCooldown"></div>
+      <div id="channelGateBox" class="card" style="display:none;margin-top:10px">
+        <div style="font-size:13px;font-weight:700;margin-bottom:6px">Підпишись на канал магазину</div>
+        <div id="channelGateText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Щоб крутити безкоштовне колесо, підпишись на канал.</div>
+        <button class="btn" style="margin-bottom:8px" onclick="openShopChannel()">Підписатися на канал</button>
+        <button class="btn-ghost btn" onclick="recheckChannelSub()">✅ Перевірити підписку</button>
+      </div>
 
       <div class="divider" style="margin:20px 0"></div>
 
@@ -1093,6 +1106,17 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div id="pBadgeRow" style="display:none;justify-content:center;margin:4px 0 8px">
       <span id="pBadge" style="font-size:22px"></span>
       <span id="pBadgeName" style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px;align-self:center"></span>
+    </div>
+
+    <div class="card" id="vipCard" style="margin-bottom:12px">
+      <div style="font-size:13px;font-weight:800;margin-bottom:6px">👑 VIP доступ</div>
+      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Обери тариф і купи VIP на 30 днів</div>
+      <div id="vipTiers"></div>
+    </div>
+
+    <div class="card" id="leaderboardCard" style="margin-bottom:12px">
+      <div style="font-size:13px;font-weight:800;margin-bottom:6px">🏆 Топ покупців місяця</div>
+      <div id="leaderboardBody" style="font-size:12px;color:var(--muted)">Завантаження...</div>
     </div>
 
     <div class="card" id="checkinCard" style="margin-bottom:12px">
@@ -1515,6 +1539,49 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="priceAlertCounts" style="font-size:13px;margin:8px 0;color:var(--muted)">Підписники: завантаження...</div>
           <textarea id="newRpNotifyText" rows="3" placeholder="Свій текст для підписників нового RP (необов'язково)" style="resize:vertical"></textarea>
           <button class="btn-ghost btn mt-8" onclick="notifyNewRpSubscribers()">🔔 Сповістити підписників про новий RP</button>
+          <div class="divider"></div>
+          <div class="section-title">📢 Канал і колесо</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gChannelGate"> <span>Вимагати підписку на канал для безкоштовного колеса</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Канал (@NezukoUCShop або ID)</label>
+          <input type="text" id="gChannelId" placeholder="@NezukoUCShop">
+          <div class="divider"></div>
+          <div class="section-title">🔥 Щасливі години</div>
+          <label style="font-size:12px;color:var(--muted)">Знижка % (2–5)</label>
+          <input type="number" id="gHappyPct" min="2" max="5" value="3">
+          <label style="font-size:12px;color:var(--muted)">Тривалість (год)</label>
+          <input type="number" id="gHappyHours" min="0.25" max="24" step="0.25" value="2">
+          <div id="gHappyStatus" style="font-size:12px;color:var(--muted);margin:6px 0"></div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm" onclick="startHappyHour()">▶️ Запустити</button>
+            <button class="btn-ghost btn btn-sm" onclick="stopHappyHour()">⏹ Зупинити</button>
+          </div>
+          <div class="divider"></div>
+          <div class="section-title">🛒 Клан-закупка</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gClanEnabled"> <span>Увімкнути знижку за оптову закупку</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Знижка % (0–5)</label>
+          <input type="number" id="gClanPct" min="0" max="5">
+          <label style="font-size:12px;color:var(--muted)">Мін. кількість позицій</label>
+          <input type="number" id="gClanItems" min="2" max="20">
+          <label style="font-size:12px;color:var(--muted)">Або мін. сума (грн)</label>
+          <input type="number" id="gClanUah" min="1">
+          <div class="divider"></div>
+          <div class="section-title">👑 VIP тарифи</div>
+          <div id="gVipEditors"></div>
+          <label style="font-size:12px;color:var(--muted);margin-top:8px">Видати / зняти VIP (ID користувача)</label>
+          <input type="text" id="gVipUser" placeholder="Telegram ID">
+          <select id="gVipTier"><option value="1">VIP I</option><option value="2">VIP II</option><option value="3">VIP III</option></select>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn btn-sm" onclick="adminGrantVip()">Видати VIP</button>
+            <button class="btn-ghost btn btn-sm" onclick="adminRevokeVip()">Зняти VIP</button>
+          </div>
+          <div class="divider"></div>
+          <div class="section-title">📊 Джерела трафіку (UTM)</div>
+          <div id="utmStats" class="card"><div class="empty">Завантаження...</div></div>
+          <button class="btn-ghost btn" onclick="issueLeaderboardRewards()">🏆 Видати купони −5% топ-3 минулого місяця</button>
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
           <div class="divider"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px">
@@ -1592,6 +1659,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <textarea id="aTicketReplyText" placeholder="Введіть відповідь..." style="flex:1;min-height:60px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:8px;color:var(--text);font-size:13px;resize:none;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
             <button class="btn btn-sm" style="align-self:flex-end;white-space:nowrap" onclick="sendAdminTicketMessage()">📨 Надіслати</button>
           </div>
+          <div id="quickReplyTicket" class="chip-row" style="margin-top:8px"></div>
         </div>
       </div>
 
@@ -1614,6 +1682,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div style="font-weight:600;margin-bottom:8px">💬 Написати клієнту</div>
           <input id="adminMsgTarget" type="text" class="input-field" placeholder="ID або @username" style="margin-bottom:8px">
           <textarea id="adminMsgDirectText" rows="3" placeholder="Текст повідомлення..." style="resize:vertical"></textarea>
+          <div id="quickReplyDirect" class="chip-row" style="margin-top:6px"></div>
           <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminDirectMessage()">📨 Надіслати</button>
         </div>
         <div id="userFullResult"></div>
@@ -1749,6 +1818,36 @@ async function loadUserBonuses(force=false) {
   const r = await api('/api/bonuses?user_id=' + uid);
   userBonuses = r.bonuses || [];
   bonusesFetchedAt = Date.now();
+}
+
+let _userVip = null;
+function vipDiscountForPack(packName) {
+  if (!_userVip || !_userVip.active) return 0;
+  if (String(packName || '').includes('VIP I') || String(packName || '').includes('VIP II') || String(packName || '').includes('VIP III')) return 0;
+  if (String(packName || '').includes('Пасхальний') || String(packName || '').includes('Валентина')) return 0;
+  return Number(_userVip.discount_pct || 0);
+}
+
+function pricedPack(packName, bonuses) {
+  const base = prices[packName] || 0;
+  const vipPct = vipDiscountForPack(packName);
+  const afterVip = vipPct > 0 ? discountedPrice(base, vipPct) : base;
+  const pct = getPackDiscount(packName, bonuses);
+  return pct > 0 ? discountedPrice(afterVip, pct) : afterVip;
+}
+
+function clanAdjustedTotal(itemCount, subtotal) {
+  const s = _growthSettings || {};
+  const enabled = Number(s.clan_discount_enabled ?? 1) !== 0;
+  const pct = Number(s.clan_discount_pct ?? 3);
+  const minItems = Number(s.clan_min_items ?? 3);
+  const minUah = Number(s.clan_min_uah ?? 1500);
+  if (!enabled || pct <= 0) return { total: subtotal, hint: '', pct: 0 };
+  const reached = itemCount >= minItems || subtotal >= minUah;
+  if (reached) return { total: Math.max(1, Math.floor(subtotal * (100 - pct) / 100)), hint: `Клан-закупка: −${pct}% застосовано`, pct };
+  const needItems = Math.max(0, minItems - itemCount);
+  const needUah = Math.max(0, minUah - subtotal);
+  return { total: subtotal, hint: `Додай ще ${needItems} поз. або на ${needUah} грн для знижки клану −${pct}%`, pct: 0 };
 }
 
 function getPackDiscount(packName, bonuses) {
@@ -2162,6 +2261,8 @@ function applyPricesPayload(r) {
   prices = r.prices || {};
   pricesFetchedAt = Date.now();
   applySaleBanner(r.sale);
+  applyHappyHourBanner(r.happy_hour);
+  applyFulfillmentBadge(r.fulfillment);
   if (r.paid_wheel_price) applyPaidWheelPrice(r.paid_wheel_price);
   renderGiftPrices();
   try {
@@ -2246,8 +2347,9 @@ function renderPopular() {
   el.innerHTML = keys.map(p => {
     const base = prices[p];
     const pct = getPackDiscount(p, userBonuses);
-    const priceHtml = pct > 0
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${discountedPrice(base, pct)} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+    const shown = pricedPack(p, userBonuses);
+    const priceHtml = shown !== base
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct || vipDiscountForPack(p)}%</span></span>`
       : `<span class="pack-price">${base} грн</span>`;
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${esc(stripPackPrice(p))}</span>
@@ -2268,7 +2370,12 @@ const CAT_FILTER = {
   uc_large:  k => { const m = k.match(/^(\d+)\s*UC/); return m && parseInt(m[1]) >= 16200; },
   prime: k => k.includes('👑 Prime') && !k.includes('Plus'),
   primeplus: k => k.includes('Prime Plus'),
-  rise: k => k.includes('⭐️ Набір Підйом')
+  rise: k => k.includes('⭐️ Набір Підйом'),
+  rp: k => k.includes('Royal Pass (RP)') && !k.includes('Plus'),
+  rpplus: k => k.includes('Royal Pass Plus') || k.includes('RP+'),
+  bonuspass: k => k.includes('Бонус Пасс') && !k.includes('Плюс'),
+  bonuspassplus: k => k.includes('Бонус Пасс Плюс'),
+  vip: k => k.includes('VIP I') || k.includes('VIP II') || k.includes('VIP III')
 };
 const CAT_LABEL = {
   uc: '<img src="/uc_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> UC Паки',
@@ -2277,7 +2384,12 @@ const CAT_LABEL = {
   uc_large:  '<img src="/uc_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> UC — Великі (16200–81000)',
   prime: '<img src="/prime_crown.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Prime Паки',
   primeplus: '<img src="/prime_crown.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Prime Plus Паки',
-  rise: '<img src="/crate_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Набори Підйом'
+  rise: '<img src="/crate_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Набори Підйом',
+  rp: '<img src="/rp.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Royal Pass (RP)',
+  rpplus: '<img src="/rp_plus.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Royal Pass Plus (RP+)',
+  bonuspass: '<img src="/bonus_pass.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Бонус Пасс',
+  bonuspassplus: '<img src="/bonus_pass_plus.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Бонус Пасс Плюс',
+  vip: '👑 VIP доступ'
 };
 
 function renderPackList(cat) {
@@ -2300,8 +2412,9 @@ function renderPackList(cat) {
   packListEl.innerHTML = riseNote + packs.map(p => {
     const base = prices[p];
     const pct = getPackDiscount(p, userBonuses);
-    const priceHtml = pct > 0
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${discountedPrice(base, pct)} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+    const shown = pricedPack(p, userBonuses);
+    const priceHtml = shown !== base
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct || vipDiscountForPack(p)}%</span></span>`
       : `<span class="pack-price">${base} грн</span>`;
     const bell = isUcCat
       ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
@@ -2360,6 +2473,22 @@ function showGroup(group) {
         <div class="category-card subcat-card" style="grid-column:1/-1;background:linear-gradient(135deg,#1a1000,#251a00);border-color:rgba(255,209,102,.2)" onclick="showPacks('rise')">
           <div class="subcat-icon"><img src="/crate_icon.png" style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 10px rgba(255,150,0,.55))"></div>
           <div class="subcat-label" style="color:#ffd166">Набори Підйом</div>
+        </div>
+        <div class="category-card subcat-card" onclick="showPacks('rp')">
+          <div class="subcat-icon"><img src="/rp.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-label">Royal Pass (RP)</div>
+        </div>
+        <div class="category-card subcat-card" onclick="showPacks('rpplus')">
+          <div class="subcat-icon"><img src="/rp_plus.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-label">Royal Pass Plus (RP+)</div>
+        </div>
+        <div class="category-card subcat-card" onclick="showPacks('bonuspass')">
+          <div class="subcat-icon"><img src="/bonus_pass.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-label">Бонус Пасс</div>
+        </div>
+        <div class="category-card subcat-card" onclick="showPacks('bonuspassplus')">
+          <div class="subcat-icon"><img src="/bonus_pass_plus.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-label">Бонус Пасс Плюс</div>
         </div>
       </div>`;
   } else {
@@ -2519,8 +2648,10 @@ function setMixCount(idx, delta) {
 function updateMixTotals() {
   const allPacks = [curPack, ...mixExtra];
   const pct = getPackDiscount(curPack, userBonuses);
-  const curPackPrice = pct > 0 ? discountedPrice(prices[curPack] || 0, pct) : (prices[curPack] || 0);
-  const totalPrice = curPackPrice + mixExtra.reduce((s, p) => s + (prices[p] || 0), 0);
+  const curPackPrice = pricedPack(curPack, userBonuses);
+  const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
+  const clan = clanAdjustedTotal(allPacks.length, subtotal);
+  const totalPrice = clan.total;
   const totalUC = allPacks.reduce((s, p) => {
     const m = p.match(/(\d+)\s*UC/);
     return s + (m ? parseInt(m[1]) : 0);
@@ -2529,7 +2660,7 @@ function updateMixTotals() {
   if (mixExtra.length > 0) {
     totEl.style.display = '';
     document.getElementById('mixTotalUC').textContent = totalUC + ' UC разом';
-    document.getElementById('mixTotalPrice').textContent = totalPrice + ' грн' + (pct > 0 ? ` (✂️ -${pct}% на 1-й пак)` : '');
+    document.getElementById('mixTotalPrice').textContent = totalPrice + ' грн' + (pct > 0 ? ` (✂️ -${pct}% на 1-й пак)` : '') + (clan.hint ? ` · ${clan.hint}` : '');
   } else {
     totEl.style.display = 'none';
   }
@@ -2549,8 +2680,10 @@ function goToPaymentDirect() {
   const gnick = document.getElementById('gameNickInput').value.trim();
   const allPacks = [curPack, ...mixExtra];
   const pct = getPackDiscount(curPack, userBonuses);
-  const curPackPrice = pct > 0 ? discountedPrice(prices[curPack] || 0, pct) : (prices[curPack] || 0);
-  const totalPrice = curPackPrice + mixExtra.reduce((s, p) => s + (prices[p] || 0), 0);
+  const curPackPrice = pricedPack(curPack, userBonuses);
+  const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
+  const clan = clanAdjustedTotal(allPacks.length, subtotal);
+  const totalPrice = clan.total;
   if (mixExtra.length > 0) {
     const ucLabels = allPacks.map(p => {
       const m = p.match(/(\d+)\s*UC/);
@@ -2571,11 +2704,11 @@ function goToPaymentDirect() {
     mixFinalPack = ''; mixFinalAmount = 0;
     const base = prices[curPack] || 0;
     const pct = getPackDiscount(curPack, userBonuses);
+    const dp = pricedPack(curPack, userBonuses);
         document.getElementById('payPackName').textContent = stripPackPrice(curPack);
-    if (pct > 0) {
-      const dp = discountedPrice(base, pct);
+    if (dp !== base) {
       document.getElementById('payAmt').innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + dp + ' грн';
-      document.getElementById('payDisc').innerHTML = '✂️ Знижка ' + pct + '% — платіть <b>' + dp + ' грн</b>';
+      document.getElementById('payDisc').innerHTML = (pct > 0 ? '✂️ Знижка ' + pct + '% — ' : '') + 'платіть <b>' + dp + ' грн</b>';
     } else {
       document.getElementById('payAmt').textContent = base + ' грн';
       document.getElementById('payDisc').textContent = '';
@@ -2664,9 +2797,7 @@ async function submitOrder() {
     const submitAmount = mixFinalPack
     ? mixFinalAmount
     : (() => {
-        const base = prices[curPack] || 0;
-        const pct = getPackDiscount(curPack, userBonuses);
-        return pct > 0 ? discountedPrice(base, pct) : base;
+        return pricedPack(curPack, userBonuses);
       })();
   const _selCard = _payCards[_selectedCardIdx] || null;
   const _bankName = _selCard ? _selCard.bank_name : '';
@@ -3005,7 +3136,7 @@ async function loadCart() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/cart?user_id=${uid}`);
   const items = r.items || [];
-  renderCartProgress(r.progress);
+  renderCartProgress(r.progress, r.clan);
   if (!items.length) {
     el.innerHTML = '<div class="empty">🛒 Кошик порожній<br><span style="font-size:11px;color:var(--muted)">Зберігай паки кнопкою «В кошик» у магазині</span></div>';
     return;
@@ -3653,6 +3784,7 @@ async function initWheel() {
   freePrizes = r.prizes || [];
   paidPrizes = r.paid_prizes || [];
   if (r.paid_wheel_price) applyPaidWheelPrice(r.paid_wheel_price);
+  if (r.channel_gate && r.channel_gate.required && !r.channel_gate.subscribed) showChannelGate(r.channel_gate);
   // Render idle tapes
   const cw = document.getElementById('fwWrap').offsetWidth;
   const fItems = buildTapeItems(freePrizes, 12);
@@ -3693,7 +3825,8 @@ async function doFreeSpin() {
   btn.disabled = true; spinning = true; btn.textContent = '🌀 Крутимо...';
   const r = await api('/api/wheel/spin-free', 'POST', { user_id: uid, username: uname });
   if (!r.ok) {
-    toast(r.error || 'Помилка', 'error');
+    if (r.need_subscribe) showChannelGate(r);
+    else toast(r.error || 'Помилка', 'error');
     btn.disabled = false; spinning = false; btn.textContent = '🎰 Крутити (безкоштовно)';
     return;
   }
@@ -3920,6 +4053,9 @@ async function loadProfile() {
         document.getElementById('pBadgeRow').style.display = 'none';
       }
       renderCheckin(r.checkin);
+      _userVip = r.vip || null;
+      renderVipCard(r.vip, r.vip_catalog);
+      renderLeaderboard(r.leaderboard);
     }
     renderAchievements(achR);
   } catch (e) {}
@@ -4038,7 +4174,7 @@ async function loadAOrders() {
   el.innerHTML = orders.map(o => `
     <div class="order-card" style="opacity:${o.status==='canceled'?'0.7':'1'}">
       <div class="order-header">
-        <span class="order-id">#${esc(o.id)}</span>
+        <span class="order-id">#${esc(o.id)}${o.vip_badge ? ` · <span style="color:#ffd166">${esc(o.vip_badge)}</span>` : ''}</span>
         <span class="status-badge ${sCls[o.status]||''}">${sIcon[o.status]||o.status} ${o.status==='pending'?'Очікує':o.status==='done'?'Виконано':'Відхилено'}</span>
       </div>
       <div class="order-pack">${esc(o.pack)}</div>
@@ -4050,9 +4186,11 @@ async function loadAOrders() {
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
       </div>` : ''}
+      ${o.status === 'done' ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="postOrderToChannel('${esc(o.id)}')">📢 В канал</button>` : ''}
       ${o.chat_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="toggleAdminMsgComposer('ord-${esc(o.id)}')">💬 Написати клієнту</button>
       <div id="adminMsg-ord-${esc(o.id)}" style="display:none;margin-top:8px">
         <textarea id="adminMsgText-ord-${esc(o.id)}" rows="3" placeholder="Текст для клієнта..." style="resize:vertical"></textarea>
+        <div class="chip-row" style="margin-top:6px">${quickReplyButtons('adminMsgText-ord-' + o.id)}</div>
         <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${Number(o.chat_id)}, '${esc(o.id)}', 'ord-${esc(o.id)}')">📨 Надіслати</button>
       </div>` : ''}
     </div>`).join('');
@@ -4210,7 +4348,10 @@ async function loadAPrices() {
     { key: 'prime',    label: '👑 Prime',            match: p => p.includes('Prime') && !p.includes('Plus') },
     { key: 'primeplus',label: '👑 Prime Plus',       match: p => p.includes('Prime Plus') },
     { key: 'rise',     label: '⭐️ Набори Підйом',  match: p => p.includes('Набір') || p.includes('Підйом') },
-    { key: 'gifts',    label: '🎁 Telegram Gifts', match: p => !p.includes('UC') && !p.includes('Prime') && !p.includes('Набір') && !p.includes('Підйом') },
+    { key: 'rp',       label: '👑 Royal Pass',      match: p => p.includes('Royal Pass') },
+    { key: 'bonuspass',label: '🎁 Бонус Пасс',      match: p => p.includes('Бонус Пасс') },
+    { key: 'vip',      label: '👑 VIP',             match: p => p.includes('VIP I') || p.includes('VIP II') || p.includes('VIP III') },
+    { key: 'gifts',    label: '🎁 Telegram Gifts', match: p => !p.includes('UC') && !p.includes('Prime') && !p.includes('Набір') && !p.includes('Підйом') && !p.includes('Royal Pass') && !p.includes('Бонус Пасс') && !p.includes('VIP') },
   ];
 
   const entries = Object.entries(r.prices);
@@ -4487,11 +4628,12 @@ let _pushPollTimer = null;
 let _payPointsSpend = 0;
 let _growthSettings = null;
 
-function renderCartProgress(progress) {
+function renderCartProgress(progress, clan) {
   const box = document.getElementById('cartProgress');
   if (!box) return;
   if (!progress) { box.style.display = 'none'; return; }
   box.style.display = '';
+  const clanHint = clan && clan.hint ? `<div style="font-size:12px;color:#ffd166;margin-top:8px">${esc(clan.hint)}</div>` : '';
   box.innerHTML = `<div class="card" style="margin-bottom:0">
     <div style="font-size:12px;font-weight:700;margin-bottom:6px">🎁 Бонус за суму кошика</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(progress.text || '')}</div>
@@ -4499,6 +4641,7 @@ function renderCartProgress(progress) {
       <div style="height:100%;width:${Math.max(0, Math.min(100, progress.percent || 0))}%;background:linear-gradient(90deg,var(--acc),#ffd166)"></div>
     </div>
     <div style="font-size:11px;color:var(--muted);margin-top:6px">${progress.cart_total || 0} / ${progress.threshold || 0} грн</div>
+    ${clanHint}
   </div>`;
 }
 
@@ -4752,6 +4895,20 @@ async function loadGrowthSettings() {
   set('gRefFallbackPct', s.referral_fallback_margin_pct);
   set('gPriceDropMin', s.price_drop_alert_min_uah);
   set('gPaidWheelPrice', s.paid_wheel_price);
+  const gate = document.getElementById('gChannelGate');
+  if (gate) gate.checked = !!Number(s.channel_gate_enabled);
+  set('gChannelId', s.channel_id || '@NezukoUCShop');
+  const clanOn = document.getElementById('gClanEnabled');
+  if (clanOn) clanOn.checked = Number(s.clan_discount_enabled ?? 1) !== 0;
+  set('gClanPct', s.clan_discount_pct);
+  set('gClanItems', s.clan_min_items);
+  set('gClanUah', s.clan_min_uah);
+  const hh = s.happy_hour || {};
+  const hhStatus = document.getElementById('gHappyStatus');
+  if (hhStatus) hhStatus.textContent = hh.active ? `${hh.label || 'Активно'} до ${hh.ends_at || ''}` : 'Зараз вимкнено';
+  renderVipEditors(s.vip_tiers || []);
+  loadUtmStats();
+  renderQuickReplyChips();
 }
 
 function referralAdminName(item) {
@@ -4864,6 +5021,13 @@ async function saveGrowthSettings() {
     referral_max_uah: parseFloat(document.getElementById('gRefMaxUah').value),
     referral_min_withdraw_uah: parseFloat(document.getElementById('gRefMinWithdraw').value),
     referral_fallback_margin_pct: parseFloat(document.getElementById('gRefFallbackPct').value),
+    channel_gate_enabled: !!document.getElementById('gChannelGate')?.checked,
+    channel_id: (document.getElementById('gChannelId')?.value || '').trim(),
+    clan_discount_enabled: !!document.getElementById('gClanEnabled')?.checked,
+    clan_discount_pct: num('gClanPct'),
+    clan_min_items: num('gClanItems'),
+    clan_min_uah: num('gClanUah'),
+    vip_tiers: collectVipEditors(),
   });
   if (r.ok) { toast('Налаштування росту збережено', 'success'); loadReferralAdminSummary(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
@@ -5091,7 +5255,7 @@ async function loadATickets(filter) {
   el.innerHTML = r.tickets.map(t => `
     <div class="card" style="cursor:pointer;margin-bottom:8px;border-left:3px solid ${t.status==='open'?'#fbbf24':t.status==='waiting'?'#a78bfa':t.status==='answered'?'var(--green)':'var(--muted)'}" onclick="openAdminTicketChat(${t.id})">${t.rating ? `<div style="float:right;font-size:11px;color:#fbbf24">${'★'.repeat(t.rating)}${'☆'.repeat(5-t.rating)}</div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
-        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${t.id} ${t.category}</span>
+        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${t.id} ${t.category}${t.vip_badge ? ` · ${esc(t.vip_badge)}` : ''}${t.support_priority ? ' · 💎 пріоритет' : ''}</span>
         ${ticketStatusLabel[t.status] || `<span style="font-size:11px">${t.status}</span>`}
       </div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:2px">👤 ${t.user}</div>
@@ -5770,6 +5934,204 @@ function _cmCancel() {
   }
   makeCoins();
 })();
+
+const QUICK_REPLIES = [
+  'Очікуйте 5 хв, видаю замовлення',
+  'Перевірте, будь ласка, ваш Player ID',
+  'UC вже на акаунті — перевірте пошту в грі!',
+  'Дякуємо за замовлення! Залиште відгук, будь ласка ❤️',
+];
+
+function applyHappyHourBanner(hh) {
+  const box = document.getElementById('happyHourBanner');
+  if (!box) return;
+  if (!hh || !hh.active) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  document.getElementById('happyHourText').textContent = hh.label || '🔥 Щасливі години';
+  const tick = () => {
+    const left = Math.max(0, Number(hh.remaining_sec || 0));
+    const m = Math.floor(left / 60), s = left % 60;
+    document.getElementById('happyHourSub').textContent = `Залишилось ${m} хв ${s} с`;
+    if (left > 0) { hh.remaining_sec = left - 1; setTimeout(tick, 1000); }
+  };
+  tick();
+}
+
+function applyFulfillmentBadge(info) {
+  const el = document.getElementById('fulfillmentBadge');
+  if (!el) return;
+  if (info && info.show && info.label) {
+    el.style.display = '';
+    el.textContent = info.label;
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+function renderVipCard(vip, catalog) {
+  const status = document.getElementById('vipStatusText');
+  const box = document.getElementById('vipTiers');
+  if (!box) return;
+  if (vip && vip.active) {
+    status.textContent = `${vip.name} активний до ${vip.expires_at} · знижка ${vip.discount_pct}%`;
+  } else {
+    status.textContent = 'Обери тариф і купи VIP через звичайну оплату';
+  }
+  const tiers = catalog || [];
+  box.innerHTML = tiers.map(t => `
+    <div class="card" style="margin:8px 0;padding:10px">
+      <div style="font-weight:800">${esc(t.name)} · ${t.price} грн / ${t.days} дн</div>
+      <div style="font-size:11px;color:var(--muted);margin:4px 0 8px">${(t.perks || []).map(esc).join(' · ')}</div>
+      <button class="btn btn-sm" onclick="buyVipPack(${JSON.stringify(t.pack).replace(/"/g, '&quot;')})">Купити VIP</button>
+    </div>`).join('');
+}
+
+function renderLeaderboard(board) {
+  const el = document.getElementById('leaderboardBody');
+  if (!el) return;
+  const top = (board && board.top) || [];
+  if (!top.length) { el.textContent = 'Поки немає даних за цей місяць'; return; }
+  const rows = top.map(item => `<div>${item.rank}. ${esc(item.name)} · ${item.spent} грн · ${item.orders} зам.</div>`).join('');
+  const me = board.viewer && board.viewer.rank ? `<div style="margin-top:6px">Твоє місце: #${board.viewer.rank}</div>` : '';
+  el.innerHTML = rows + me + `<div style="margin-top:6px">${esc(board.reward_text || '')}</div>`;
+}
+
+async function buyVipPack(pack) {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  curPack = pack;
+  const r = await api('/api/submit-order', 'POST', {
+    user_id: uid, username: uname, pack, player_id: String(uid), player_nick: 'VIP',
+    amount: prices[pack] || 0
+  });
+  if (r.ok) toast(`VIP замовлення #${r.order_id} створено. Оплати ${r.final_price} грн`, 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+let _channelGateUrl = 'https://t.me/NezukoUCShop';
+function showChannelGate(info) {
+  _channelGateUrl = info.channel_url || 'https://t.me/NezukoUCShop';
+  const box = document.getElementById('channelGateBox');
+  const text = document.getElementById('channelGateText');
+  if (text) text.textContent = info.error || 'Щоб крутити безкоштовне колесо, підпишись на канал магазину.';
+  if (box) box.style.display = '';
+  toast(info.error || 'Потрібна підписка на канал', 'error');
+}
+function openShopChannel() {
+  try { tg?.openTelegramLink ? tg.openTelegramLink(_channelGateUrl) : window.open(_channelGateUrl, '_blank'); }
+  catch (e) { window.open(_channelGateUrl, '_blank'); }
+}
+async function recheckChannelSub() {
+  const r = await api('/api/channel-sub?user_id=' + uid);
+  if (r.subscribed) {
+    const box = document.getElementById('channelGateBox');
+    if (box) box.style.display = 'none';
+    toast('Підписку підтверджено', 'success');
+  } else {
+    toast(r.message || 'Підписку ще не видно', 'error');
+  }
+}
+
+async function postOrderToChannel(orderId) {
+  const r = await api('/api/admin/channel-post', 'POST', { kind: 'order', order_id: orderId });
+  if (r.ok) toast(r.message || 'Опубліковано', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+function quickReplyButtons(targetId) {
+  return QUICK_REPLIES.map(text => `<button type="button" class="chip" onclick="fillQuickReply('${targetId}', ${JSON.stringify(text).replace(/"/g, '&quot;')})">${esc(text.slice(0, 28))}…</button>`).join('');
+}
+
+function fillQuickReply(targetId, text) {
+  const el = document.getElementById(targetId);
+  if (el) el.value = text;
+}
+
+function renderQuickReplyChips() {
+  const direct = document.getElementById('quickReplyDirect');
+  if (direct) direct.innerHTML = quickReplyButtons('adminMsgDirectText');
+  const ticket = document.getElementById('quickReplyTicket');
+  if (ticket) ticket.innerHTML = quickReplyButtons('aTicketReplyText');
+}
+
+function renderVipEditors(tiers) {
+  const box = document.getElementById('gVipEditors');
+  if (!box) return;
+  box.innerHTML = (tiers || []).map(t => `
+    <div class="card" style="margin-bottom:8px;padding:10px">
+      <div style="font-weight:700;margin-bottom:6px">${esc(t.name)}</div>
+      <label style="font-size:11px;color:var(--muted)">Ціна, грн</label>
+      <input type="number" id="vipPrice${t.tier}" value="${t.price}">
+      <label style="font-size:11px;color:var(--muted)">Днів</label>
+      <input type="number" id="vipDays${t.tier}" value="${t.days}">
+      <label style="font-size:11px;color:var(--muted)">Знижка %</label>
+      <input type="number" id="vipDisc${t.tier}" min="0" max="5" value="${t.discount_pct}">
+      <label style="font-size:11px;color:var(--muted)">Бонус балів %</label>
+      <input type="number" id="vipPts${t.tier}" min="0" max="5" value="${t.points_pct}">
+    </div>`).join('');
+}
+
+function collectVipEditors() {
+  return [1,2,3].map(tier => ({
+    tier,
+    price: parseInt(document.getElementById('vipPrice' + tier)?.value || '0', 10),
+    days: parseInt(document.getElementById('vipDays' + tier)?.value || '30', 10),
+    discount_pct: parseInt(document.getElementById('vipDisc' + tier)?.value || '0', 10),
+    points_pct: parseInt(document.getElementById('vipPts' + tier)?.value || '0', 10),
+  })).filter(item => item.price > 0);
+}
+
+async function startHappyHour() {
+  const r = await api('/api/admin/happy-hour', 'POST', {
+    pct: parseInt(document.getElementById('gHappyPct').value, 10),
+    hours: parseFloat(document.getElementById('gHappyHours').value),
+  });
+  if (r.ok) { toast('Щасливі години запущено', 'success'); loadGrowthSettings(); refreshShopPrices(true); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function stopHappyHour() {
+  const r = await api('/api/admin/happy-hour', 'POST', { action: 'stop' });
+  if (r.ok) { toast('Щасливі години зупинено', 'success'); loadGrowthSettings(); refreshShopPrices(true); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function adminGrantVip() {
+  const r = await api('/api/admin/vip', 'POST', {
+    user_id: (document.getElementById('gVipUser').value || '').trim(),
+    tier: parseInt(document.getElementById('gVipTier').value, 10),
+    action: 'grant',
+  });
+  if (r.ok) toast('VIP видано', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function adminRevokeVip() {
+  const r = await api('/api/admin/vip', 'POST', {
+    user_id: (document.getElementById('gVipUser').value || '').trim(),
+    action: 'revoke',
+  });
+  if (r.ok) toast('VIP знято', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function loadUtmStats() {
+  const box = document.getElementById('utmStats');
+  if (!box) return;
+  const r = await api('/api/admin/utm-stats');
+  const rows = r.sources || [];
+  if (!rows.length) { box.innerHTML = '<div class="empty">Поки немає джерел</div>'; return; }
+  box.innerHTML = rows.map(s => `<div style="font-size:12px;padding:6px 0;border-bottom:1px solid var(--border)"><b>${esc(s.source)}</b> · реєстрацій ${s.signups} · платників ${s.paying_users} · замовлень ${s.orders} · ${s.revenue_uah} грн</div>`).join('');
+}
+
+async function issueLeaderboardRewards() {
+  const r = await api('/api/admin/leaderboard-rewards', 'POST', {});
+  if (r.ok) toast('Купони топ-3 видано', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+api('/api/growth-settings').then(r => { if (r && r.settings) _growthSettings = r.settings; }).catch(() => {});
+if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; }).catch(() => {});
+renderQuickReplyChips();
 </script>
 </body>
 </html>

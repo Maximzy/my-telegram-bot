@@ -32,6 +32,13 @@ _INSERT_OR_REPLACE_PKS = {
     'referral_earnings': 'order_id',
     'referral_withdraw_awaiting': 'user_id',
     'order_gifts': 'order_id',
+    'user_vip': 'user_id',
+    'prime_renewal_reminders': 'order_id',
+    'channel_posts': None,
+    'monthly_leaderboard_rewards': None,
+    'order_share_notices': 'order_id',
+    'vip_weekly_spins': 'user_id',
+    'vip_order_activations': 'order_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -69,6 +76,13 @@ _INSERT_OR_IGNORE_PKS = {
     'order_gifts': 'order_id',
     'saved_player_ids': None,
     'price_alerts': None,
+    'user_vip': 'user_id',
+    'prime_renewal_reminders': 'order_id',
+    'channel_posts': None,
+    'monthly_leaderboard_rewards': None,
+    'order_share_notices': 'order_id',
+    'vip_weekly_spins': 'user_id',
+    'vip_order_activations': 'order_id',
 }
 
 

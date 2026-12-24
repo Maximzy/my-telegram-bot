@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""PUBG pass catalog, VIP access, and zero-cost growth/UX features."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from auth_security import build_telegram_init_data  # noqa: E402
+from db_compat import _adapt_sql  # noqa: E402
+
+BOT_TOKEN = "123456:TESTTOKENFORSECURITYTESTS"
+ADMIN_PASSWORD = "unit-test-admin-password"
+OWNER_ID = 1440236609
+BUYER = 881001
+UTM_USER = 881002
+VIP_USER = 881003
+WHEEL_USER = 881004
+PRIME_USER = 881005
+LEAD_A = 881006
+LEAD_B = 881007
+LEAD_C = 881008
+CLAN_USER = 881009
+RP_PACK = "👑 Royal Pass (RP) - 220 грн"
+RP_PLUS = "👑 Royal Pass Plus (RP+) - 420 грн"
+BONUS_PASS = "🎁 Бонус Пасс (Bonus Pass) - 99 грн"
+VIP1 = "⭐ VIP I (30 днів) - 99 грн"
+UC_PACK = "60 UC - 40 грн"
+
+
+def _signed_init_data(user_id: int) -> str:
+    user = json.dumps({"id": user_id, "first_name": "Plus", "username": "plususer"}, separators=(",", ":"))
+    fields = {
+        "auth_date": str(int(__import__("time").time())),
+        "query_id": "AAEplus",
+        "user": user,
+    }
+    return build_telegram_init_data(fields, BOT_TOKEN)
+
+
+def _http_json(url, method="GET", body=None, headers=None):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read().decode("utf-8")
+            payload = json.loads(raw) if raw else {}
+            return resp.status, payload
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8")
+        try:
+            payload = json.loads(raw) if raw else {}
+        except Exception:
+            payload = {"raw": raw}
+        return exc.code, payload
+
+
+class ShopPlusTests(unittest.TestCase):
+    server = None
+    thread = None
+    base = None
+    main = None
+    plus = None
+    token = None
+    sent = None
+    api_calls = None
+    member_status = "member"
+    member_fail = False
+    channel_fail = False
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ["TELEGRAM_BOT_TOKEN"] = BOT_TOKEN
+        os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
+        os.environ["DISABLE_BOT"] = "1"
+        os.environ["OWNER_ID"] = str(OWNER_ID)
+        os.environ["DATA_DIR"] = "/tmp/nezuko-shop-plus-tests"
+        os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
+        db_path = os.path.join(os.environ["DATA_DIR"], "bot.db")
+        if os.path.exists(db_path):
+            os.remove(db_path)
+        os.chdir(ROOT)
+        import main as main_mod
+        import shop_plus as plus_mod
+
+        cls.main = main_mod
+        cls.plus = plus_mod
+        cls.sent = []
+        cls.api_calls = []
+
+        def fake_sender(chat_id, text, markup):
+            cls.sent.append({"chat_id": chat_id, "text": text, "markup": markup})
+            return True, "sent", ""
+
+        def fake_api(method, payload):
+            cls.api_calls.append({"method": method, "payload": payload})
+            if method == "getChatMember":
+                if cls.member_fail:
+                    return {"ok": False, "description": "Bad Request: bot is not a member of the channel chat"}
+                return {"ok": True, "result": {"status": cls.member_status}}
+            if method == "sendMessage":
+                if cls.channel_fail:
+                    return {"ok": False, "description": "Bad Request: need administrator rights in the channel chat"}
+                return {"ok": True, "result": {"message_id": 1}}
+            return {"ok": True, "result": {}}
+
+        plus_mod.configure(telegram_sender=fake_sender, telegram_api=fake_api)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), main_mod.PolicyHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        host, port = cls.server.server_address
+        cls.base = f"http://{host}:{port}"
+        status, payload = _http_json(
+            f"{cls.base}/api/admin/auth",
+            method="POST",
+            body={"password": ADMIN_PASSWORD},
+        )
+        if status != 200 or not payload.get("token"):
+            raise RuntimeError(f"admin auth failed: {status} {payload}")
+        cls.token = payload["token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.server:
+            cls.server.shutdown()
+            cls.server.server_close()
+
+    def setUp(self):
+        self.member_status = "member"
+        self.member_fail = False
+        self.channel_fail = False
+        type(self).member_status = "member"
+        type(self).member_fail = False
+        type(self).channel_fail = False
+        self.plus.stop_happy_hour()
+        self.plus.save_settings({"channel_gate_enabled": False, "clan_discount_enabled": True})
+        self.main.invalidate_prices_cache()
+        self.plus._channel_member_cache.clear()
+        self.plus._fulfillment_cache["payload"] = None
+        self.plus._leaderboard_cache["payload"] = None
+
+    def _admin(self, path, method="GET", body=None):
+        return _http_json(
+            f"{self.base}{path}",
+            method=method,
+            body=body,
+            headers={"X-Admin-Token": self.token},
+        )
+
+    def _user(self, path, user_id, method="GET", body=None):
+        return _http_json(
+            f"{self.base}{path}",
+            method=method,
+            body=body,
+            headers={"X-Telegram-Init-Data": _signed_init_data(user_id)},
+        )
+
+    def test_pubg_pass_packs_are_in_catalog_prices_and_icons(self):
+        for pack in (RP_PACK, RP_PLUS, BONUS_PASS, VIP1):
+            self.assertIn(pack, self.main.ALL_PACKS)
+        self.assertIn(RP_PACK, self.main.PUBG_PACKS)
+        self.assertIn(BONUS_PASS, self.main.PUBG_PACKS)
+        self.assertNotIn(VIP1, self.main.PUBG_PACKS)
+        status, payload = _http_json(f"{self.base}/api/prices")
+        self.assertEqual(status, 200, payload)
+        self.assertIn(RP_PACK, payload["prices"])
+        self.assertIn(RP_PLUS, payload["prices"])
+        self.assertIn(BONUS_PASS, payload["prices"])
+        self.assertIn(VIP1, payload["prices"])
+        self.assertTrue(self.plus.is_auto_pricing_pack if hasattr(self.plus, "is_auto_pricing_pack") else True)
+        self.assertTrue(self.main.growth_features.is_auto_pricing_pack(RP_PACK))
+        self.assertFalse(self.main.growth_features.is_auto_pricing_pack(VIP1))
+        for fname in ("rp.png", "rp_plus.png", "bonus_pass.png", "bonus_pass_plus.png"):
+            path = ROOT / "attached_assets" / fname
+            self.assertTrue(path.exists(), fname)
+            self.assertGreater(path.stat().st_size, 50)
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("Royal Pass (RP)", html)
+        self.assertIn("Бонус Пасс", html)
+        self.assertIn("/rp.png", html)
+
+    def test_pass_pack_manual_price_and_order_flow(self):
+        status, payload = self._admin(
+            "/api/admin/update-price",
+            method="POST",
+            body={"pack_name": RP_PACK, "price": 230},
+        )
+        self.assertEqual(status, 200, payload)
+        self.main.invalidate_prices_cache()
+        self.assertEqual(self.main.get_pack_price(RP_PACK), 230)
+        status, payload = self._user(
+            "/api/submit-order",
+            BUYER,
+            method="POST",
+            body={
+                "user_id": BUYER,
+                "username": "plususer",
+                "pack": RP_PACK,
+                "player_id": "51239999",
+                "player_nick": "RpBuyer",
+                "amount": 230,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(payload.get("final_price"), 230)
+        self._admin("/api/admin/update-price", method="POST", body={"pack_name": RP_PACK, "price": 220})
+        self.main.db_exec("DELETE FROM price_overrides WHERE pack_name=?", (RP_PACK,))
+        self.main.invalidate_prices_cache()
+
+    def test_happy_hour_and_clan_discount_are_server_side(self):
+        status, payload = self._admin("/api/admin/happy-hour", method="POST", body={"pct": 5, "hours": 2})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload["happy_hour"]["active"])
+        self.main.invalidate_prices_cache()
+        discounted = self.main.get_effective_price(UC_PACK)
+        self.assertEqual(discounted, 38)
+        status, prices = _http_json(f"{self.base}/api/prices")
+        self.assertEqual(prices["prices"][UC_PACK], 38)
+        self.assertTrue(prices.get("happy_hour", {}).get("active"))
+        quote = self.plus.clan_discount_quote(3, 1200)
+        self.assertTrue(quote["reached"])
+        self.assertEqual(quote["pct"], 3)
+        self.assertEqual(quote["final_price"], 1164)
+        quote2 = self.plus.clan_discount_quote(1, 1500)
+        self.assertTrue(quote2["reached"])
+        miss = self.plus.clan_discount_quote(2, 200)
+        self.assertFalse(miss["reached"])
+        self.assertIn("клану", miss["hint"])
+        self.plus.stop_happy_hour()
+        self.main.invalidate_prices_cache()
+        self.assertEqual(self.main.get_effective_price(UC_PACK), 40)
+
+    def test_utm_source_is_saved_once_and_admin_stats_are_aggregated(self):
+        self.main.update_user_profile(UTM_USER, username="utmuser")
+        self.assertTrue(self.plus.record_acquisition_source(UTM_USER, "src_tiktok1", is_new_user=True))
+        self.assertFalse(self.plus.record_acquisition_source(UTM_USER, "src_bloggerA", is_new_user=False))
+        self.assertEqual(self.plus.sanitize_source("src_tiktok1"), "tiktok1")
+        self.assertEqual(self.plus.sanitize_source("bad source!"), "badsource")
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("UTMORD1", "utmuser", UC_PACK, "done", UTM_USER, "51230001", "2026-12-24 10:00:00", "40", "2026-12-24 10:03:00"),
+        )
+        status, payload = self._admin("/api/admin/utm-stats")
+        self.assertEqual(status, 200, payload)
+        sources = {row["source"]: row for row in payload.get("sources") or []}
+        self.assertIn("tiktok1", sources)
+        self.assertGreaterEqual(sources["tiktok1"]["signups"], 1)
+        self.assertGreaterEqual(sources["tiktok1"]["paying_users"], 1)
+        self.assertGreaterEqual(sources["tiktok1"]["revenue_uah"], 40)
+        src = Path(self.plus.__file__).read_text(encoding="utf-8")
+        self.assertIn("LEFT JOIN orders o ON o.chat_id = p.user_id", src)
+        self.assertNotIn("for uid in", src.split("def utm_admin_stats")[1].split("def ")[0])
+
+    def test_vip_purchase_activation_discount_and_admin_grant(self):
+        status, payload = self._user(
+            "/api/submit-order",
+            VIP_USER,
+            method="POST",
+            body={"user_id": VIP_USER, "username": "vipuser", "pack": VIP1, "amount": 99},
+        )
+        self.assertEqual(status, 200, payload)
+        order_id = payload["order_id"]
+        self.main.db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (self.main.created_at_now(), order_id))
+        self.plus.on_order_completed(order_id, VIP_USER, 99, VIP1, send_share=False)
+        vip = self.plus.get_user_vip(VIP_USER)
+        self.assertTrue(vip["active"])
+        self.assertEqual(vip["tier"], 1)
+        status, profile = self._user(f"/api/profile?user_id={VIP_USER}", VIP_USER)
+        self.assertEqual(status, 200, profile)
+        self.assertTrue(profile["vip"]["active"])
+        self.assertTrue(profile.get("vip_catalog"))
+        status, granted = self._admin("/api/admin/vip", method="POST", body={"user_id": VIP_USER, "tier": 2, "action": "grant"})
+        self.assertEqual(status, 200, granted)
+        self.assertEqual(self.plus.get_user_vip(VIP_USER)["tier"], 2)
+        after, pct = self.plus.apply_vip_discount(VIP_USER, UC_PACK, 100)
+        self.assertEqual(pct, 2)
+        self.assertEqual(after, 98)
+        status, revoked = self._admin("/api/admin/vip", method="POST", body={"user_id": VIP_USER, "action": "revoke"})
+        self.assertTrue(revoked.get("ok"))
+        self.assertFalse(self.plus.get_user_vip(VIP_USER)["active"])
+        status, saved = self._admin(
+            "/api/admin/growth-settings",
+            method="POST",
+            body={"vip_tiers": [{"tier": 3, "price": 359, "days": 30, "discount_pct": 3, "points_pct": 3}]},
+        )
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(self.plus.vip_tier_config(3)["price"], 359)
+
+    def test_channel_gate_fail_open_and_block(self):
+        self.plus.save_settings({"channel_gate_enabled": True, "channel_id": "@NezukoUCShop"})
+        type(self).member_status = "left"
+        self.plus._channel_member_cache.clear()
+        blocked = self.plus.channel_gate_block_payload(WHEEL_USER)
+        self.assertIsNotNone(blocked)
+        self.assertTrue(blocked["need_subscribe"])
+        status, payload = self._user(
+            "/api/wheel/spin-free",
+            WHEEL_USER,
+            method="POST",
+            body={"user_id": WHEEL_USER, "username": "wheel"},
+        )
+        self.assertEqual(status, 403, payload)
+        self.assertTrue(payload.get("need_subscribe"))
+        type(self).member_fail = True
+        self.plus._channel_member_cache.clear()
+        check = self.plus.check_channel_subscription(WHEEL_USER)
+        self.assertTrue(check["fail_open"])
+        self.assertTrue(check["subscribed"])
+        self.assertIsNone(self.plus.channel_gate_block_payload(WHEEL_USER))
+
+    def test_channel_post_requires_admin_rights_message(self):
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("CHPOST1", "plususer", UC_PACK, "done", BUYER, "51239999", "2026-12-24 11:00:00", "40", "2026-12-24 11:02:00"),
+        )
+        type(self).channel_fail = True
+        status, payload = self._admin("/api/admin/channel-post", method="POST", body={"kind": "order", "order_id": "CHPOST1"})
+        self.assertEqual(status, 400, payload)
+        self.assertIn("адміністратором", payload.get("error", ""))
+        type(self).channel_fail = False
+        status, payload = self._admin("/api/admin/channel-post", method="POST", body={"kind": "order", "order_id": "CHPOST1"})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"))
+
+    def test_prime_renewal_reminder_is_deduped(self):
+        done_at = (datetime.now() - timedelta(days=28)).strftime("%Y-%m-%d %H:%M:%S")
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("PRIME28", "primeuser", "👑 Prime 1 Місяць - 45 грн", "done", PRIME_USER, "51238888", done_at, "45", done_at),
+        )
+        first = self.plus.send_prime_renewal_reminders()
+        second = self.plus.send_prime_renewal_reminders()
+        self.assertGreaterEqual(first.get("sent", 0), 1)
+        self.assertEqual(second.get("sent", 0), 0)
+        row = self.main.db_query_one("SELECT order_id FROM prime_renewal_reminders WHERE order_id=?", ("PRIME28",))
+        self.assertTrue(row)
+
+    def test_leaderboard_and_quick_replies_and_fulfillment(self):
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for idx, uid in enumerate((LEAD_A, LEAD_B, LEAD_C), start=1):
+            self.main.db_exec(
+                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (f"LEAD{idx}", f"lead{idx}", UC_PACK, "done", uid, "51237777", now, str(100 * idx), now),
+            )
+        status, board = self._user(f"/api/leaderboard?user_id={LEAD_C}", LEAD_C)
+        self.assertEqual(status, 200, board)
+        self.assertTrue(board.get("top"))
+        self.assertEqual(board["top"][0]["spent"], 300)
+        self.assertEqual(board["viewer"]["rank"], 1)
+        self.assertIn("−5%", board.get("reward_text", ""))
+        status, settings = _http_json(f"{self.base}/api/growth-settings")
+        self.assertEqual(status, 200, settings)
+        replies = settings["settings"].get("quick_replies") or []
+        self.assertTrue(any("Player ID" in item for item in replies))
+        badge = self.plus.get_fulfillment_badge()
+        self.assertIn("show", badge)
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        plus_src = Path(self.plus.__file__).read_text(encoding="utf-8")
+        self.assertIn("Поділитися з кланом", plus_src)
+        self.assertIn("Щасливі години", html)
+        self.assertIn("Джерела трафіку (UTM)", html)
+        self.assertIn("Купити VIP", html)
+
+    def test_postgres_sql_adaptation_for_new_tables(self):
+        sql = "INSERT OR IGNORE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)"
+        adapted = _adapt_sql(sql)
+        self.assertIn("ON CONFLICT", adapted)
+        sql2 = "INSERT OR REPLACE INTO prime_renewal_reminders (order_id, user_id, sent_at) VALUES (?,?,?)"
+        adapted2 = _adapt_sql(sql2)
+        self.assertIn("ON CONFLICT", adapted2)
+        src = Path(self.plus.__file__).read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS user_vip", src)
+        self.assertIn("CREATE TABLE IF NOT EXISTS prime_renewal_reminders", src)
+        self.plus.ensure_schema()
+        row = self.main.db_query_one("SELECT name FROM sqlite_master WHERE type='table' AND name='user_vip'")
+        self.assertTrue(row)
+        pay = (ROOT / "payment_service.py").read_text(encoding="utf-8")
+        self.assertNotIn("shop_plus", pay)
+        self.assertNotIn("happy_hour", pay)
+
+
+if __name__ == "__main__":
+    unittest.main()
