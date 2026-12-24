@@ -545,7 +545,9 @@ TG_GIFTS = {
     "🐣 Пасхальний": 50, "🎉 1 Квітня": 50, "🍀 Патрика": 50, "🌸 8 Березня": 50,
     "❤️ Валентина": 50, "💝 Серце Валентина": 50, "🧸 Новорічний": 50, "🎄 Ялинка Новорічна": 50,
 }
+GIFT_PACKS = TG_GIFTS
 ALL_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **TG_GIFTS}
+PUBG_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS}
 SMALL_UC = set(list(PACKS.keys())[:6])
 MEDIUM_UC = set(list(PACKS.keys())[6:9])
 
@@ -3806,7 +3808,7 @@ def compute_base_pack_prices():
     for pack, base in ALL_PACKS.items():
         if pack in overrides:
             result[pack] = int(overrides[pack])
-        elif pack in auto_map and auto_map[pack]:
+        elif pack not in GIFT_PACKS and pack in auto_map and auto_map[pack]:
             result[pack] = int(auto_map[pack])
         else:
             result[pack] = int(base)
@@ -6035,6 +6037,8 @@ def _configure_growth_features():
         get_table_columns=get_table_columns,
         conn=conn,
         all_packs=ALL_PACKS,
+        gift_packs=GIFT_PACKS,
+        pubg_packs=PUBG_PACKS,
         get_effective_price=get_effective_price,
         get_all_effective_prices=get_all_effective_prices,
         invalidate_prices_cache=invalidate_prices_cache,

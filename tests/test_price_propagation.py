@@ -401,8 +401,74 @@ class PricePropagationTests(unittest.TestCase):
         self.assertIn("strip_pack_display_name(p)", source)
         self.assertIn("get_effective_price(p)", source)
 
+    def test_auto_pricing_applies_to_pubg_packs_but_not_telegram_gifts(self):
+        prime_plus = "👑 Prime Plus 1 Місяць - 410 грн"
+        rise = "⭐️ Набір Підйом 1 (170 UC + 900 AG) - 39 грн"
+        gift_base = self.main.GIFT_PACKS[GIFT]
+        self.main.db_exec("DELETE FROM price_overrides")
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
+            (GIFT, 9.99, 50, 0, "UA"),
+        )
+        status, payload = self._admin(
+            "/api/admin/auto-pricing",
+            method="POST",
+            body={
+                "enabled": True,
+                "use_manual_rate": True,
+                "manual_rate": 42,
+                "round_step": 5,
+                "packs": [
+                    {"pack": PACK, "usd_cost": 1.0, "markup_pct": 20, "markup_uah": 0, "region": "UA"},
+                    {"pack": PRIME, "usd_cost": 1.2, "markup_pct": 20, "markup_uah": 0, "region": "UA"},
+                    {"pack": prime_plus, "usd_cost": 8.0, "markup_pct": 20, "markup_uah": 0, "region": "UA"},
+                    {"pack": rise, "usd_cost": 0.9, "markup_pct": 20, "markup_uah": 0, "region": "UA"},
+                    {"pack": GIFT, "usd_cost": 9.99, "markup_pct": 50, "markup_uah": 0, "region": "UA"},
+                ],
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.main.invalidate_prices_cache()
+        expected = {
+            PACK: self.growth.calculate_pack_price(PACK, rate=42)["price"],
+            PRIME: self.growth.calculate_pack_price(PRIME, rate=42)["price"],
+            prime_plus: self.growth.calculate_pack_price(prime_plus, rate=42)["price"],
+            rise: self.growth.calculate_pack_price(rise, rate=42)["price"],
+        }
+        for pack, price in expected.items():
+            self.assertIsNotNone(price)
+            self.assertEqual(self.main.get_pack_price(pack), price)
+            self.assertEqual(self.main.compute_base_pack_prices()[pack], price)
+        self.assertIsNone(self.growth.calculate_pack_price(GIFT, rate=42))
+        self.assertIsNone(self.growth.auto_price_for_pack(GIFT))
+        self.assertNotIn(GIFT, self.growth.auto_prices_map())
+        self.assertEqual(self.main.get_pack_price(GIFT), gift_base)
+        self.assertEqual(self.main.compute_base_pack_prices()[GIFT], gift_base)
+        status, prices = _http_json(f"{self.base}/api/prices")
+        self.assertEqual(prices["prices"][GIFT], gift_base)
+        for pack, price in expected.items():
+            self.assertEqual(prices["prices"][pack], price)
+        status, auto_cfg = self._admin("/api/admin/auto-pricing")
+        auto_packs = {item["pack"] for item in auto_cfg.get("packs") or []}
+        self.assertIn(PACK, auto_packs)
+        self.assertIn(PRIME, auto_packs)
+        self.assertIn(prime_plus, auto_packs)
+        self.assertIn(rise, auto_packs)
+        self.assertNotIn(GIFT, auto_packs)
+        status, payload = self._admin(
+            "/api/admin/update-price",
+            method="POST",
+            body={"pack_name": GIFT, "price": 77},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.main.get_pack_price(GIFT), 77)
+        self.growth.seed_default_usd_costs()
+        gift_cost = self.main.db_query_one("SELECT usd_cost FROM pack_usd_costs WHERE pack_name=?", (GIFT,))
+        self.assertIsNone(gift_cost)
+
     def test_miniapp_reads_live_gift_and_wheel_prices(self):
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("Автоціни PUBG (UC, Prime, Підйом) за курсом USD/UAH", html)
         self.assertNotIn("₴50", html)
         self.assertNotIn("amount: 50", html)
         self.assertNotIn("50 грн / шт", html)

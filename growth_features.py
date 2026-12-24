@@ -389,10 +389,34 @@ def init_growth_tables():
     ensure_schema()
 
 
-def seed_default_usd_costs():
+def gift_pack_names():
+    gifts = _ctx.get("gift_packs") or {}
+    if isinstance(gifts, dict):
+        return set(gifts.keys())
+    return {str(item) for item in gifts}
+
+
+def is_auto_pricing_pack(pack):
+    """Auto-pricing applies only to PUBG packs, never Telegram gifts/Stars/Premium."""
+    name = str(pack or "")
+    if not name or name in gift_pack_names():
+        return False
+    pubg = _ctx.get("pubg_packs")
+    if isinstance(pubg, dict) and pubg:
+        return name in pubg
     packs = _ctx.get("all_packs") or {}
+    return name in packs and name not in gift_pack_names()
+
+
+def seed_default_usd_costs():
+    packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
     if not packs:
         return
+    for gift in gift_pack_names():
+        try:
+            _db_exec("DELETE FROM pack_usd_costs WHERE pack_name=?", (gift,))
+        except Exception:
+            pass
     existing = set()
     try:
         existing = {r[0] for r in _db_query("SELECT pack_name FROM pack_usd_costs")}
@@ -400,7 +424,7 @@ def seed_default_usd_costs():
         return
     default_markup = _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0)
     for pack, uah in packs.items():
-        if pack in existing:
+        if pack in existing or not is_auto_pricing_pack(pack):
             continue
         usd = round(max(0.1, float(uah) / 42.0), 2)
         try:
@@ -765,6 +789,8 @@ def get_pack_cost_row(pack):
 
 
 def calculate_pack_price(pack, rate=None):
+    if not is_auto_pricing_pack(pack):
+        return None
     row = get_pack_cost_row(pack)
     if not row:
         return None
@@ -810,7 +836,7 @@ def auto_price_for_pack(pack):
 
 
 def auto_prices_map():
-    """Compute auto-prices for every pack that has a USD cost, using one SELECT."""
+    """Compute auto-prices for PUBG packs that have a USD cost, using one SELECT."""
     if not auto_pricing_enabled():
         return {}
     info = effective_usd_uah_rate()
@@ -830,6 +856,8 @@ def auto_prices_map():
         usd_cost = _parse_float(row[1], None)
         if not pack or usd_cost is None or usd_cost <= 0:
             continue
+        if not is_auto_pricing_pack(pack):
+            continue
         markup_pct = _parse_float(row[2], 0) or 0
         markup_uah = _parse_float(row[3], 0) or 0
         cost_uah = usd_cost * rate
@@ -840,7 +868,7 @@ def auto_prices_map():
 
 def get_auto_pricing_config():
     rate_info = effective_usd_uah_rate()
-    packs = _ctx.get("all_packs") or {}
+    packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
     overrides = {}
     try:
         for row in _db_query("SELECT pack_name, price FROM price_overrides") or []:
@@ -850,6 +878,8 @@ def get_auto_pricing_config():
         overrides = {}
     items = []
     for pack in packs:
+        if not is_auto_pricing_pack(pack):
+            continue
         calc = calculate_pack_price(pack, rate=rate_info.get("rate") if rate_info.get("ok") else None)
         row = get_pack_cost_row(pack)
         items.append({
@@ -902,7 +932,7 @@ def save_auto_pricing_config(data):
     if isinstance(packs, list):
         for item in packs:
             pack = str(item.get("pack") or "")
-            if pack not in known:
+            if pack not in known or not is_auto_pricing_pack(pack):
                 continue
             usd = _parse_float(item.get("usd_cost"), None)
             markup_pct = _parse_float(item.get("markup_pct"), 0) or 0
