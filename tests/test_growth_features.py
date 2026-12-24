@@ -347,22 +347,112 @@ class GrowthFeatureTests(unittest.TestCase):
         sixth = self.main.db_query_one("SELECT reward_uah FROM referral_earnings WHERE order_id=?", ("REFORD6",))
         self.assertEqual(float(sixth[0] or 0), 0.0)
 
+    def test_validate_card_number_luhn_and_format_rules(self):
+        ok, digits, error = self.growth.validate_card_number("4111111111111111")
+        self.assertTrue(ok, error)
+        self.assertEqual(digits, "4111111111111111")
+        self.assertEqual(error, "")
+        ok, digits, error = self.growth.validate_card_number("4111 1111 1111 1111")
+        self.assertTrue(ok, error)
+        self.assertEqual(digits, "4111111111111111")
+        ok, digits, error = self.growth.validate_card_number("5555-5555-5555-4444")
+        self.assertTrue(ok, error)
+        self.assertEqual(digits, "5555555555554444")
+        ok, _digits, error = self.growth.validate_card_number("1234 5678")
+        self.assertFalse(ok)
+        self.assertEqual(error, "Номер картки має містити 16 цифр")
+        ok, _digits, error = self.growth.validate_card_number("4111.1111.1111.1111")
+        self.assertFalse(ok)
+        self.assertEqual(error, "Номер картки має містити 16 цифр")
+        ok, _digits, error = self.growth.validate_card_number("0000 0000 0000 0000")
+        self.assertFalse(ok)
+        self.assertEqual(error, "Невірний номер картки — перевірте цифри")
+        ok, _digits, error = self.growth.validate_card_number("1111111111111111")
+        self.assertFalse(ok)
+        self.assertEqual(error, "Невірний номер картки — перевірте цифри")
+        ok, _digits, error = self.growth.validate_card_number("4111111111111112")
+        self.assertFalse(ok)
+        self.assertEqual(error, "Невірний номер картки — перевірте цифри")
+        self.assertTrue(self.growth._luhn_valid("4111111111111111"))
+        self.assertFalse(self.growth._luhn_valid("4111111111111112"))
+
+    def test_referral_and_refund_flows_enforce_luhn(self):
+        self._reset_referral_pair()
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (REFERRER, 80, 80, 0, "2026-12-24 12:00"),
+        )
+        zeros = self.growth.request_referral_withdraw(REFERRER, "0000 0000 0000 0000")
+        self.assertFalse(zeros.get("ok"))
+        self.assertEqual(zeros.get("error"), "Невірний номер картки — перевірте цифри")
+        typo = self.growth.request_referral_withdraw(REFERRER, "4111111111111112")
+        self.assertFalse(typo.get("ok"))
+        self.assertEqual(typo.get("error"), "Невірний номер картки — перевірте цифри")
+        status, payload = self._user(
+            "/api/referral-withdraw",
+            REFERRER,
+            method="POST",
+            body={"user_id": REFERRER, "card_number": "4111 1111 1111 1112"},
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertFalse(payload.get("ok"))
+        self.assertEqual(payload.get("error"), "Невірний номер картки — перевірте цифри")
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["balance_uah"], 80.0)
+        started = self.growth.start_referral_withdraw(REFERRER)
+        self.assertTrue(started.get("ok"), started)
+        self.sent.clear()
+        chat_bad = self.growth.submit_referral_withdraw_card(REFERRER, "0000000000000000")
+        self.assertFalse(chat_bad.get("ok"))
+        self.assertTrue(chat_bad.get("retry"))
+        self.assertEqual(chat_bad.get("error"), "Невірний номер картки — перевірте цифри")
+        self.assertTrue(self.growth.get_referral_withdraw_awaiting(REFERRER))
+        chat_ok = self.growth.submit_referral_withdraw_card(REFERRER, "4111 1111 1111 1111")
+        self.assertTrue(chat_ok.get("ok"), chat_ok)
+        self.assertIsNone(self.growth.get_referral_withdraw_awaiting(REFERRER))
+        self.growth.reject_referral_withdraw(OWNER_ID, chat_ok["id"])
+
+        self.growth.ensure_schema()
+        old = (datetime.now() - timedelta(minutes=6)).strftime("%Y-%m-%d %H:%M:%S")
+        self.main.db_exec("DELETE FROM orders WHERE id=?", ("REFUNDLUHN",))
+        self.main.db_exec("DELETE FROM refund_requests WHERE order_id=?", ("REFUNDLUHN",))
+        self.main.db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (REFUND_USER,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            ("REFUNDLUHN", "refunduser", "60 UC", "pending", REFUND_USER, "51237711", old, "40"),
+        )
+        started_refund = self.growth.start_refund_request(REFUND_USER, "REFUNDLUHN")
+        self.assertTrue(started_refund.get("ok"), started_refund)
+        refund_zeros = self.growth.submit_refund_card(REFUND_USER, "0000 0000 0000 0000", username="refunduser")
+        self.assertFalse(refund_zeros.get("ok"))
+        self.assertTrue(refund_zeros.get("retry"))
+        self.assertEqual(refund_zeros.get("error"), "Невірний номер картки — перевірте цифри")
+        self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUNDLUHN")
+        refund_typo = self.growth.submit_refund_card(REFUND_USER, "4111111111111112", username="refunduser")
+        self.assertFalse(refund_typo.get("ok"))
+        self.assertEqual(refund_typo.get("error"), "Невірний номер картки — перевірте цифри")
+        self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUNDLUHN")
+        refund_ok = self.growth.submit_refund_card(REFUND_USER, "5555 5555 5555 4444", username="refunduser")
+        self.assertTrue(refund_ok.get("ok"), refund_ok)
+        row = self.main.db_query_one("SELECT card_number FROM refund_requests WHERE order_id=?", ("REFUNDLUHN",))
+        self.assertEqual(row[0], "5555555555554444")
+
     def test_referral_withdraw_validation_and_admin_actions(self):
         self._reset_referral_pair()
         self.main.db_exec(
             "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
             (REFERRER, 40, 40, 0, "2026-12-24 12:00"),
         )
-        low = self.growth.request_referral_withdraw(REFERRER, "1234567890123456")
+        low = self.growth.request_referral_withdraw(REFERRER, "4111111111111111")
         self.assertFalse(low.get("ok"))
         self.main.db_exec("UPDATE referral_balances SET balance_uah=?, total_earned_uah=? WHERE user_id=?", (80, 80, REFERRER))
         bad_card = self.growth.request_referral_withdraw(REFERRER, "1234 5678")
         self.assertFalse(bad_card.get("ok"))
+        self.assertEqual(bad_card.get("error"), "Номер картки має містити 16 цифр")
         status, payload = self._user(
             "/api/referral-withdraw",
             REFERRER,
             method="POST",
-            body={"user_id": REFERRER, "card_number": "1234-5678-9012-3456"},
+            body={"user_id": REFERRER, "card_number": "4111-1111-1111-1111"},
         )
         self.assertEqual(status, 200, payload)
         self.assertTrue(payload.get("ok"), payload)
@@ -371,14 +461,14 @@ class GrowthFeatureTests(unittest.TestCase):
         withdraw_id = payload["id"]
         row = self.main.db_query_one("SELECT status, card_number FROM referral_withdrawals WHERE id=?", (withdraw_id,))
         self.assertEqual(row[0], "pending")
-        self.assertEqual(row[1], "1234567890123456")
+        self.assertEqual(row[1], "4111111111111111")
         admin_msgs = [item for item in self.sent if item["chat_id"] == OWNER_ID and f"#{withdraw_id}" in item["text"]]
         self.assertTrue(admin_msgs, self.sent)
-        self.assertIn("<code>1234 5678 9012 3456</code>", admin_msgs[-1]["text"])
+        self.assertIn("<code>4111 1111 1111 1111</code>", admin_msgs[-1]["text"])
         buttons = [btn.get("callback_data") for row_btn in (admin_msgs[-1].get("markup") or {}).get("inline_keyboard") or [] for btn in row_btn]
         self.assertIn(f"ref_withdraw_paid_{withdraw_id}", buttons)
         self.assertIn(f"ref_withdraw_reject_{withdraw_id}", buttons)
-        duplicate = self.growth.request_referral_withdraw(REFERRER, "1234567890123456")
+        duplicate = self.growth.request_referral_withdraw(REFERRER, "4111111111111111")
         self.assertFalse(duplicate.get("ok"))
         forbidden = self.growth.complete_referral_withdraw(OTHER_USER, withdraw_id)
         self.assertFalse(forbidden.get("ok"))
@@ -390,7 +480,7 @@ class GrowthFeatureTests(unittest.TestCase):
 
         self.main.db_exec("UPDATE referral_balances SET balance_uah=?, total_earned_uah=? WHERE user_id=?", (60, 140, REFERRER))
         self.sent.clear()
-        second = self.growth.request_referral_withdraw(REFERRER, "1111222233334444")
+        second = self.growth.request_referral_withdraw(REFERRER, "5555555555554444")
         self.assertTrue(second.get("ok"), second)
         rejected = self.growth.reject_referral_withdraw(OWNER_ID, second["id"])
         self.assertTrue(rejected.get("ok"), rejected)
@@ -518,17 +608,22 @@ class GrowthFeatureTests(unittest.TestCase):
         bad = self.growth.submit_refund_card(REFUND_USER, "1234 5678", username="refunduser")
         self.assertFalse(bad.get("ok"))
         self.assertTrue(bad.get("retry"))
+        self.assertEqual(bad.get("error"), "Номер картки має містити 16 цифр")
+        self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUND1")
+        luhn_bad = self.growth.submit_refund_card(REFUND_USER, "4111111111111112", username="refunduser")
+        self.assertFalse(luhn_bad.get("ok"))
+        self.assertEqual(luhn_bad.get("error"), "Невірний номер картки — перевірте цифри")
         self.assertEqual(self.growth.get_refund_awaiting(REFUND_USER), "REFUND1")
         self.sent.clear()
-        submitted = self.growth.submit_refund_card(REFUND_USER, "1234-5678-9012-3456", username="refunduser")
+        submitted = self.growth.submit_refund_card(REFUND_USER, "4111-1111-1111-1111", username="refunduser")
         self.assertTrue(submitted.get("ok"), submitted)
         self.assertIsNone(self.growth.get_refund_awaiting(REFUND_USER))
         row = self.main.db_query_one("SELECT status, card_number FROM refund_requests WHERE order_id=?", ("REFUND1",))
         self.assertEqual(row[0], "pending")
-        self.assertEqual(row[1], "1234567890123456")
+        self.assertEqual(row[1], "4111111111111111")
         admin_msgs = [item for item in self.sent if item["chat_id"] == OWNER_ID]
         self.assertTrue(admin_msgs, self.sent)
-        self.assertIn("<code>1234 5678 9012 3456</code>", admin_msgs[0]["text"])
+        self.assertIn("<code>4111 1111 1111 1111</code>", admin_msgs[0]["text"])
         forbidden = self.growth.complete_refund(OTHER_USER, "REFUND1")
         self.assertFalse(forbidden.get("ok"))
         self.assertTrue(forbidden.get("forbidden"))

@@ -2982,9 +2982,37 @@ async function loadReferral() {
   }
 }
 
+function validateCardNumberClient(raw) {
+  const cleaned = String(raw || '').replace(/[ -]/g, '');
+  if (!/^[0-9]{16}$/.test(cleaned)) {
+    return { ok: false, error: 'Номер картки має містити 16 цифр' };
+  }
+  if (new Set(cleaned).size === 1) {
+    return { ok: false, error: 'Невірний номер картки — перевірте цифри' };
+  }
+  let sum = 0;
+  for (let i = 0; i < 16; i++) {
+    let n = cleaned.charCodeAt(15 - i) - 48;
+    if (i % 2 === 1) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+  }
+  if (sum % 10 !== 0) {
+    return { ok: false, error: 'Невірний номер картки — перевірте цифри' };
+  }
+  return { ok: true, digits: cleaned };
+}
+
 async function submitReferralWithdraw() {
   const input = document.getElementById('refCardInput');
   const card = (input?.value || '').trim();
+  const check = validateCardNumberClient(card);
+  if (!check.ok) {
+    toast(check.error, 'error');
+    return;
+  }
   const r = await api('/api/referral-withdraw', 'POST', { user_id: uid, card_number: card, username: uname });
   if (r.ok) {
     toast(`Заявку #${r.id} на ${formatUah(r.amount_uah)} грн надіслано`, 'success');
