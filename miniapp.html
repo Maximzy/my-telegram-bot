@@ -1329,7 +1329,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
             <option value="10">Округлення вгору до 10 грн</option>
           </select>
           <label style="font-size:12px;color:var(--muted)">Базова націнка %</label>
-          <input type="number" id="apDefaultMarkup" placeholder="Базова націнка %" min="0" step="0.1">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="apDefaultMarkup" placeholder="Базова націнка %" min="0" step="0.1" style="flex:1">
+            <button class="btn-ghost btn btn-sm" type="button" onclick="applyDefaultMarkupToAllPacks()">⚡ Застосувати % до всіх паків</button>
+          </div>
           <button class="btn-ghost btn" onclick="refreshAutoPricing(true)">↻ Оновити курс</button>
           <div id="apPackList" style="max-height:320px;overflow-y:auto;margin-top:8px"></div>
           <button class="btn" onclick="saveAutoPricing()">💾 Зберегти автоціни</button>
@@ -4620,9 +4623,8 @@ function sendPushAll() {
   });
 }
 
-async function loadAutoPricing() {
-  const r = await api('/api/admin/auto-pricing');
-  if (!r.ok) return;
+function renderAutoPricing(r) {
+  if (!r || !r.ok) return;
   document.getElementById('apEnabled').checked = !!r.enabled;
   document.getElementById('apUseManual').checked = !!r.use_manual_rate;
   document.getElementById('apManualRate').value = r.manual_rate || '';
@@ -4652,9 +4654,25 @@ async function loadAutoPricing() {
   }).join('');
 }
 
+async function loadAutoPricing() {
+  const r = await api('/api/admin/auto-pricing');
+  renderAutoPricing(r);
+}
+
+function applyDefaultMarkupToAllPacks() {
+  const pct = document.getElementById('apDefaultMarkup').value;
+  if (pct === '' || Number.isNaN(parseFloat(pct))) {
+    toast('Введіть базову націнку %', 'error');
+    return;
+  }
+  document.querySelectorAll('#apPackList [data-f="pct"]').forEach(inp => { inp.value = pct; });
+  toast('Націнку підставлено в усі паки. Натисніть «💾 Зберегти автоціни».', 'success');
+}
+
 async function refreshAutoPricing(force) {
   if (force) {
-    await api('/api/admin/auto-pricing', 'POST', { refresh_rate: true });
+    const r = await api('/api/admin/auto-pricing', 'POST', { refresh_rate: true });
+    if (r && r.ok) { renderAutoPricing(r); return; }
   }
   loadAutoPricing();
 }
@@ -4675,7 +4693,7 @@ async function saveAutoPricing() {
     default_markup_pct: parseFloat(document.getElementById('apDefaultMarkup').value || '18'),
     packs,
   });
-  if (r.ok) { toast('Автоціни збережено', 'success'); loadAutoPricing(); loadAPrices(); refreshShopPrices(true); }
+  if (r.ok) { toast('Автоціни збережено', 'success'); renderAutoPricing(r); loadAPrices(); refreshShopPrices(true); }
   else toast(r.error || 'Помилка', 'error');
 }
 

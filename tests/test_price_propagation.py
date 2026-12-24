@@ -483,6 +483,65 @@ class PricePropagationTests(unittest.TestCase):
         self.assertIn("PRICES_FRESH_MS", html)
         self.assertIn("gPaidWheelPrice", html)
         self.assertIn("Telegram Gifts", html)
+        self.assertIn("Застосувати % до всіх паків", html)
+        self.assertIn("applyDefaultMarkupToAllPacks", html)
+        self.assertIn("renderAutoPricing(r)", html)
+        self.assertNotIn("toast('Автоціни збережено', 'success'); loadAutoPricing();", html)
+
+    def test_auto_pricing_config_uses_bulk_queries_and_batch_upsert(self):
+        packs = [
+            {"pack": PACK, "usd_cost": 1.0, "markup_pct": 18, "markup_uah": 0, "region": "UA"},
+            {"pack": PRIME, "usd_cost": 1.1, "markup_pct": 18, "markup_uah": 0, "region": "UA"},
+            {"pack": "👑 Prime Plus 1 Місяць - 410 грн", "usd_cost": 8.0, "markup_pct": 18, "markup_uah": 0, "region": "UA"},
+        ]
+        orig_query = self.main.db_query
+        orig_one = self.main.db_query_one
+        orig_exec = self.main.db_exec
+        sql = []
+
+        def wrap(orig):
+            def inner(statement, params=()):
+                sql.append(str(statement))
+                return orig(statement, params)
+            return inner
+
+        self.main.db_query = wrap(orig_query)
+        self.main.db_query_one = wrap(orig_one)
+        self.main.db_exec = wrap(orig_exec)
+        self.growth.configure(db_query=self.main.db_query, db_query_one=self.main.db_query_one, db_exec=self.main.db_exec)
+        try:
+            saved = self.growth.save_auto_pricing_config({
+                "enabled": True,
+                "use_manual_rate": True,
+                "manual_rate": 42,
+                "round_step": 5,
+                "packs": packs,
+            })
+            self.assertTrue(saved.get("ok"), saved)
+            upserts = [stmt for stmt in sql if "insert or replace into pack_usd_costs" in stmt.lower()]
+            self.assertEqual(len(upserts), 1, upserts)
+            self.assertGreaterEqual(upserts[0].count("(?,?,?,?,?)"), 3)
+            sql.clear()
+            cfg = self.growth.get_auto_pricing_config()
+            self.assertTrue(cfg.get("ok"), cfg)
+            per_pack_costs = [
+                stmt for stmt in sql
+                if "pack_usd_costs" in stmt.lower() and "pack_name=?" in stmt.lower().replace(" ", "")
+            ]
+            per_pack_overrides = [
+                stmt for stmt in sql
+                if "price_overrides" in stmt.lower() and "pack_name=?" in stmt.lower().replace(" ", "")
+            ]
+            self.assertEqual(per_pack_costs, [])
+            self.assertEqual(per_pack_overrides, [])
+            self.assertEqual(len([stmt for stmt in sql if "from pack_usd_costs" in stmt.lower()]), 1)
+            self.assertEqual(len([stmt for stmt in sql if "from price_overrides" in stmt.lower()]), 1)
+        finally:
+            self.main.db_query = orig_query
+            self.main.db_query_one = orig_one
+            self.main.db_exec = orig_exec
+            self.growth.configure(db_query=orig_query, db_query_one=orig_one, db_exec=orig_exec)
+            self.growth.save_auto_pricing_config({"enabled": False})
 
 
 if __name__ == "__main__":

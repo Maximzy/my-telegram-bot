@@ -788,11 +788,34 @@ def get_pack_cost_row(pack):
         return None
 
 
-def calculate_pack_price(pack, rate=None):
-    if not is_auto_pricing_pack(pack):
-        return None
-    row = get_pack_cost_row(pack)
-    if not row:
+def load_pack_cost_map():
+    costs = {}
+    try:
+        rows = _db_query(
+            "SELECT pack_name, usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs"
+        )
+    except Exception:
+        return costs
+    for row in rows or []:
+        if row and row[0] is not None:
+            costs[row[0]] = (row[1], row[2], row[3], row[4])
+    return costs
+
+
+def load_price_override_map():
+    overrides = {}
+    try:
+        rows = _db_query("SELECT pack_name, price FROM price_overrides")
+    except Exception:
+        return overrides
+    for row in rows or []:
+        if row and row[0] is not None:
+            overrides[row[0]] = int(row[1])
+    return overrides
+
+
+def calculate_pack_price_from_row(pack, row, rate=None, step=None):
+    if not is_auto_pricing_pack(pack) or not row:
         return None
     usd_cost = _parse_float(row[0], None)
     if usd_cost is None or usd_cost <= 0:
@@ -806,7 +829,8 @@ def calculate_pack_price(pack, rate=None):
     markup_uah = _parse_float(row[2], 0) or 0
     cost_uah = usd_cost * float(rate)
     raw = cost_uah * (1.0 + markup_pct / 100.0) + markup_uah
-    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
+    if step is None:
+        step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
     price = max(1, round_up_to_step(raw, step))
     profit = round(price - cost_uah, 2)
     margin_pct = round((profit / price) * 100, 1) if price else 0
@@ -824,6 +848,12 @@ def calculate_pack_price(pack, rate=None):
         "margin_pct": margin_pct,
         "below_cost": profit < 0,
     }
+
+
+def calculate_pack_price(pack, rate=None):
+    if not is_auto_pricing_pack(pack):
+        return None
+    return calculate_pack_price_from_row(pack, get_pack_cost_row(pack), rate=rate)
 
 
 def auto_price_for_pack(pack):
@@ -869,19 +899,16 @@ def auto_prices_map():
 def get_auto_pricing_config():
     rate_info = effective_usd_uah_rate()
     packs = _ctx.get("pubg_packs") or _ctx.get("all_packs") or {}
-    overrides = {}
-    try:
-        for row in _db_query("SELECT pack_name, price FROM price_overrides") or []:
-            if row and row[0] is not None:
-                overrides[row[0]] = int(row[1])
-    except Exception:
-        overrides = {}
+    costs = load_pack_cost_map()
+    overrides = load_price_override_map()
+    rate = rate_info.get("rate") if rate_info.get("ok") else None
+    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
     items = []
     for pack in packs:
         if not is_auto_pricing_pack(pack):
             continue
-        calc = calculate_pack_price(pack, rate=rate_info.get("rate") if rate_info.get("ok") else None)
-        row = get_pack_cost_row(pack)
+        row = costs.get(pack)
+        calc = calculate_pack_price_from_row(pack, row, rate=rate, step=step) if rate is not None else None
         items.append({
             "pack": pack,
             "usd_cost": (row[0] if row else None),
@@ -895,7 +922,7 @@ def get_auto_pricing_config():
     return {
         "ok": True,
         "enabled": auto_pricing_enabled(),
-        "round_step": _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5,
+        "round_step": step,
         "default_markup_pct": _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0),
         "manual_rate": _parse_float(_get_setting("usd_uah_manual", ""), None),
         "use_manual_rate": _get_setting("usd_uah_use_manual", "0") == "1",
@@ -904,6 +931,20 @@ def get_auto_pricing_config():
         "rate_ok": bool(rate_info.get("ok")),
         "packs": items,
     }
+
+
+def upsert_pack_usd_costs(rows):
+    if not rows:
+        return
+    placeholders = ",".join(["(?,?,?,?,?)"] * len(rows))
+    params = []
+    for pack, usd, markup_pct, markup_uah, region in rows:
+        params.extend([pack, usd, markup_pct, markup_uah, region])
+    _db_exec(
+        "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES "
+        + placeholders,
+        tuple(params),
+    )
 
 
 def save_auto_pricing_config(data):
@@ -929,6 +970,7 @@ def save_auto_pricing_config(data):
             _set_setting("usd_uah_manual", str(rate))
     packs = data.get("packs")
     known = _ctx.get("all_packs") or {}
+    upserts = []
     if isinstance(packs, list):
         for item in packs:
             pack = str(item.get("pack") or "")
@@ -940,10 +982,8 @@ def save_auto_pricing_config(data):
             region = str(item.get("region") or "UA")[:16]
             if usd is None or usd <= 0:
                 continue
-            _db_exec(
-                "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
-                (pack, usd, markup_pct, markup_uah, region),
-            )
+            upserts.append((pack, usd, markup_pct, markup_uah, region))
+    upsert_pack_usd_costs(upserts)
     if data.get("refresh_rate"):
         fetch_monobank_usd_uah(force=True)
     try:
