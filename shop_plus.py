@@ -23,7 +23,6 @@ RP_PACKS = {
 }
 BONUS_PASS_PACKS = {
     "🎁 Бонус Пасс (Bonus Pass) - 99 грн": 99,
-    "🎁 Бонус Пасс Плюс - 199 грн": 199,
 }
 VIP_PACKS = {
     "VIP Сквад (30 днів) - 99 грн": 99,
@@ -1638,7 +1637,6 @@ def catalog_public_payload():
             "rp": "/rp.png",
             "rp_plus": "/rp_plus.png",
             "bonus_pass": "/bonus_pass.png",
-            "bonus_pass_plus": "/bonus_pass_plus.png",
             "vip_squad": "/vip_squad.png",
             "vip_conqueror": "/vip_conqueror.png",
             "vip_emperor": "/vip_emperor.png",

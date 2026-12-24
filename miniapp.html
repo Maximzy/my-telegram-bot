@@ -2388,8 +2388,7 @@ const CAT_FILTER = {
   rise: k => k.includes('⭐️ Набір Підйом'),
   rp: k => k.includes('Royal Pass (RP)') && !k.includes('Plus'),
   rpplus: k => k.includes('Royal Pass Plus') || k.includes('RP+'),
-  bonuspass: k => k.includes('Бонус Пасс') && !k.includes('Плюс'),
-  bonuspassplus: k => k.includes('Бонус Пасс Плюс'),
+  bonuspass: k => k.includes('Бонус Пасс'),
   vip: k => k.includes('VIP Сквад') || k.includes('VIP Завойовник') || k.includes('VIP Імператор') || k.includes('VIP I') || k.includes('VIP II') || k.includes('VIP III')
 };
 const CAT_LABEL = {
@@ -2403,7 +2402,6 @@ const CAT_LABEL = {
   rp: '<img src="/rp.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Royal Pass (RP)',
   rpplus: '<img src="/rp_plus.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Royal Pass Plus (RP+)',
   bonuspass: '<img src="/bonus_pass.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс',
-  bonuspassplus: '<img src="/bonus_pass_plus.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс Плюс',
   vip: '👑 VIP доступ'
 };
 
@@ -2500,10 +2498,6 @@ function showGroup(group) {
         <div class="category-card subcat-card" onclick="showPacks('bonuspass')">
           <div class="subcat-icon"><img src="/bonus_pass.png" class="pass-icon" draggable="false"></div>
           <div class="subcat-label">Бонус Пасс</div>
-        </div>
-        <div class="category-card subcat-card" onclick="showPacks('bonuspassplus')">
-          <div class="subcat-icon"><img src="/bonus_pass_plus.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
-          <div class="subcat-label">Бонус Пасс Плюс</div>
         </div>
       </div>`;
   } else {
