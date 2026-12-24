@@ -26,6 +26,10 @@ REQUIRED_TABLES = (
     "user_points",
     "user_bonuses",
     "promo_codes",
+    "referral_balances",
+    "referral_earnings",
+    "referral_withdrawals",
+    "referral_withdraw_awaiting",
 )
 UNQUOTED_USER_RE = re.compile(r'(?<!")\buser\b(?!")', re.IGNORECASE)
 CREATE_TABLE_RE = re.compile(
@@ -283,6 +287,9 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("SERIAL PRIMARY KEY", adapted_blob)
         self.assertIn("chat_id BIGINT", adapted_blob)
         self.assertIn("admins (id BIGINT PRIMARY KEY)", adapted_blob)
+        self.assertIn("referral_balances (user_id BIGINT PRIMARY KEY,", adapted_blob)
+        self.assertIn("referred_id BIGINT", adapted_blob)
+        self.assertIn("referrer_id BIGINT", adapted_blob)
         self.assertIn('"user"', adapted_blob)
 
     def test_run_migrations_on_mock_postgres_creates_core_tables(self):
@@ -330,7 +337,27 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(fake.aborted)
         self.assertIn("settings", fake.tables)
         self.assertIn("orders", fake.tables)
+        self.assertIn("referral_balances", fake.tables)
         wrapper.commit()
+
+    def test_growth_schema_sql_adapts_cleanly_for_postgres(self):
+        source = Path(self.growth_source()).read_text(encoding="utf-8")
+        self.assertIn("def init_growth_tables(", source)
+        self.assertIn("referral_balances", source)
+        self.assertIn("BIGINT", source)
+        statements = [
+            "CREATE TABLE IF NOT EXISTS referral_balances (user_id BIGINT PRIMARY KEY, balance_uah REAL DEFAULT 0, total_earned_uah REAL DEFAULT 0, total_withdrawn_uah REAL DEFAULT 0, updated_at TEXT)",
+            "CREATE TABLE IF NOT EXISTS referral_earnings (order_id TEXT PRIMARY KEY, referred_id BIGINT, referrer_id BIGINT, order_amount REAL DEFAULT 0, margin_uah REAL DEFAULT 0, reward_uah REAL DEFAULT 0, owner_net_uah REAL DEFAULT 0, created_at TEXT)",
+            "CREATE TABLE IF NOT EXISTS referral_withdrawals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id BIGINT, amount_uah REAL, card_number TEXT, status TEXT DEFAULT 'pending', created_at TEXT, processed_at TEXT, admin_id BIGINT)",
+        ]
+        for sql in statements:
+            adapted = _adapt_sql(sql)
+            self.assertIsNotNone(adapted, sql)
+            self.assertNotIn("AUTOINCREMENT", adapted.upper())
+            self.assertIn("BIGINT", adapted)
+
+    def growth_source(self):
+        return ROOT / "growth_features.py"
 
 
 if __name__ == "__main__":

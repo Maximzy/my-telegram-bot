@@ -256,6 +256,10 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS donations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, username TEXT, amount INTEGER, method TEXT, status TEXT DEFAULT 'pending', created_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS payment_cards (id INTEGER PRIMARY KEY AUTOINCREMENT, bank_name TEXT, card_number TEXT, is_active INTEGER DEFAULT 1, added_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_balances (user_id {id_type} PRIMARY KEY, balance_uah REAL DEFAULT 0, total_earned_uah REAL DEFAULT 0, total_withdrawn_uah REAL DEFAULT 0, updated_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_earnings (order_id TEXT PRIMARY KEY, referred_id {id_type}, referrer_id {id_type}, order_amount REAL DEFAULT 0, margin_uah REAL DEFAULT 0, reward_uah REAL DEFAULT 0, owner_net_uah REAL DEFAULT 0, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_withdrawals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, amount_uah REAL, card_number TEXT, status TEXT DEFAULT 'pending', created_at TEXT, processed_at TEXT, admin_id {id_type})")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_withdraw_awaiting (user_id {id_type} PRIMARY KEY, created_at TEXT)")
     connection.commit()
 
 run_migrations(conn)
@@ -1517,11 +1521,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
             uid, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            refs = db_query("SELECT COUNT(*) FROM referrals WHERE referrer_id=?", (uid,))
-            discounts = db_query("SELECT COUNT(*) FROM ref_discounts WHERE user_id=?", (uid,))
-            invited = refs[0][0] if refs else 0
-            disc_count = discounts[0][0] if discounts else 0
-            _json_response(self, {"ok": True, "invited": invited, "discounts": disc_count}); return
+            _json_response(self, growth_features.get_referral_stats(uid)); return
+
+        if path == "/api/admin/referral-summary":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, growth_features.get_referral_admin_summary()); return
 
         if path == "/api/admin/orders":
             pwd = _admin_token_from_request(self)
@@ -2909,6 +2916,20 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _reject_user_auth(self, _auth_err); return
             _json_response(self, growth_features.perform_checkin(user_id)); return
 
+        if path == "/api/referral-withdraw":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            if user_id and not _rl_allow(f"refwd:{user_id}", 5, 60):
+                _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте хвилину."}, 429); return
+            result = growth_features.request_referral_withdraw(
+                user_id,
+                data.get("card_number"),
+                amount_uah=data.get("amount_uah"),
+                username=str(data.get("username") or ""),
+            )
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
         if path == "/api/points-quote":
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
@@ -2963,6 +2984,23 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = growth_features.save_growth_settings(data if isinstance(data, dict) else {})
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/referral-withdraw":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            withdraw_id = _parse_int(data.get("id") or data.get("withdraw_id"), 0) or 0
+            action = str(data.get("action") or "").strip().lower()
+            session = _admin_sessions.get(pwd) if pwd else None
+            admin_id = int(session[0]) if session and session[0] else MY_ID
+            if action in ("paid", "approve", "complete"):
+                result = growth_features.complete_referral_withdraw(admin_id, withdraw_id)
+            elif action in ("reject", "rejected"):
+                result = growth_features.reject_referral_withdraw(admin_id, withdraw_id)
+            else:
+                result = {"ok": False, "error": "Невідома дія"}
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/message-user":
@@ -4307,6 +4345,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         growth_features.submit_refund_card(uid, text, username=(update.effective_user.username or ""))
         return
+    if growth_features.get_referral_withdraw_awaiting(uid):
+        if text.strip() in ("❌ Скасувати", "/cancel"):
+            growth_features.cancel_referral_withdraw(uid)
+            return
+        growth_features.submit_referral_withdraw_card(uid, text, username=(update.effective_user.username or ""))
+        return
     state = user_states.get(uid)
     if state == "ADMIN_MODE" and is_admin(uid) and not _admin_session_valid(uid):
         _admin_logout(uid)
@@ -4583,18 +4627,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text == "👥 Реферал":
         bot_username = context.bot.username
         ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
-        refs = db_query("SELECT referred_id FROM referrals WHERE referrer_id=?", (uid,))
-        discounts = db_query("SELECT id FROM ref_discounts WHERE user_id=?", (uid,))
+        stats = growth_features.get_referral_stats(uid)
         msg = (
             f"👥 РЕФЕРАЛЬНА СИСТЕМА\n\n"
             f"🔗 Ваше посилання:\n{ref_link}\n\n"
-            f"👤 Запрошено людей: {len(refs)}\n"
-            f"🎁 Знижок доступно (1%): {len(discounts)}\n\n"
-            f"За кожного друга — знижка 1% лише після його оплаченого замовлення.\n"
+            f"👤 Запрошено людей: {stats['invited_count']}\n"
+            f"💰 Баланс: {stats['balance_uah']:.2f} грн\n"
+            f"📈 Зароблено всього: {stats['total_earned_uah']:.2f} грн\n\n"
+            f"{growth_features.referral_rules_text()}\n"
             f"Просте запрошення або /start винагороду не нараховує.\n"
             f"· · · Z · · ·"
         )
-        await update.message.reply_text(msg); return
+        markup = None
+        if stats.get("can_withdraw"):
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton("💸 Вивести на карту", callback_data="ref_withdraw_start")]])
+        await update.message.reply_text(msg, reply_markup=markup); return
 
     if text == "💸 Купити UC":
         await update.message.reply_text("Оберіть пакет:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True)); return
@@ -4834,6 +4881,41 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not is_admin(q.from_user.id):
             return
         growth_features.cancel_admin_message(q.from_user.id)
+        return
+
+    if data == "ref_withdraw_start":
+        result = growth_features.start_referral_withdraw(q.from_user.id)
+        if not result.get("ok"):
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося створити заявку на вивід'}")
+            except Exception:
+                pass
+        return
+
+    if data == "ref_withdraw_cancel":
+        growth_features.cancel_referral_withdraw(q.from_user.id)
+        return
+
+    if data.startswith("ref_withdraw_paid_"):
+        withdraw_id = _parse_int(data[len("ref_withdraw_paid_"):], 0) or 0
+        result = growth_features.complete_referral_withdraw(q.from_user.id, withdraw_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
+        return
+
+    if data.startswith("ref_withdraw_reject_"):
+        withdraw_id = _parse_int(data[len("ref_withdraw_reject_"):], 0) or 0
+        result = growth_features.reject_referral_withdraw(q.from_user.id, withdraw_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
         return
 
     if data.startswith("refund_req:"):

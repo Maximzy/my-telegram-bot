@@ -104,6 +104,7 @@ _broadcast_state = {
 _jobs_started = False
 _jobs_lock = threading.Lock()
 _admin_msg_awaiting = {}
+_referral_lock = threading.Lock()
 
 
 def configure(**kwargs):
@@ -190,6 +191,11 @@ def _parse_int(value, default=None):
         return int(float(value))
     except (TypeError, ValueError):
         return default
+
+
+def _setting_float(key, default):
+    parsed = _parse_float(_get_setting(key, str(default)), default)
+    return default if parsed is None else parsed
 
 
 def _table_columns(table):
@@ -301,6 +307,37 @@ def ensure_schema():
             rating INTEGER,
             created_at TEXT
         )""",
+        f"""CREATE TABLE IF NOT EXISTS referral_balances (
+            user_id {id_type} PRIMARY KEY,
+            balance_uah REAL DEFAULT 0,
+            total_earned_uah REAL DEFAULT 0,
+            total_withdrawn_uah REAL DEFAULT 0,
+            updated_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS referral_earnings (
+            order_id TEXT PRIMARY KEY,
+            referred_id {id_type},
+            referrer_id {id_type},
+            order_amount REAL DEFAULT 0,
+            margin_uah REAL DEFAULT 0,
+            reward_uah REAL DEFAULT 0,
+            owner_net_uah REAL DEFAULT 0,
+            created_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS referral_withdrawals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id {id_type},
+            amount_uah REAL,
+            card_number TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT,
+            processed_at TEXT,
+            admin_id {id_type}
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS referral_withdraw_awaiting (
+            user_id {id_type} PRIMARY KEY,
+            created_at TEXT
+        )""",
     ]
     for sql in statements:
         try:
@@ -312,6 +349,11 @@ def ensure_schema():
     _ensure_column("reviews", "rating", "INTEGER")
     _ensure_column("reviews", "user_id", id_type)
     seed_default_usd_costs()
+
+
+def init_growth_tables():
+    """Idempotent growth schema bootstrap used by tests and startup."""
+    ensure_schema()
 
 
 def seed_default_usd_costs():
@@ -825,6 +867,11 @@ def growth_public_settings():
         "review_reminder_enabled": 1 if _get_setting("review_reminder_enabled", "1") != "0" else 0,
         "review_reminder_interval_min": _parse_int(_get_setting("review_reminder_interval_min", "30"), 30) or 30,
         "review_reminder_max_count": _parse_int(_get_setting("review_reminder_max_count", "2"), 2) or 2,
+        "referral_margin_pct": _setting_float("referral_margin_pct", 10.0),
+        "referral_max_orders": _parse_int(_get_setting("referral_max_orders", "5"), 5) or 5,
+        "referral_max_uah": _setting_float("referral_max_uah", 50.0),
+        "referral_min_withdraw_uah": _setting_float("referral_min_withdraw_uah", 50.0),
+        "referral_fallback_margin_pct": _setting_float("referral_fallback_margin_pct", 20.0),
     }
 
 
@@ -842,6 +889,13 @@ def save_growth_settings(data):
         "order_delay_notice_min": (1, 120),
         "review_reminder_interval_min": (5, 180),
         "review_reminder_max_count": (1, 5),
+        "referral_max_orders": (1, 100),
+    }
+    float_mapping = {
+        "referral_margin_pct": (0.0, 100.0),
+        "referral_max_uah": (0.0, 100000.0),
+        "referral_min_withdraw_uah": (1.0, 100000.0),
+        "referral_fallback_margin_pct": (0.0, 100.0),
     }
     for key, (lo, hi) in mapping.items():
         if key not in data:
@@ -850,6 +904,13 @@ def save_growth_settings(data):
         if val is None or val < lo or val > hi:
             return {"ok": False, "error": f"Невірне значення: {key}"}
         _set_setting(key, str(val))
+    for key, (lo, hi) in float_mapping.items():
+        if key not in data:
+            continue
+        val = _parse_float(data.get(key), None)
+        if val is None or val < lo or val > hi:
+            return {"ok": False, "error": f"Невірне значення: {key}"}
+        _set_setting(key, str(round(float(val), 2)))
     if "review_reminder_enabled" in data:
         enabled = data.get("review_reminder_enabled")
         if isinstance(enabled, str):
@@ -1074,45 +1135,229 @@ def bonus_min_amount_ok(bonus_id, order_amount):
 
 # ── Paid-order referral rewards ─────────────────────────────────────────────
 
-def award_referral_for_paid_order(buyer_id, order_id=None):
-    """Credit the referrer only after the invited friend has a paid/completed order."""
+def _html_escape(text):
+    return (
+        str(text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def _cursor_lastrowid(cur):
+    try:
+        return int(getattr(cur, "lastrowid", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _cursor_rowcount(cur):
+    try:
+        return int(getattr(cur, "rowcount", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _mark_order_referral_processed(order_id):
+    if not order_id:
+        return
+    row = _db_query_one("SELECT order_id FROM order_growth_rewards WHERE order_id=?", (order_id,))
+    if row:
+        _db_exec("UPDATE order_growth_rewards SET referral_awarded=1, processed_at=? WHERE order_id=?", (_now(), order_id))
+    else:
+        _db_exec(
+            "INSERT OR IGNORE INTO order_growth_rewards (order_id, cart_bonus_awarded, referral_awarded, processed_at) VALUES (?,?,?,?)",
+            (order_id, 0, 1, _now()),
+        )
+
+
+def resolve_pack_cost_row(item_name):
+    name = str(item_name or "").strip()
+    if not name:
+        return None
+    row = get_pack_cost_row(name)
+    if row:
+        return row
+    try:
+        rows = _db_query("SELECT pack_name, usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs")
+    except Exception:
+        return None
+    lowered = name.lower()
+    exact = []
+    prefix = []
+    contains = []
+    for pack_name, usd, markup_pct, markup_uah, region in rows or []:
+        pack = str(pack_name or "")
+        pack_l = pack.lower()
+        rec = (usd, markup_pct, markup_uah, region)
+        head = pack_l.split(" - ")[0].strip()
+        if pack_l == lowered:
+            exact.append(rec)
+        elif pack_l.startswith(lowered) or lowered.startswith(head):
+            prefix.append(rec)
+        elif lowered in pack_l or (head and head in lowered):
+            contains.append(rec)
+    if exact:
+        return exact[0]
+    if prefix:
+        return prefix[0]
+    if len(contains) == 1:
+        return contains[0]
+    return None
+
+
+def compute_order_margin_uah(order_amount, item_name=None):
+    """Return (margin_uah, source) using pack cost or the conservative fallback percent."""
+    amount = _parse_float(order_amount, 0.0) or 0.0
+    if amount <= 0:
+        return 0.0, "zero"
+    row = resolve_pack_cost_row(item_name)
+    if row:
+        usd_cost = _parse_float(row[0], None)
+        if usd_cost is not None and usd_cost > 0:
+            rate_info = effective_usd_uah_rate()
+            rate = _parse_float(rate_info.get("rate"), None) if rate_info.get("ok") else None
+            if rate is not None and rate > 0:
+                cost_uah = usd_cost * float(rate)
+                return round(max(0.0, amount - cost_uah), 2), "cost"
+    fallback_pct = max(0.0, min(100.0, _setting_float("referral_fallback_margin_pct", 20.0)))
+    return round(amount * (fallback_pct / 100.0), 2), "fallback"
+
+
+def _resolve_paid_order(buyer_id, order_id=None, order_amount=None, item_name=None):
+    if order_id:
+        row = _db_query_one(
+            "SELECT id, chat_id, pack, status, amount FROM orders WHERE id=?",
+            (str(order_id),),
+        )
+        if not row or str(row[3] or "") != "done":
+            return None
+        if int(row[1] or 0) != int(buyer_id):
+            return None
+        amount = order_amount if order_amount is not None else row[4]
+        pack = item_name if item_name else row[2]
+        return {"order_id": str(row[0]), "amount": amount, "pack": pack}
+    row = _db_query_one(
+        "SELECT id, pack, amount FROM orders WHERE chat_id=? AND status='done' ORDER BY created_at DESC LIMIT 1",
+        (buyer_id,),
+    )
+    if not row:
+        return None
+    amount = order_amount if order_amount is not None else row[2]
+    pack = item_name if item_name else row[1]
+    return {"order_id": str(row[0]), "amount": amount, "pack": pack}
+
+
+def get_referral_balance(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    row = None
+    try:
+        row = _db_query_one(
+            "SELECT balance_uah, total_earned_uah, total_withdrawn_uah FROM referral_balances WHERE user_id=?",
+            (uid,),
+        )
+    except Exception:
+        row = None
+    if not row:
+        return {"balance_uah": 0.0, "total_earned_uah": 0.0, "total_withdrawn_uah": 0.0}
+    return {
+        "balance_uah": round(_parse_float(row[0], 0.0) or 0.0, 2),
+        "total_earned_uah": round(_parse_float(row[1], 0.0) or 0.0, 2),
+        "total_withdrawn_uah": round(_parse_float(row[2], 0.0) or 0.0, 2),
+    }
+
+
+def _ensure_referral_balance_row(user_id):
+    _db_exec(
+        "INSERT OR IGNORE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+        (user_id, 0, 0, 0, _now()),
+    )
+
+
+def _credit_referral_balance(user_id, reward_uah):
+    _ensure_referral_balance_row(user_id)
+    _db_exec(
+        "UPDATE referral_balances SET balance_uah=balance_uah+?, total_earned_uah=total_earned_uah+?, updated_at=? WHERE user_id=?",
+        (reward_uah, reward_uah, _now(), user_id),
+    )
+    return get_referral_balance(user_id)
+
+
+def award_referral_for_paid_order(buyer_id, order_id=None, order_amount=None, item_name=None):
+    """Credit the referrer in UAH from order margin after a paid/completed order."""
     buyer_id = _parse_int(buyer_id, 0) or 0
     if buyer_id <= 0:
-        return False
-    already = _db_query_one("SELECT referred_id FROM referral_rewards WHERE referred_id=?", (buyer_id,))
-    if already:
         return False
     ref = _db_query_one("SELECT referrer_id FROM referrals WHERE referred_id=?", (buyer_id,))
     if not ref:
         return False
-    done = _db_query_one("SELECT COUNT(*) FROM orders WHERE chat_id=? AND status='done'", (buyer_id,))
-    if not done or int(done[0] or 0) < 1:
+    paid = _resolve_paid_order(buyer_id, order_id=order_id, order_amount=order_amount, item_name=item_name)
+    if not paid:
+        return False
+    resolved_order_id = paid["order_id"]
+    already = _db_query_one("SELECT order_id FROM referral_earnings WHERE order_id=?", (resolved_order_id,))
+    if already:
+        _mark_order_referral_processed(resolved_order_id)
         return False
     referrer_id = int(ref[0])
-    _db_exec("INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)", (referrer_id, _now()))
-    _db_exec(
-        "INSERT OR IGNORE INTO referral_rewards (referred_id, referrer_id, rewarded_at) VALUES (?,?,?)",
-        (buyer_id, referrer_id, _now()),
+    settings = growth_public_settings()
+    amount = _parse_float(paid["amount"], 0.0) or 0.0
+    margin_uah, _source = compute_order_margin_uah(amount, paid.get("pack"))
+    raw_reward = round(margin_uah * (float(settings["referral_margin_pct"]) / 100.0), 2)
+    prior_count_row = _db_query_one(
+        "SELECT COUNT(*) FROM referral_earnings WHERE referrer_id=? AND referred_id=?",
+        (referrer_id, buyer_id),
     )
-    bonus_points = _parse_int(_get_setting("referral_reward_points", "0"), 0) or 0
-    if bonus_points > 0:
-        _add_points(referrer_id, bonus_points, "Реферал: друг завершив оплату")
-    _send_plain(referrer_id, "🎉 Ваш реферал зробив першу покупку! Ви отримали знижку 1%.")
-    if order_id:
-        row = _db_query_one("SELECT order_id FROM order_growth_rewards WHERE order_id=?", (order_id,))
-        if row:
-            _db_exec("UPDATE order_growth_rewards SET referral_awarded=1, processed_at=? WHERE order_id=?", (_now(), order_id))
-        else:
-            _db_exec(
-                "INSERT OR IGNORE INTO order_growth_rewards (order_id, cart_bonus_awarded, referral_awarded, processed_at) VALUES (?,?,?,?)",
-                (order_id, 0, 1, _now()),
-            )
+    prior_count = int(prior_count_row[0] or 0) if prior_count_row else 0
+    prior_sum_row = _db_query_one(
+        "SELECT COALESCE(SUM(reward_uah), 0) FROM referral_earnings WHERE referrer_id=? AND referred_id=?",
+        (referrer_id, buyer_id),
+    )
+    prior_sum = _parse_float(prior_sum_row[0], 0.0) or 0.0 if prior_sum_row else 0.0
+    reward_uah = raw_reward
+    if prior_count >= int(settings["referral_max_orders"]):
+        reward_uah = 0.0
+    remaining_cap = max(0.0, float(settings["referral_max_uah"]) - prior_sum)
+    reward_uah = round(min(max(0.0, reward_uah), remaining_cap), 2)
+    owner_net_uah = round(max(0.0, margin_uah - reward_uah), 2)
+    try:
+        _db_exec(
+            "INSERT INTO referral_earnings (order_id, referred_id, referrer_id, order_amount, margin_uah, reward_uah, owner_net_uah, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (resolved_order_id, buyer_id, referrer_id, amount, margin_uah, reward_uah, owner_net_uah, _now()),
+        )
+    except Exception:
+        _mark_order_referral_processed(resolved_order_id)
+        return False
+    _mark_order_referral_processed(resolved_order_id)
+    if reward_uah <= 0:
+        return False
+    balance = _credit_referral_balance(referrer_id, reward_uah)
+    min_withdraw = settings["referral_min_withdraw_uah"]
+    _send_plain(
+        referrer_id,
+        (
+            f"💸 Ваш друг оплатив замовлення! Вам нараховано +{reward_uah:.2f} грн "
+            f"на реферальний баланс (баланс: {balance['balance_uah']:.2f} грн). "
+            f"Вивід на картку від {min_withdraw:g} грн."
+        ),
+    )
     return True
 
 
 def process_completed_order_rewards(order_id, user_id, amount):
     """Safe post-completion hook. Does not touch payment verification."""
-    awarded_ref = award_referral_for_paid_order(user_id, order_id=order_id)
+    pack = None
+    try:
+        row = _db_query_one("SELECT pack, amount FROM orders WHERE id=?", (order_id,))
+        if row:
+            pack = row[0]
+            if amount in (None, "", 0, "0"):
+                amount = row[1]
+    except Exception:
+        pack = None
+    awarded_ref = award_referral_for_paid_order(
+        user_id, order_id=order_id, order_amount=amount, item_name=pack
+    )
     awarded_cart = maybe_award_cart_upsell(order_id, user_id, amount)
     return {"referral": awarded_ref, "cart_bonus": awarded_cart}
 
@@ -1121,13 +1366,13 @@ def scan_completed_orders_for_rewards(limit=50):
     """Catch completions that did not go through admin mark-paid (without editing FazerCards)."""
     try:
         rows = _db_query(
-            "SELECT id, chat_id, amount FROM orders WHERE status='done' ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, chat_id, amount, pack FROM orders WHERE status='done' ORDER BY created_at DESC LIMIT ?",
             (int(limit),),
         )
     except Exception:
         return 0
     processed = 0
-    for order_id, chat_id, amount in rows:
+    for order_id, chat_id, amount, pack in rows:
         existing = _db_query_one(
             "SELECT cart_bonus_awarded, referral_awarded FROM order_growth_rewards WHERE order_id=?",
             (order_id,),
@@ -1137,6 +1382,336 @@ def scan_completed_orders_for_rewards(limit=50):
         process_completed_order_rewards(order_id, chat_id, amount)
         processed += 1
     return processed
+
+
+def list_referral_withdrawals(user_id, limit=10):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        rows = _db_query(
+            "SELECT id, amount_uah, card_number, status, created_at, processed_at FROM referral_withdrawals WHERE user_id=? ORDER BY id DESC LIMIT ?",
+            (uid, int(limit)),
+        )
+    except Exception:
+        return []
+    items = []
+    for row in rows or []:
+        digits = normalize_card_number(row[2])
+        items.append({
+            "id": row[0],
+            "amount_uah": round(_parse_float(row[1], 0.0) or 0.0, 2),
+            "card_number": format_card_number(digits) if digits else "",
+            "status": row[3] or "pending",
+            "created_at": (row[4] or "")[:16],
+            "processed_at": (row[5] or "")[:16],
+        })
+    return items
+
+
+def get_referral_stats(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    settings = growth_public_settings()
+    invited = 0
+    try:
+        row = _db_query_one("SELECT COUNT(*) FROM referrals WHERE referrer_id=?", (uid,))
+        invited = int(row[0] or 0) if row else 0
+    except Exception:
+        invited = 0
+    balance = get_referral_balance(uid)
+    return {
+        "ok": True,
+        "invited": invited,
+        "invited_count": invited,
+        "balance_uah": balance["balance_uah"],
+        "total_earned_uah": balance["total_earned_uah"],
+        "total_withdrawn_uah": balance["total_withdrawn_uah"],
+        "min_withdraw_uah": settings["referral_min_withdraw_uah"],
+        "margin_pct": settings["referral_margin_pct"],
+        "max_orders": settings["referral_max_orders"],
+        "max_uah": settings["referral_max_uah"],
+        "fallback_margin_pct": settings["referral_fallback_margin_pct"],
+        "withdrawals": list_referral_withdrawals(uid),
+        "can_withdraw": balance["balance_uah"] + 1e-9 >= float(settings["referral_min_withdraw_uah"]),
+    }
+
+
+def referral_rules_text(settings=None):
+    settings = settings or growth_public_settings()
+    return (
+        f"Запроси друга за своїм посиланням. З перших {int(settings['referral_max_orders'])} "
+        f"оплачених замовлень друга ти отримуєш {settings['referral_margin_pct']:g}% від маржі в гривнях "
+        f"(до {settings['referral_max_uah']:g} грн з одного друга). "
+        f"Вивід на картку від {settings['referral_min_withdraw_uah']:g} грн."
+    )
+
+
+def referral_withdraw_cancel_markup():
+    return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "ref_withdraw_cancel"}]]}
+
+
+def referral_withdraw_admin_markup(withdraw_id):
+    return {"inline_keyboard": [[
+        {"text": "✅ Виплачено", "callback_data": f"ref_withdraw_paid_{withdraw_id}"},
+        {"text": "❌ Відхилити", "callback_data": f"ref_withdraw_reject_{withdraw_id}"},
+    ]]}
+
+
+def start_referral_withdraw(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    stats = get_referral_stats(uid)
+    if not stats.get("can_withdraw"):
+        min_withdraw = stats["min_withdraw_uah"]
+        return {
+            "ok": False,
+            "error": f"Мінімальний вивід від {min_withdraw:g} грн. Зараз на балансі {stats['balance_uah']:.2f} грн.",
+        }
+    pending = _db_query_one(
+        "SELECT id FROM referral_withdrawals WHERE user_id=? AND status='pending' LIMIT 1",
+        (uid,),
+    )
+    if pending:
+        return {"ok": False, "error": "У вас уже є заявка на вивід, яка очікує виплати"}
+    _db_exec(
+        "INSERT OR REPLACE INTO referral_withdraw_awaiting (user_id, created_at) VALUES (?,?)",
+        (uid, _now()),
+    )
+    prompt = (
+        f"💸 Вивід {stats['balance_uah']:.2f} грн на картку\n\n"
+        "Надішли в чат лише 16-значний номер картки.\n"
+        "Не надсилай CVV і термін дії — лише номер картки.\n\n"
+        "Якщо передумав, натисни «❌ Скасувати»."
+    )
+    send_telegram_message(uid, prompt, reply_markup=referral_withdraw_cancel_markup())
+    return {"ok": True, "message": prompt, "balance_uah": stats["balance_uah"]}
+
+
+def cancel_referral_withdraw(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    _db_exec("DELETE FROM referral_withdraw_awaiting WHERE user_id=?", (uid,))
+    send_telegram_message(uid, "❌ Заявку на вивід скасовано.")
+    return {"ok": True}
+
+
+def get_referral_withdraw_awaiting(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        row = _db_query_one("SELECT user_id FROM referral_withdraw_awaiting WHERE user_id=?", (uid,))
+    except Exception:
+        return None
+    return uid if row else None
+
+
+def _lookup_username(user_id):
+    try:
+        row = _db_query_one("SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user != '' ORDER BY created_at DESC LIMIT 1", (user_id,))
+        if row and row[0]:
+            return str(row[0]).lstrip("@")
+    except Exception:
+        pass
+    return ""
+
+
+def request_referral_withdraw(user_id, card_number, amount_uah=None, username=""):
+    uid = _parse_int(user_id, 0) or 0
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    ok, digits = validate_card_number(card_number)
+    if not ok:
+        return {"ok": False, "error": "Номер картки має містити 16 цифр"}
+    settings = growth_public_settings()
+    min_withdraw = float(settings["referral_min_withdraw_uah"])
+    with _referral_lock:
+        pending = _db_query_one(
+            "SELECT id FROM referral_withdrawals WHERE user_id=? AND status='pending' LIMIT 1",
+            (uid,),
+        )
+        if pending:
+            return {"ok": False, "error": "У вас уже є заявка на вивід, яка очікує виплати"}
+        _ensure_referral_balance_row(uid)
+        balance = get_referral_balance(uid)["balance_uah"]
+        if balance + 1e-9 < min_withdraw:
+            return {"ok": False, "error": f"Мінімальний вивід від {min_withdraw:g} грн"}
+        requested = _parse_float(amount_uah, None)
+        if requested is None:
+            withdraw_amount = round(balance, 2)
+        else:
+            withdraw_amount = round(requested, 2)
+            if withdraw_amount + 1e-9 < min_withdraw:
+                return {"ok": False, "error": f"Мінімальний вивід від {min_withdraw:g} грн"}
+            if withdraw_amount - 1e-9 > balance:
+                return {"ok": False, "error": "Недостатньо коштів на реферальному балансі"}
+        cur = _db_exec(
+            "UPDATE referral_balances SET balance_uah=balance_uah-?, updated_at=? WHERE user_id=? AND balance_uah>=?",
+            (withdraw_amount, _now(), uid, withdraw_amount),
+        )
+        if _cursor_rowcount(cur) <= 0:
+            return {"ok": False, "error": "Недостатньо коштів на реферальному балансі"}
+        cur = _db_exec(
+            "INSERT INTO referral_withdrawals (user_id, amount_uah, card_number, status, created_at, processed_at, admin_id) VALUES (?,?,?,?,?,?,?)",
+            (uid, withdraw_amount, digits, "pending", _now(), "", 0),
+        )
+        withdraw_id = _cursor_lastrowid(cur)
+        if not withdraw_id:
+            row = _db_query_one(
+                "SELECT id FROM referral_withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1",
+                (uid,),
+            )
+            withdraw_id = int(row[0]) if row else 0
+        _db_exec("DELETE FROM referral_withdraw_awaiting WHERE user_id=?", (uid,))
+    uname = (username or _lookup_username(uid) or "").lstrip("@")
+    user_label = f"@{uname}" if uname else str(uid)
+    admin_text = (
+        f"💸 ЗАЯВКА НА ВИВІД РЕФЕРАЛЬНИХ\n"
+        f"🆔 #{withdraw_id}\n"
+        f"👤 {_html_escape(user_label)} (ID: {uid})\n"
+        f"💵 {withdraw_amount:.2f} грн\n"
+        f"💳 Картка:\n<code>{format_card_number(digits)}</code>"
+    )
+    markup = referral_withdraw_admin_markup(withdraw_id)
+    for admin_id in _admin_recipient_ids():
+        send_telegram_message(admin_id, admin_text, reply_markup=markup, parse_mode="HTML")
+    send_telegram_message(
+        uid,
+        f"✅ Заявку на вивід #{withdraw_id} на {withdraw_amount:.2f} грн надіслано. Очікуй виплату на картку.",
+    )
+    return {
+        "ok": True,
+        "id": withdraw_id,
+        "amount_uah": withdraw_amount,
+        "balance_uah": get_referral_balance(uid)["balance_uah"],
+        "status": "pending",
+    }
+
+
+def submit_referral_withdraw_card(user_id, card_text, username=""):
+    uid = _parse_int(user_id, 0) or 0
+    if not get_referral_withdraw_awaiting(uid):
+        return {"ok": False, "error": "Немає активного запиту на вивід"}
+    ok, _digits = validate_card_number(card_text)
+    if not ok:
+        send_telegram_message(
+            uid,
+            "❌ Потрібен лише 16-значний номер картки. Можна з пробілами або дефісами.\n"
+            "Спробуй ще раз або натисни «❌ Скасувати».",
+            reply_markup=referral_withdraw_cancel_markup(),
+        )
+        return {"ok": False, "error": "invalid_card", "retry": True}
+    return request_referral_withdraw(uid, card_text, username=username)
+
+
+def _get_withdrawal(withdraw_id):
+    wid = _parse_int(withdraw_id, 0) or 0
+    if wid <= 0:
+        return None
+    return _db_query_one(
+        "SELECT id, user_id, amount_uah, card_number, status FROM referral_withdrawals WHERE id=?",
+        (wid,),
+    )
+
+
+def complete_referral_withdraw(admin_id, withdraw_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    row = _get_withdrawal(withdraw_id)
+    if not row:
+        return {"ok": False, "error": "Заявку не знайдено"}
+    wid, user_id, amount, _card, status = row
+    amount = round(_parse_float(amount, 0.0) or 0.0, 2)
+    if status == "paid":
+        return {"ok": True, "already": True, "message": f"✅ Вивід #{wid} уже виплачено"}
+    if status != "pending":
+        return {"ok": False, "error": "Заявку вже оброблено"}
+    with _referral_lock:
+        fresh = _get_withdrawal(wid)
+        if not fresh or fresh[4] != "pending":
+            return {"ok": False, "error": "Заявку вже оброблено"}
+        _db_exec(
+            "UPDATE referral_withdrawals SET status='paid', processed_at=?, admin_id=? WHERE id=? AND status='pending'",
+            (_now(), int(admin_id or 0), wid),
+        )
+        _ensure_referral_balance_row(user_id)
+        _db_exec(
+            "UPDATE referral_balances SET total_withdrawn_uah=total_withdrawn_uah+?, updated_at=? WHERE user_id=?",
+            (amount, _now(), user_id),
+        )
+    send_telegram_message(user_id, f"✅ Виплату {amount:.2f} грн відправлено на вашу картку!")
+    return {"ok": True, "already": False, "message": f"✅ Вивід #{wid} позначено як виплачений", "id": wid}
+
+
+def reject_referral_withdraw(admin_id, withdraw_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    row = _get_withdrawal(withdraw_id)
+    if not row:
+        return {"ok": False, "error": "Заявку не знайдено"}
+    wid, user_id, amount, _card, status = row
+    amount = round(_parse_float(amount, 0.0) or 0.0, 2)
+    if status == "rejected":
+        return {"ok": True, "already": True, "message": f"❌ Вивід #{wid} уже відхилено"}
+    if status != "pending":
+        return {"ok": False, "error": "Заявку вже оброблено"}
+    with _referral_lock:
+        fresh = _get_withdrawal(wid)
+        if not fresh or fresh[4] != "pending":
+            return {"ok": False, "error": "Заявку вже оброблено"}
+        _db_exec(
+            "UPDATE referral_withdrawals SET status='rejected', processed_at=?, admin_id=? WHERE id=? AND status='pending'",
+            (_now(), int(admin_id or 0), wid),
+        )
+        _ensure_referral_balance_row(user_id)
+        _db_exec(
+            "UPDATE referral_balances SET balance_uah=balance_uah+?, updated_at=? WHERE user_id=?",
+            (amount, _now(), user_id),
+        )
+    send_telegram_message(
+        user_id,
+        f"❌ Заявку на вивід #{wid} відхилено, {amount:.2f} грн повернуто на ваш реферальний баланс.",
+    )
+    return {"ok": True, "already": False, "message": f"❌ Вивід #{wid} відхилено, кошти повернуто", "id": wid}
+
+
+def get_referral_admin_summary():
+    owner_net = 0.0
+    referrer_paid = 0.0
+    pending_total = 0.0
+    try:
+        row = _db_query_one("SELECT COALESCE(SUM(owner_net_uah), 0), COALESCE(SUM(reward_uah), 0) FROM referral_earnings")
+        if row:
+            owner_net = round(_parse_float(row[0], 0.0) or 0.0, 2)
+            referrer_paid = round(_parse_float(row[1], 0.0) or 0.0, 2)
+    except Exception:
+        pass
+    pending = []
+    try:
+        rows = _db_query(
+            "SELECT id, user_id, amount_uah, card_number, created_at FROM referral_withdrawals WHERE status='pending' ORDER BY id DESC LIMIT 50"
+        )
+        for item in rows or []:
+            digits = normalize_card_number(item[3])
+            pending.append({
+                "id": item[0],
+                "user_id": item[1],
+                "amount_uah": round(_parse_float(item[2], 0.0) or 0.0, 2),
+                "card_number": format_card_number(digits) if digits else "",
+                "created_at": (item[4] or "")[:16],
+            })
+            pending_total += _parse_float(item[2], 0.0) or 0.0
+    except Exception:
+        pending = []
+    withdrawn = 0.0
+    try:
+        row = _db_query_one("SELECT COALESCE(SUM(total_withdrawn_uah), 0) FROM referral_balances")
+        withdrawn = round(_parse_float(row[0], 0.0) or 0.0, 2) if row else 0.0
+    except Exception:
+        withdrawn = 0.0
+    return {
+        "ok": True,
+        "owner_net_uah": owner_net,
+        "referrer_reward_uah": referrer_paid,
+        "total_withdrawn_uah": withdrawn,
+        "pending_withdraw_uah": round(pending_total, 2),
+        "pending": pending,
+        "settings": growth_public_settings(),
+    }
 
 
 # ── Abandoned cart reminders ────────────────────────────────────────────────

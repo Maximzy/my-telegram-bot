@@ -28,6 +28,9 @@ _INSERT_OR_REPLACE_PKS = {
     'refund_requests': 'order_id',
     'review_reminders': 'order_id',
     'review_pending': 'user_id',
+    'referral_balances': 'user_id',
+    'referral_earnings': 'order_id',
+    'referral_withdraw_awaiting': 'user_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -58,6 +61,10 @@ _INSERT_OR_IGNORE_PKS = {
     'refund_requests': 'order_id',
     'review_reminders': 'order_id',
     'review_pending': 'user_id',
+    'referral_balances': 'user_id',
+    'referral_earnings': 'order_id',
+    'referral_withdrawals': 'id',
+    'referral_withdraw_awaiting': 'user_id',
 }
 
 
