@@ -1154,7 +1154,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _html_response(self, _load_miniapp_html()); return
 
         if path == "/api/policy":
-            _json_response(self, {"ok": True, "policy": get_policy_text()}); return
+            _json_response(self, {"ok": True, "policy": policy_text_for_display(get_policy_text())}); return
 
         if path == "/api/admin/heartbeat":
             if _ip_is_blocked(ip):
@@ -3438,7 +3438,7 @@ DEFAULT_POLICY_TEXT = (
     "*6. Підтримка*\n"
     "Якщо виникли питання або проблеми із замовленням, клієнт може звернутися до підтримки. "
     "Ми намагаємося допомогти кожному клієнту якнайшвидше.\n"
-    "Підтримка: @Manager\\_Nezuko\n\n"
+    "Підтримка: @Manager_Nezuko\n\n"
     "*7. Зміна правил*\n"
     "Магазин залишає за собою право змінювати ці правила. "
     "Актуальна політика діє на момент оформлення замовлення.\n\n"
@@ -3453,8 +3453,17 @@ def get_policy_text() -> str:
     saved = get_setting("policy_text")
     return saved if saved else DEFAULT_POLICY_TEXT
 
+def policy_text_for_display(text: str) -> str:
+    """Mini App shows policy as plain/HTML text, so drop Markdown escapes."""
+    return (text or "").replace("\\_", "_")
+
+def policy_text_for_telegram(text: str) -> str:
+    """Keep Telegram Markdown from treating underscores in @handles as italics."""
+    clean = policy_text_for_display(text)
+    return re.sub(r'(@[A-Za-z0-9]+)_([A-Za-z0-9_]+)', r'\1\\_\2', clean)
+
 async def policy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt = get_policy_text()
+    txt = policy_text_for_telegram(get_policy_text())
     try:
         await update.message.reply_text(txt, parse_mode="Markdown")
     except Exception:

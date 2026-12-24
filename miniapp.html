@@ -237,10 +237,6 @@ button{cursor:pointer;border:none;border-radius:12px;font-size:14px;font-weight:
 .order-acts{display:flex;gap:8px;margin-top:10px}
 .promo-form{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 
-/* ── HIDDEN ─────────────────────────────── */
-.hl{color:var(--acc);font-size:15px;font-family:monospace;font-weight:900;user-select:none;display:inline-block;text-shadow:0 0 8px var(--acc),0 0 20px rgba(236,72,153,.5);animation:hlpulse 2.6s ease-in-out infinite;cursor:default;letter-spacing:.05em}
-@keyframes hlpulse{0%,100%{opacity:.6;transform:scale(1) rotate(0deg)}50%{opacity:1;transform:scale(1.18) rotate(2deg)}}
-
 /* ── SAKURA ─────────────────────────────── */
 .sakura{position:fixed;top:-10px;pointer-events:none;z-index:500;animation:sfade linear forwards}
 @keyframes sfade{to{transform:translateY(110vh) rotate(540deg);opacity:0}}
@@ -533,7 +529,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
     <!-- Step 1b – Sub-categories -->
     <div id="shopSubCats" style="display:none">
-      <div class="back-btn" onclick="backToGroups()">← Назад</div>
+      <div class="back-btn" onclick="backFromSubCats()">← Назад</div>
       <div id="subCatsList"></div>
     </div>
 
@@ -789,7 +785,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="btn-ghost btn btn-sm" onclick="loadOrders()">↻ Оновити</button>
       </div>
       <div id="ordersList"><div class="empty"><div class="spinner"></div></div></div>
-      <div style="margin-top:10px;padding-left:2px"><span class="hl" style="font-size:13px;transform:rotate(-10deg)">E</span></div>
     </div>
     <div id="otab-cart" style="display:none">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -822,7 +817,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="section-title">Активувати промокод</div>
       <div style="display:flex;gap:8px;align-items:center">
         <input type="text" id="promoCode" placeholder="Введіть промокод" style="text-transform:uppercase;flex:1" oninput="this.value=this.value.toUpperCase()">
-        <span class="hl" style="font-size:11px;transform:rotate(-5deg);flex-shrink:0">Z</span>
         <button class="btn btn-sm" onclick="activatePromo()">→</button>
       </div>
       <div class="section-title">Активні бонуси</div>
@@ -844,7 +838,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card mt-12" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як це працює?</div>
         <div style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. Коли він зробить покупку — ти отримаєш знижку 1% на наступне замовлення!</div>
-        <span class="hl" style="position:absolute;bottom:8px;right:10px;font-size:12px;transform:rotate(-6deg)">K</span>
       </div>
     </div>
 
@@ -863,9 +856,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <button class="spin-btn" id="freeSpinBtn" onclick="doFreeSpin()">🎰 Крутити (безкоштовно)</button>
       <div class="cooldown-text" id="freeCooldown"></div>
 
-      <div class="divider" style="margin:20px 0;position:relative">
-        <span class="hl" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-3deg);font-size:16px;background:var(--card)">O</span>
-      </div>
+      <div class="divider" style="margin:20px 0"></div>
 
       <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платна рулетка</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
@@ -904,7 +895,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="svc" id="svc-top" style="display:none">
       <div class="section-title">🏆 Топ-10 Донатерів</div>
       <div id="topList"><div class="empty"><div class="spinner"></div></div></div>
-      <div style="text-align:center;margin-top:8px"><span class="hl" style="font-size:14px;transform:rotate(4deg)">U</span></div>
     </div>
 
     <!-- Reviews -->
@@ -913,7 +903,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <textarea id="reviewTxt" rows="3" placeholder="Напишіть відгук..." style="resize:none"></textarea>
       <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
         <button class="btn" style="flex:1" onclick="sendReview()">Надіслати</button>
-        <span class="hl" style="font-size:13px;transform:rotate(12deg)">O</span>
       </div>
       <div class="section-title">Останні відгуки</div>
       <div id="reviewsList"><div class="empty"><div class="spinner"></div></div></div>
@@ -1024,7 +1013,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:5px">🏅 Досягнення</div>
         <div style="font-size:12px;color:var(--muted)">Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!</div>
-        <span class="hl" style="position:absolute;bottom:8px;right:12px;font-size:13px;transform:rotate(6deg)">P</span>
       </div>
     </div>
   </div>
@@ -1034,7 +1022,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="tab-profile" class="tab">
   <div class="page" style="padding-top:12px">
     <div class="profile-banner" style="position:relative">
-      <span class="hl" style="position:absolute;top:10px;left:12px;font-size:13px;transform:rotate(-8deg)">T</span>
       <div class="profile-avatar">🌸</div>
       <div class="profile-name" id="pName">Гравець</div>
       <div class="profile-mini" id="pId">ID: —</div>
@@ -1083,7 +1070,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <div id="adminPanel" style="display:none">
     <div class="page" style="padding-top:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 6px">
-        <div style="font-size:13px;font-weight:700">⚙️ Панель <span class="hl">K</span></div>
+        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
         <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
       </div>
 
@@ -2002,9 +1989,11 @@ async function showPacks(cat) {
 }
 
 let curGroup = '';
+let shopSubView = 'group';
 
 function showGroup(group) {
   curGroup = group;
+  shopSubView = 'group';
   const list = document.getElementById('subCatsList');
   if (group === 'pubg') {
     list.innerHTML = `
@@ -2050,6 +2039,7 @@ function showGroup(group) {
 }
 
 function showUCSizes() {
+  shopSubView = 'uc_sizes';
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
     <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
@@ -2074,9 +2064,18 @@ function showUCSizes() {
   showWithAnim(document.getElementById('shopSubCats'));
 }
 
+function backFromSubCats() {
+  if (shopSubView === 'uc_sizes') {
+    showGroup('pubg');
+    return;
+  }
+  backToGroups();
+}
+
 function backToGroups() {
   document.getElementById('shopSubCats').style.display = 'none';
   curGroup = '';
+  shopSubView = 'group';
   showWithAnim(document.getElementById('shopCats'));
 }
 
@@ -3266,7 +3265,7 @@ async function loadPolicy() {
   if (!el) return;
   const r = await api('/api/policy');
   if (r.ok) {
-    const text = r.policy || '';
+    const text = (r.policy || '').replace(/\\_/g, '_');
     const html = text
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
       .replace(/\*\*(.*?)\*\*/g,'<b>$1</b>')
@@ -3282,8 +3281,9 @@ async function loadPolicy() {
 async function loadAPolicy() {
   const r = await api('/api/policy');
   if (r.ok) {
-    document.getElementById('aPolicyCurrentWrap').textContent = r.policy || '';
-    document.getElementById('aPolicyInput').value = r.policy || '';
+    const policyText = (r.policy || '').replace(/\\_/g, '_');
+    document.getElementById('aPolicyCurrentWrap').textContent = policyText;
+    document.getElementById('aPolicyInput').value = policyText;
   }
 }
 
