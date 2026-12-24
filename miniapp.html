@@ -1612,11 +1612,19 @@ async function api(path, method = 'GET', body = null) {
   if (body) opts.body = JSON.stringify(body);
   try {
     const r = await fetch(BASE + path, opts);
-    try {
-      return await r.json();
-    } catch (je) {
+    const text = await r.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (je) { data = null; }
+    }
+    if (!data || typeof data !== 'object') {
       return { ok: false, error: `Помилка сервера (${r.status})` };
     }
+    if (!r.ok && data.ok !== false) {
+      data.ok = false;
+      if (!data.error) data.error = `Помилка сервера (${r.status})`;
+    }
+    return data;
   } catch (e) { return { ok: false, error: 'Помилка мережі. Перевірте з\'єднання.' }; }
 }
 
@@ -1892,6 +1900,7 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
     else if (tab === 'atickets') loadATickets();
     else if (tab === 'apolicy') loadAPolicy();
     else if (tab === 'asales') loadASales();
+    else if (tab === 'acart') loadAdminCarts();
   });
 });
 
@@ -4058,6 +4067,8 @@ async function loadUserFull() {
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
   const r = await api(`/api/admin/user-full?query=${encodeURIComponent(q)}`);
   if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
+  const orders = Array.isArray(r.orders) ? r.orders : [];
+  const bonuses = Array.isArray(r.bonuses) ? r.bonuses : [];
   const banBadge = r.is_banned ? `<span style="background:#e55;color:#fff;font-size:10px;border-radius:4px;padding:2px 7px;margin-left:8px">ЗАБЛОК.</span>` : '';
   const prof = r.profile || {};
   el.innerHTML = `
@@ -4065,7 +4076,7 @@ async function loadUserFull() {
       <div style="font-size:15px;font-weight:700">👤 ${r.username ? '@'+esc(r.username) : 'Без тегу'}${banBadge}</div>
       <div style="font-size:11px;color:var(--muted);margin-top:2px">ID: ${r.user_id}</div>
       <div style="font-size:11px;color:var(--muted)">Реєстрація: ${prof.first_seen ? prof.first_seen.substring(0,10) : '—'} · Останній: ${prof.last_seen ? prof.last_seen.substring(0,10) : '—'}</div>
-      <div style="font-size:12px;margin-top:6px">💰 Витрачено: <b>${r.total_spent} грн</b> · 📦 Замовлень: <b>${r.orders.length}</b> · 🪙 Балів: <b>${r.points}</b></div>
+      <div style="font-size:12px;margin-top:6px">💰 Витрачено: <b>${r.total_spent || 0} грн</b> · 📦 Замовлень: <b>${orders.length}</b> · 🪙 Балів: <b>${r.points || 0}</b></div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         ${r.is_banned
           ? `<button class="btn-ghost btn btn-sm" style="color:#6de06d;border-color:#6de06d" onclick="adminBanUser(${r.user_id},'unban')">✅ Розблокувати</button>`
@@ -4073,16 +4084,16 @@ async function loadUserFull() {
         <button class="btn-ghost btn btn-sm" onclick="adminAdjPoints(${r.user_id})">🪙 Змінити бали</button>
       </div>
     </div>
-    ${r.orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${r.orders.length}):</div>
+    ${orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${orders.length}):</div>
     <div style="max-height:200px;overflow-y:auto;margin-bottom:12px">
-      ${r.orders.map(o => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px">
+      ${orders.map(o => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px">
         <span style="color:${o.status==='done'?'#6de06d':o.status==='canceled'?'#e55':'var(--acc)'}">${o.status==='done'?'✅':o.status==='canceled'?'❌':'⏳'}</span>
         <b>#${o.id}</b> ${esc(o.pack)} · ${o.amount} грн · ID: ${esc(o.player_id||'—')} · ${esc(o.created_at)}
       </div>`).join('')}
     </div>` : ''}
-    ${r.bonuses.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">🎁 Бонуси (${r.bonuses.length}):</div>
+    ${bonuses.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">🎁 Бонуси (${bonuses.length}):</div>
     <div style="max-height:160px;overflow-y:auto;margin-bottom:12px">
-      ${r.bonuses.map(b => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px;display:flex;justify-content:space-between;align-items:center">
+      ${bonuses.map(b => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px;display:flex;justify-content:space-between;align-items:center">
         <span>${b.used?'<span style="color:var(--muted)">[використано]</span> ':''}${esc(b.bonus_type)} · <b>${esc(String(b.value))}</b> · ${esc(b.created_at)}</span>
         ${!b.used?`<button onclick="adminDeleteBonus(${b.id})" style="background:none;border:none;color:#e55;font-size:13px;cursor:pointer" title="Видалити">🗑</button>`:''}
       </div>`).join('')}
@@ -4114,8 +4125,8 @@ async function adminDeleteBonus(bonusId) {
 
 async function adminAdjPoints(uid) {
   showInputModal('Зміна балів (напр. 50 або -20):', '', async (val) => {
-    const delta = parseInt(val || '0');
-    if (!delta) { toast('Введіть ненульове число', 'error'); return; }
+    const delta = parseInt(val || '0', 10);
+    if (!delta) { toast('Введіть ненульове число', 'error'); return false; }
     const r = await api('/api/admin/adjust-points', 'POST', { user_id: uid, delta });
     if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
   });

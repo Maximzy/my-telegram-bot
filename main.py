@@ -237,6 +237,25 @@ if DB_TYPE == 'sqlite':
 else:
     logging.info("db_compat: skip run_migrations() — схема уже создана миграцией")
 
+def _ensure_reviews_id_column():
+    """PostgreSQL has no SQLite rowid; give reviews a stable integer id."""
+    try:
+        cols = [str(c).lower() for c in get_table_columns(conn, "reviews")]
+    except Exception as exc:
+        logging.warning(f"reviews schema check failed: {exc}")
+        return
+    if "id" in cols:
+        return
+    if DB_TYPE != "postgres":
+        return
+    try:
+        db_exec("ALTER TABLE reviews ADD COLUMN id SERIAL PRIMARY KEY")
+        logging.info("Added reviews.id for PostgreSQL")
+    except Exception as exc:
+        logging.warning(f"Could not add reviews.id: {exc}")
+
+_ensure_reviews_id_column()
+
 logging.info(f"База даних: {DB_PATH}")
 
 # --- ТОВАРИ ---
@@ -674,14 +693,103 @@ def _load_miniapp_html():
 
 _ALLOWED_ORIGINS = {"https://web.telegram.org", "https://t.me"}
 
+def _parse_int(value, default=None):
+    """Parse ints from JSON/query values without raising into the HTTP handler."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else default
+    try:
+        text = str(value).strip()
+        if not text:
+            return default
+        return int(text, 10)
+    except (TypeError, ValueError):
+        return default
+
+
+def _admin_lookup_user_id(query_raw: str) -> int:
+    """Resolve a Telegram ID or @username from every table that stores either."""
+    q = (query_raw or "").strip().lstrip("@")
+    if not q:
+        return 0
+    as_id = _parse_int(q, None)
+    if as_id:
+        return as_id
+    q_lower = q.lower()
+    lookups = (
+        "SELECT chat_id FROM orders WHERE LOWER(user)=? AND chat_id IS NOT NULL LIMIT 1",
+        "SELECT user_id FROM tickets WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
+        "SELECT user_id FROM pending_wheel_spins WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
+        "SELECT user_id FROM donations WHERE LOWER(username)=? AND user_id IS NOT NULL LIMIT 1",
+    )
+    for sql in lookups:
+        try:
+            row = db_query_one(sql, (q_lower,))
+        except Exception as exc:
+            logging.warning(f"admin user lookup failed ({sql}): {exc}")
+            continue
+        found = _parse_int(row[0], 0) if row else 0
+        if found:
+            return found
+    return 0
+
+
+def _admin_username_for_user(user_id: int):
+    lookups = (
+        "SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user!='' LIMIT 1",
+        "SELECT username FROM tickets WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+        "SELECT username FROM pending_wheel_spins WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+        "SELECT username FROM donations WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+    )
+    for sql in lookups:
+        try:
+            row = db_query_one(sql, (user_id,))
+        except Exception:
+            continue
+        if row and row[0]:
+            return str(row[0]).lstrip("@")
+    return None
+
+
+def _reviews_id_column() -> str:
+    try:
+        cols = [str(c).lower() for c in get_table_columns(conn, "reviews")]
+        if "id" in cols:
+            return "id"
+    except Exception:
+        pass
+    return "rowid"
+
+
 def _cors_origin(handler) -> str:
     origin = handler.headers.get("Origin", "")
     if not origin or origin == "null":
         return "null"
+    allowed = set(_ALLOWED_ORIGINS)
     own = _get_domain()
-    if own and origin in (f"https://{own}", f"http://{own}"):
-        return origin
-    if origin in _ALLOWED_ORIGINS:
+    if own:
+        allowed.add(f"https://{own}")
+        allowed.add(f"http://{own}")
+    webapp_url = os.environ.get("WEBAPP_URL", "").strip()
+    if webapp_url:
+        try:
+            parsed = urllib.parse.urlparse(webapp_url)
+            if parsed.scheme and parsed.netloc:
+                allowed.add(f"{parsed.scheme}://{parsed.netloc}")
+        except Exception:
+            pass
+    host = (handler.headers.get("Host") or "").strip()
+    if host:
+        allowed.add(f"https://{host}")
+        allowed.add(f"http://{host}")
+        host_name = host.split(":")[0]
+        if host_name and host_name != host:
+            allowed.add(f"https://{host_name}")
+            allowed.add(f"http://{host_name}")
+    if origin in allowed:
         return origin
     return "null"
 
@@ -973,12 +1081,15 @@ def deliver_wheel_prize(user_id, username, prize):
 
 class PolicyHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Admin-Token")
-        self.send_header("Vary", "Origin")
-        self.end_headers()
+        try:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Admin-Token")
+            self.send_header("Vary", "Origin")
+            self.end_headers()
+        except Exception as _ex:
+            logging.error(f"do_OPTIONS unhandled: {_ex}", exc_info=True)
 
     def do_GET(self):
         try:
@@ -995,10 +1106,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
         ip = _get_client_ip(self)
 
         if _ip_is_blocked(ip):
+            if path.startswith("/api/"):
+                _json_response(self, {"ok": False, "error": "Доступ заборонено."}, 403); return
             self.send_response(403); self.end_headers(); return
         _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg"}
         if path not in _STATIC_IMG_SET:
             if not _rl_allow(f"ip-get:{ip}", 200, 60):
+                if path.startswith("/api/"):
+                    _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте."}, 429); return
                 self.send_response(429); self.end_headers(); return
 
         if path == "/favicon.ico":
@@ -1099,12 +1214,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             query_raw = (params.get("query") or "").strip().lstrip("@")
             if not query_raw:
                 _json_response(self, {"ok": False, "error": "Введіть @тег або ID"}); return
-            target_id2 = 0
-            try: target_id2 = int(query_raw)
-            except: pass
-            if not target_id2:
-                row_u2 = db_query_one("SELECT DISTINCT chat_id FROM orders WHERE LOWER(user)=? AND chat_id IS NOT NULL LIMIT 1", (query_raw.lower(),))
-                if row_u2: target_id2 = row_u2[0]
+            target_id2 = _admin_lookup_user_id(query_raw)
             if not target_id2:
                 _json_response(self, {"ok": False, "error": "Користувача не знайдено в базі"}); return
             profile2 = db_query_one("SELECT first_seen, last_seen, consecutive_days FROM user_profile WHERE user_id=?", (target_id2,))
@@ -1114,8 +1224,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             cart2 = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (target_id2,))
             achievements2 = db_query("SELECT achievement_id FROM user_achievements WHERE user_id=?", (target_id2,))
             is_banned2 = bool(db_query_one("SELECT user_id FROM banned_users WHERE user_id=?", (target_id2,)))
-            urow2 = db_query_one("SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user!='' LIMIT 1", (target_id2,))
-            username2 = urow2[0] if urow2 else None
+            username2 = _admin_username_for_user(target_id2)
             def _si3(v):
                 try: return int(float(v or 0))
                 except: return 0
@@ -1368,7 +1477,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/reviews":
-            rows = db_query("SELECT rowid, user, text FROM reviews ORDER BY rowid DESC LIMIT 20")
+            id_col = _reviews_id_column()
+            rows = db_query(f"SELECT {id_col}, user, text FROM reviews ORDER BY {id_col} DESC LIMIT 20")
             reviews = [{"id": r[0], "user": r[1], "text": r[2]} for r in rows]
             _json_response(self, {"ok": True, "reviews": reviews}); return
 
@@ -1520,7 +1630,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            rows = db_query("SELECT rowid, user, text FROM reviews ORDER BY rowid DESC LIMIT 30")
+            id_col = _reviews_id_column()
+            rows = db_query(f"SELECT {id_col}, user, text FROM reviews ORDER BY {id_col} DESC LIMIT 30")
             reviews = [{"id": r[0], "user": r[1], "text": r[2]} for r in rows]
             _json_response(self, {"ok": True, "reviews": reviews}); return
 
@@ -1663,6 +1774,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "category": ticket[2], "status": ticket[3]
             }}); return
 
+        if path.startswith("/api/"):
+            _json_response(self, {"ok": False, "error": "Невідомий метод API"}, 404); return
         self.send_response(404); self.end_headers()
 
     def do_POST(self):
@@ -2285,7 +2398,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            target_id = int(data.get("user_id", 0))
+            target_id = _parse_int(data.get("user_id"), 0) or 0
             action = str(data.get("action", ""))
             if not target_id:
                 _json_response(self, {"ok": False, "error": "Невірний user_id"}); return
@@ -2352,10 +2465,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            review_id = int(data.get("review_id", 0))
+            review_id = _parse_int(data.get("review_id"), 0) or 0
             if not review_id:
                 _json_response(self, {"ok": False, "error": "Невірний ID"}); return
-            db_exec("DELETE FROM reviews WHERE rowid=?", (review_id,))
+            id_col = _reviews_id_column()
+            db_exec(f"DELETE FROM reviews WHERE {id_col}=?", (review_id,))
             _json_response(self, {"ok": True, "message": "Відгук видалено"}); return
 
         if path == "/api/admin/update-price":
@@ -2512,7 +2626,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            target_id = int(data.get("user_id", 0))
+            target_id = _parse_int(data.get("user_id"), 0) or 0
             ach_id = str(data.get("achievement_id", ""))
             if not target_id or ach_id not in ACHIEVEMENTS:
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
@@ -2526,7 +2640,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            target_id = int(data.get("user_id", 0))
+            target_id = _parse_int(data.get("user_id"), 0) or 0
             ach_id = str(data.get("achievement_id", ""))
             if not target_id or not ach_id:
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
@@ -2549,7 +2663,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            target_uid = int(data.get("user_id", 0))
+            target_uid = _parse_int(data.get("user_id"), 0) or 0
             action = str(data.get("action", "ban"))
             reason = str(data.get("reason", "Заблокований адміном"))
             if not target_uid:
@@ -2566,9 +2680,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            bonus_id = int(data.get("bonus_id", 0))
+            bonus_id = _parse_int(data.get("bonus_id"), 0) or 0
             if not bonus_id:
-                _json_response(self, {"ok": False, "error": "bonus_id required"}); return
+                _json_response(self, {"ok": False, "error": "bonus_id required"}, 400); return
+            existing_bonus = db_query_one("SELECT id FROM user_bonuses WHERE id=?", (bonus_id,))
+            if not existing_bonus:
+                _json_response(self, {"ok": False, "error": "Бонус не знайдено"}, 404); return
             db_exec("DELETE FROM user_bonuses WHERE id=?", (bonus_id,))
             _json_response(self, {"ok": True, "message": "Бонус видалено"}); return
 
@@ -2577,15 +2694,21 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            target_uid2 = int(data.get("user_id", 0))
-            delta2 = int(data.get("delta", 0))
+            target_uid2 = _parse_int(data.get("user_id"), 0) or 0
+            delta2 = _parse_int(data.get("delta"), None)
             if not target_uid2:
-                _json_response(self, {"ok": False, "error": "user_id required"}); return
+                _json_response(self, {"ok": False, "error": "user_id required"}, 400); return
+            if delta2 is None:
+                _json_response(self, {"ok": False, "error": "Невірне значення балів"}, 400); return
             db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,0)", (target_uid2,))
             cur_pts_row = db_query_one("SELECT points FROM user_points WHERE user_id=?", (target_uid2,))
-            cur_pts = cur_pts_row[0] if cur_pts_row else 0
+            cur_pts = _parse_int(cur_pts_row[0], 0) if cur_pts_row else 0
             new_pts_val = max(0, cur_pts + delta2)
+            applied_delta = new_pts_val - cur_pts
             db_exec("UPDATE user_points SET points=? WHERE user_id=?", (new_pts_val, target_uid2))
+            if applied_delta:
+                db_exec("INSERT INTO user_points_tx (user_id, delta, reason, created_at) VALUES (?,?,?,?)",
+                        (target_uid2, applied_delta, "Адмін змінив бали", created_at_now()))
             new_pts = get_points(target_uid2)
             _json_response(self, {"ok": True, "message": f"Баланс оновлено: {'+' if delta2>=0 else ''}{delta2} → {new_pts} балів", "new_points": new_pts}); return
         if path == "/api/admin/add-card":
@@ -2675,10 +2798,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             username_q = (data.get("username") or "").strip().lstrip("@")
             if not username_q:
                 _json_response(self, {"ok": False, "error": "Введіть нікнейм"}); return
-            row = db_query_one("SELECT DISTINCT chat_id FROM orders WHERE user=? AND chat_id IS NOT NULL LIMIT 1", (username_q,))
-            if not row:
+            found_uid = _admin_lookup_user_id(username_q)
+            if not found_uid:
                 _json_response(self, {"ok": False, "error": f"Користувача @{username_q} не знайдено в базі"}); return
-            _json_response(self, {"ok": True, "user_id": row[0], "username": username_q}); return
+            _json_response(self, {"ok": True, "user_id": found_uid, "username": username_q}); return
 
         if path == "/api/admin/broadcast":
             pwd = _admin_token_from_request(self)
@@ -2827,6 +2950,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 logging.error(f"FazerCards webhook error: {e}", exc_info=True)
             _json_response(self, {"status": "ok"}); return
 
+        if path.startswith("/api/"):
+            _json_response(self, {"ok": False, "error": "Невідомий метод API"}, 404); return
         self.send_response(404); self.end_headers()
 
     def log_message(self, format, *args):
@@ -4119,7 +4244,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text(f"📦 {o[2]}\n👤 {user_label(o[1], o[4])}\n🎮 ID: `{o[3]}`\n🆔 `{o[0]}`", reply_markup=btns)
             return
         if "Відгуки" in text:
-            revs = db_query("SELECT rowid, user, text FROM reviews ORDER BY rowid DESC LIMIT 15")
+            id_col = _reviews_id_column()
+            revs = db_query(f"SELECT {id_col}, user, text FROM reviews ORDER BY {id_col} DESC LIMIT 15")
             if not revs:
                 await update.message.reply_text("🌟 Відгуків немає."); return
             await update.message.reply_text(f"🌟 ОСТАННІ ВІДГУКИ ({len(revs)}):")
@@ -4594,7 +4720,10 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("delrev_"):
         if is_admin(q.from_user.id):
-            db_exec("DELETE FROM reviews WHERE rowid=?", (data[7:],))
+            review_id = _parse_int(data[7:], 0) or 0
+            if review_id:
+                id_col = _reviews_id_column()
+                db_exec(f"DELETE FROM reviews WHERE {id_col}=?", (review_id,))
             await q.edit_message_text("🗑 Відгук видалено.")
         return
 
