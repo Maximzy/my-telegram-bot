@@ -24,6 +24,7 @@ html{background:#070711}
 body{background:var(--bg);color:var(--text);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden;min-height:100vh;padding-bottom:74px;padding-top:50px}
 a{color:var(--acc);text-decoration:none}
 input,textarea,select{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:11px 14px;font-size:14px;width:100%;outline:none;transition:border .2s;font-family:inherit}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;min-width:18px;padding:0;flex-shrink:0;accent-color:var(--acc);box-shadow:none}
 input:focus,textarea:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,45,120,.12)}
 select option{background:#15152a}
 button{cursor:pointer;border:none;border-radius:12px;font-size:14px;font-weight:700;padding:11px 20px;transition:opacity .15s,background .15s,transform .12s;font-family:inherit}
@@ -590,6 +591,12 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
+        <div id="payPointsBox" style="display:none;margin-top:10px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+            <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span>Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
+          </label>
+          <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+        </div>
       </div>
       <div class="card">
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
@@ -791,6 +798,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title" style="margin:0">🛒 Кошик (збережені паки)</div>
         <button class="btn-ghost btn btn-sm" onclick="loadCart()">↻</button>
       </div>
+      <div id="cartProgress" style="display:none;margin-bottom:10px"></div>
       <div id="cartList"><div class="empty"><div class="spinner"></div></div></div>
     </div>
   </div>
@@ -837,7 +845,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       </div>
       <div class="card mt-12" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як це працює?</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. Коли він зробить покупку — ти отримаєш знижку 1% на наступне замовлення!</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. Знижка 1% нараховується лише після того, як друг оплатить і замовлення буде виконано. Просте запрошення винагороду не дає.</div>
       </div>
     </div>
 
@@ -1037,6 +1045,19 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <span id="pBadgeName" style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px;align-self:center"></span>
     </div>
 
+    <div class="card" id="checkinCard" style="margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div>
+          <div style="font-size:13px;font-weight:700">🔥 Стрік заходів</div>
+          <div id="checkinText" style="font-size:12px;color:var(--muted);margin-top:3px">Заходь щодня й отримуй бонус</div>
+        </div>
+        <button class="btn btn-sm" id="checkinBtn" onclick="doCheckin()">Відмітитись</button>
+      </div>
+      <div style="height:8px;background:var(--card2);border-radius:8px;margin-top:10px;overflow:hidden">
+        <div id="checkinBar" style="height:100%;width:0;background:linear-gradient(90deg,var(--acc),#ffd166)"></div>
+      </div>
+    </div>
+
     <div class="stats-grid">
       <div class="stat-box"><div class="stat-val" id="pSpent">0</div><div class="stat-lbl">💰 грн витрачено</div></div>
       <div class="stat-box"><div class="stat-val" id="pOrds">0</div><div class="stat-lbl">📦 замовлень</div></div>
@@ -1086,6 +1107,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="sub-tab" data-atab="aachiev">🏅 Досягнення</div>
         <div class="sub-tab" data-atab="afind">🔍 Знайти</div>
         <div class="sub-tab" data-atab="abroadcast">📢 Розсилка</div>
+        <div class="sub-tab" data-atab="agrowth">🚀 Ріст</div>
         <div class="sub-tab" data-atab="awheel">🎰 Колесо</div>
         <div class="sub-tab" data-atab="acart">🛒 Кошики</div>
         <div class="sub-tab" data-atab="atickets">🎫 Тікети</div>
@@ -1238,6 +1260,31 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         </div>
         <div id="aPricesList" style="margin-top:8px;max-height:280px;overflow-y:auto"></div>
         <div class="divider"></div>
+        <div class="section-title">💵 Автоціни UC за курсом USD/UAH</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Курс береться з публічного API Monobank і не пов’язаний із перевіркою оплат. Якщо автоціни увімкнені, магазин показує розраховану ціну з націнкою, щоб не продавати в мінус.</div>
+        <div class="promo-form">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="apEnabled"> <span>Увімкнути автоціни</span>
+          </label>
+          <div id="apRateHint" style="font-size:12px;color:var(--muted)"></div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="apUseManual"> <span>Ручний курс замість live</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Ручний курс USD/UAH</label>
+          <input type="number" id="apManualRate" placeholder="Ручний курс USD/UAH" step="0.01" min="1">
+          <label style="font-size:12px;color:var(--muted)">Крок округлення</label>
+          <select id="apRoundStep">
+            <option value="1">Округлення вгору до 1 грн</option>
+            <option value="5" selected>Округлення вгору до 5 грн</option>
+            <option value="10">Округлення вгору до 10 грн</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted)">Базова націнка %</label>
+          <input type="number" id="apDefaultMarkup" placeholder="Базова націнка %" min="0" step="0.1">
+          <button class="btn-ghost btn" onclick="refreshAutoPricing(true)">↻ Оновити курс</button>
+          <div id="apPackList" style="max-height:320px;overflow-y:auto;margin-top:8px"></div>
+          <button class="btn" onclick="saveAutoPricing()">💾 Зберегти автоціни</button>
+        </div>
+        <div class="divider"></div>
         <div class="section-title">Змінити ціну</div>
         <div class="promo-form">
           <select id="pricePackSel"><option value="">— Оберіть пак —</option></select>
@@ -1337,6 +1384,65 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title">📢 Розсилка всім користувачам</div>
         <textarea id="bcastMsg" rows="4" placeholder="Текст повідомлення..." style="resize:none"></textarea>
         <button class="btn mt-8" onclick="doBroadcast()">📢 Надіслати всім</button>
+
+        <div class="divider"></div>
+        <div class="section-title">🚀 Пуш: Royal Pass / івенти / акції</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Готові сезонні тексти можна змінити перед відправкою. Спочатку надішліть тест собі.</div>
+        <div id="pushPresetRow" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
+        <textarea id="pushMsg" rows="6" placeholder="Текст пуша..." style="resize:vertical"></textarea>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;margin:8px 0;line-height:1.4">
+          <input type="checkbox" id="pushShopBtn" checked> <span>Додати кнопку «🌸 Відкрити магазин UC»</span>
+        </label>
+        <div id="pushAudience" style="font-size:13px;margin-bottom:8px">Аудиторія: <b id="pushAudienceCount">—</b> унікальних користувачів</div>
+        <div id="pushStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+        <button class="btn-ghost btn" onclick="sendPushTest()">Надіслати тест собі</button>
+        <button class="btn mt-8" onclick="sendPushAll()">Розіслати всім</button>
+        <div class="section-title">Останні пуші</div>
+        <div id="pushHistory"><div class="empty">Поки немає історії</div></div>
+      </div>
+
+      <!-- Growth settings -->
+      <div class="atab" id="atab-agrowth" style="display:none">
+        <div class="section-title">🚀 Налаштування росту</div>
+        <div class="promo-form">
+          <label style="font-size:12px;color:var(--muted)">Поріг кошика для бонусу (грн)</label>
+          <input type="number" id="gCartThreshold" min="1">
+          <label style="font-size:12px;color:var(--muted)">Бонус балів за поріг</label>
+          <input type="number" id="gCartBonus" min="0">
+          <label style="font-size:12px;color:var(--muted)">Макс. знижка балами (% від замовлення)</label>
+          <input type="number" id="gPointsCap" min="0" max="50">
+          <label style="font-size:12px;color:var(--muted)">Скільки балів = 1 грн</label>
+          <input type="number" id="gPointsRate" min="1">
+          <label style="font-size:12px;color:var(--muted)">Ціль стріку заходів (днів)</label>
+          <input type="number" id="gCheckinGoal" min="2" max="30">
+          <label style="font-size:12px;color:var(--muted)">Знижка за стрік (%)</label>
+          <input type="number" id="gCheckinPct" min="1" max="20">
+          <label style="font-size:12px;color:var(--muted)">Мін. сума замовлення для стрік-знижки (грн)</label>
+          <input type="number" id="gCheckinMin" min="1">
+          <label style="font-size:12px;color:var(--muted)">Нагадування про кошик через (хв, 30–60+)</label>
+          <input type="number" id="gCartDelay" min="30" max="180">
+          <label style="font-size:12px;color:var(--muted)">Пауза між нагадуваннями (год)</label>
+          <input type="number" id="gCartCooldown" min="6">
+          <div class="divider"></div>
+          <div class="section-title">⏳ Авто-повідомлення про затримку замовлення</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gDelayEnabled"> <span>Надсилати заспокійливе повідомлення, якщо замовлення довго очікує</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Затримка перед повідомленням (хв, 1–120)</label>
+          <input type="number" id="gDelayMin" min="1" max="120">
+          <label style="font-size:12px;color:var(--muted)">Текст повідомлення. Можна використати {order_id}</label>
+          <textarea id="gDelayText" rows="4" style="resize:vertical"></textarea>
+          <div class="divider"></div>
+          <div class="section-title">🌸 Нагадування про відгук після замовлення</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="gReviewEnabled"> <span>Нагадувати залишити відгук після виконання замовлення</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Інтервал між нагадуваннями (хв)</label>
+          <input type="number" id="gReviewInterval" min="5" max="180">
+          <label style="font-size:12px;color:var(--muted)">Максимум нагадувань</label>
+          <input type="number" id="gReviewMax" min="1" max="5">
+          <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
+        </div>
       </div>
 
       <!-- Wheel approvals -->
@@ -1878,7 +1984,7 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
     else if (tab === 'astats') loadAStats();
     else if (tab === 'aadmins') loadAdmins();
     else if (tab === 'apromos') loadAPromos();
-    else if (tab === 'aprices') loadAPrices();
+    else if (tab === 'aprices') { loadAPrices(); loadAutoPricing(); }
     else if (tab === 'apointsprices') loadAPointsPrices();
     else if (tab === 'acards') loadACards();
     else if (tab === 'atgprices') loadATgPrices();
@@ -1888,6 +1994,8 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
     else if (tab === 'apolicy') loadAPolicy();
     else if (tab === 'asales') loadASales();
     else if (tab === 'acart') loadAdminCarts();
+    else if (tab === 'abroadcast') loadPushPanel();
+    else if (tab === 'agrowth') loadGrowthSettings();
   });
 });
 
@@ -2238,6 +2346,7 @@ function goToPaymentDirect() {
   document.getElementById('shopId').style.display = 'none';
   document.getElementById('shopMix').style.display = 'none';
   loadPayCards();
+  preparePayPoints();
   showWithAnim(document.getElementById('shopPay'));
 }
 
@@ -2315,6 +2424,7 @@ async function submitOrder() {
   const payload = { user_id: uid, username: uname, pack: submitPack,
     player_id: gid, player_nick: gnick, amount: submitAmount, flash_order: isFlash,
     payment_bank: _bankName };
+  if (document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
   if (mixFinalPack) payload.mix_packs = [curPack, ...mixExtra];
   const r = await api('/api/submit-order', 'POST', payload);
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
@@ -2620,6 +2730,7 @@ async function loadCart() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/cart?user_id=${uid}`);
   const items = r.items || [];
+  renderCartProgress(r.progress);
   if (!items.length) {
     el.innerHTML = '<div class="empty">🛒 Кошик порожній<br><span style="font-size:11px;color:var(--muted)">Зберігай паки кнопкою «В кошик» у магазині</span></div>';
     return;
@@ -3111,6 +3222,7 @@ async function loadProfile() {
       } else {
         document.getElementById('pBadgeRow').style.display = 'none';
       }
+      renderCheckin(r.checkin);
     }
     loadAchievements();
   } catch (e) {}
@@ -3234,6 +3346,11 @@ async function loadAOrders() {
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
+      </div>` : ''}
+      ${o.chat_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="toggleAdminMsgComposer('ord-${esc(o.id)}')">💬 Написати клієнту</button>
+      <div id="adminMsg-ord-${esc(o.id)}" style="display:none;margin-top:8px">
+        <textarea id="adminMsgText-ord-${esc(o.id)}" rows="3" placeholder="Текст для клієнта..." style="resize:vertical"></textarea>
+        <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${Number(o.chat_id)}, '${esc(o.id)}', 'ord-${esc(o.id)}')">📨 Надіслати</button>
       </div>` : ''}
     </div>`).join('');
 }
@@ -3642,6 +3759,270 @@ async function doFind() {
   const orders = r.orders || [r.order];
   const header = orders.length > 1 ? `<div class="section-title" style="margin-bottom:8px">🔎 Знайдено: ${orders.length}</div>` : '';
   el.innerHTML = header + orders.map(orderCard).join('');
+}
+
+let _pushPresets = [];
+let _pushPollTimer = null;
+let _payPointsSpend = 0;
+let _growthSettings = null;
+
+function renderCartProgress(progress) {
+  const box = document.getElementById('cartProgress');
+  if (!box) return;
+  if (!progress) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  box.innerHTML = `<div class="card" style="margin-bottom:0">
+    <div style="font-size:12px;font-weight:700;margin-bottom:6px">🎁 Бонус за суму кошика</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(progress.text || '')}</div>
+    <div style="height:8px;background:var(--card2);border-radius:8px;overflow:hidden">
+      <div style="height:100%;width:${Math.max(0, Math.min(100, progress.percent || 0))}%;background:linear-gradient(90deg,var(--acc),#ffd166)"></div>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">${progress.cart_total || 0} / ${progress.threshold || 0} грн</div>
+  </div>`;
+}
+
+function renderCheckin(info) {
+  if (!info) return;
+  const text = document.getElementById('checkinText');
+  const bar = document.getElementById('checkinBar');
+  const btn = document.getElementById('checkinBtn');
+  if (text) text.textContent = `${info.progress_text || ('Стрік: ' + (info.streak || 0))}. Бонус ${info.bonus_pct || 3}% від ${info.min_order || 100} грн.`;
+  const goal = info.goal || 7;
+  const pct = Math.min(100, Math.round(((info.streak || 0) / goal) * 100));
+  if (bar) bar.style.width = pct + '%';
+  if (btn) {
+    btn.disabled = !!info.checked_today;
+    btn.textContent = info.checked_today ? 'Сьогодні вже є' : 'Відмітитись';
+  }
+}
+
+async function doCheckin() {
+  if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const r = await api('/api/checkin', 'POST', { user_id: uid });
+  if (r.ok) {
+    renderCheckin(r);
+    toast(r.awarded ? `🔥 Знижка ${r.awarded.pct}% уже в бонусах!` : (r.message || 'Відмітку зараховано'), 'success');
+  } else toast(r.error || 'Помилка', 'error');
+}
+
+async function preparePayPoints() {
+  const box = document.getElementById('payPointsBox');
+  const chk = document.getElementById('payUsePoints');
+  if (!box || !chk) return;
+  chk.checked = false;
+  _payPointsSpend = 0;
+  const settingsR = await api('/api/growth-settings');
+  _growthSettings = settingsR.settings || {};
+  const cap = document.getElementById('payPointsCap');
+  if (cap) cap.textContent = String(_growthSettings.points_discount_cap_pct ?? 15);
+  const ptsR = uid ? await api('/api/points?user_id=' + uid) : { points: 0 };
+  const pts = ptsR.points || 0;
+  if (pts > 0) {
+    box.style.display = '';
+    document.getElementById('payPointsHint').textContent = `На балансі ${pts} балів. Курс: ${_growthSettings.points_per_uah || 10} балів = 1 грн.`;
+  } else {
+    box.style.display = 'none';
+  }
+}
+
+async function refreshPayPoints() {
+  const chk = document.getElementById('payUsePoints');
+  if (!chk || !chk.checked) { _payPointsSpend = 0; return; }
+  const amount = mixFinalPack ? mixFinalAmount : (() => {
+    const base = prices[curPack] || 0;
+    const pct = getPackDiscount(curPack, userBonuses);
+    return pct > 0 ? discountedPrice(base, pct) : base;
+  })();
+  const ptsR = await api('/api/points?user_id=' + uid);
+  const quote = await api('/api/points-quote', 'POST', { user_id: uid, amount, points_to_spend: ptsR.points || 0 });
+  _payPointsSpend = quote.points_used || 0;
+  const hint = document.getElementById('payPointsHint');
+  if (hint && quote.ok !== false) {
+    hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${quote.final_price || amount} грн. Ліміт ${quote.cap_pct || 15}%.`;
+  }
+}
+
+async function loadPushPanel() {
+  const presetsR = await api('/api/admin/push/presets');
+  _pushPresets = presetsR.presets || [];
+  const row = document.getElementById('pushPresetRow');
+  if (row) {
+    row.innerHTML = _pushPresets.map(p => `<button class="btn-ghost btn btn-sm" onclick="applyPushPreset('${esc(p.id)}')">${esc(p.title)}</button>`).join('');
+  }
+  const aud = await api('/api/admin/push/audience');
+  const countEl = document.getElementById('pushAudienceCount');
+  if (countEl) countEl.textContent = aud.ok ? String(aud.count ?? 0) : '—';
+  await refreshPushHistory();
+}
+
+function applyPushPreset(id) {
+  const preset = _pushPresets.find(p => p.id === id);
+  const area = document.getElementById('pushMsg');
+  if (preset && area) area.value = preset.message || '';
+}
+
+async function refreshPushHistory() {
+  const r = await api('/api/admin/push/history');
+  const hist = r.history || [];
+  const status = r.status || {};
+  const st = document.getElementById('pushStatus');
+  if (st) {
+    if (status.running) st.textContent = `Йде розсилка: ${status.sent || 0}/${status.total || 0}, блок ${status.blocked || 0}, помилки ${status.failed || 0}`;
+    else if (status.latest) st.textContent = `Остання: надіслано ${status.latest.sent}, блок ${status.latest.blocked}, помилки ${status.latest.failed}`;
+    else st.textContent = '';
+  }
+  const el = document.getElementById('pushHistory');
+  if (!el) return;
+  if (!hist.length) { el.innerHTML = '<div class="empty">Поки немає історії</div>'; return; }
+  el.innerHTML = hist.map(h => `<div class="card" style="margin-bottom:6px;padding:10px 12px">
+    <div style="font-size:12px;font-weight:700">${esc(h.preset || 'custom')} · ${esc(h.status || '')}</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:3px">${esc((h.created_at || ''))} · всього ${h.total} · ок ${h.sent} · блок ${h.blocked} · збої ${h.failed}</div>
+    <div style="font-size:12px;margin-top:4px">${esc((h.message || '').slice(0, 90))}${(h.message || '').length > 90 ? '…' : ''}</div>
+  </div>`).join('');
+  if (status.running && !_pushPollTimer) {
+    _pushPollTimer = setInterval(async () => {
+      const s = await api('/api/admin/push/history');
+      if (!s.status || !s.status.running) {
+        clearInterval(_pushPollTimer); _pushPollTimer = null;
+        refreshPushHistory();
+      } else {
+        const st2 = document.getElementById('pushStatus');
+        if (st2) st2.textContent = `Йде розсилка: ${s.status.sent || 0}/${s.status.total || 0}, блок ${s.status.blocked || 0}, помилки ${s.status.failed || 0}`;
+      }
+    }, 1500);
+  }
+}
+
+async function sendPushTest() {
+  const msg = (document.getElementById('pushMsg').value || '').trim();
+  if (!msg) { toast('Повідомлення порожнє', 'error'); return; }
+  const r = await api('/api/admin/push/test', 'POST', {
+    message: msg,
+    attach_shop_button: !!document.getElementById('pushShopBtn').checked,
+  });
+  if (r.ok) toast(r.message || 'Тест надіслано', 'success');
+  else toast(r.error || 'Помилка', 'error');
+}
+
+function sendPushAll() {
+  const msg = (document.getElementById('pushMsg').value || '').trim();
+  if (!msg) { toast('Повідомлення порожнє', 'error'); return; }
+  const count = document.getElementById('pushAudienceCount')?.textContent || '?';
+  showConfirmModal(`Розіслати пуш ${count} користувачам? Перевірте текст і історію, щоб не зробити подвійну відправку.`, async () => {
+    const r = await api('/api/admin/push/send', 'POST', {
+      message: msg,
+      attach_shop_button: !!document.getElementById('pushShopBtn').checked,
+      confirm: true,
+      preset: 'custom',
+    });
+    if (r.ok) { toast(r.message || 'Розсилку запущено', 'success'); refreshPushHistory(); }
+    else toast(r.error || 'Помилка', 'error');
+  });
+}
+
+async function loadAutoPricing() {
+  const r = await api('/api/admin/auto-pricing');
+  if (!r.ok) return;
+  document.getElementById('apEnabled').checked = !!r.enabled;
+  document.getElementById('apUseManual').checked = !!r.use_manual_rate;
+  document.getElementById('apManualRate').value = r.manual_rate || '';
+  document.getElementById('apRoundStep').value = String(r.round_step || 5);
+  document.getElementById('apDefaultMarkup').value = r.default_markup_pct ?? 18;
+  const srcMap = { monobank: 'Monobank', cache: 'кеш', manual: 'ручний', cache_fallback: 'кеш після помилки', manual_fallback: 'ручний запасний' };
+  const src = srcMap[r.rate_source] || r.rate_source || 'немає';
+  document.getElementById('apRateHint').textContent = r.rate ? `Поточний курс: ${r.rate} грн за 1 USD (${src})` : 'Курс поки недоступний — задайте ручний.';
+  const list = document.getElementById('apPackList');
+  list.innerHTML = (r.packs || []).map((p, idx) => {
+    const calc = p.calc || {};
+    const profit = calc.profit_uah;
+    const profitColor = calc.below_cost ? 'var(--err)' : 'var(--success)';
+    return `<div class="card" style="margin-bottom:6px;padding:9px 12px" data-pack="${esc(p.pack)}">
+      <div style="font-size:11px;font-weight:700">${esc(p.pack)}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+        <label style="font-size:10px;color:var(--muted)">Собівартість USD<input type="number" step="0.01" min="0.01" data-f="usd" value="${p.usd_cost ?? ''}" placeholder="USD"></label>
+        <label style="font-size:10px;color:var(--muted)">Націнка %<input type="number" step="0.1" data-f="pct" value="${p.markup_pct ?? ''}" placeholder="%"></label>
+        <label style="font-size:10px;color:var(--muted)">Націнка грн<input type="number" step="1" data-f="uah" value="${p.markup_uah ?? 0}" placeholder="грн"></label>
+        <label style="font-size:10px;color:var(--muted)">Регіон<input type="text" data-f="region" value="${esc(p.region || 'UA')}" placeholder="UA"></label>
+      </div>
+      <div style="font-size:11px;margin-top:6px;color:${profitColor}">
+        ${calc.price ? `Ціна ${calc.price} грн · собівартість ${calc.cost_uah} грн · прибуток ${profit} грн (${calc.margin_pct}%)` : 'Немає розрахунку'}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function refreshAutoPricing(force) {
+  if (force) {
+    await api('/api/admin/auto-pricing', 'POST', { refresh_rate: true });
+  }
+  loadAutoPricing();
+}
+
+async function saveAutoPricing() {
+  const packs = [...document.querySelectorAll('#apPackList [data-pack]')].map(card => ({
+    pack: card.getAttribute('data-pack'),
+    usd_cost: parseFloat(card.querySelector('[data-f="usd"]').value),
+    markup_pct: parseFloat(card.querySelector('[data-f="pct"]').value || '0'),
+    markup_uah: parseFloat(card.querySelector('[data-f="uah"]').value || '0'),
+    region: card.querySelector('[data-f="region"]').value || 'UA',
+  }));
+  const r = await api('/api/admin/auto-pricing', 'POST', {
+    enabled: document.getElementById('apEnabled').checked,
+    use_manual_rate: document.getElementById('apUseManual').checked,
+    manual_rate: parseFloat(document.getElementById('apManualRate').value || '0') || null,
+    round_step: parseInt(document.getElementById('apRoundStep').value, 10),
+    default_markup_pct: parseFloat(document.getElementById('apDefaultMarkup').value || '18'),
+    packs,
+  });
+  if (r.ok) { toast('Автоціни збережено', 'success'); loadAutoPricing(); loadAPrices(); api('/api/prices').then(pr => { if (pr.ok) prices = pr.prices; }); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function loadGrowthSettings() {
+  const r = await api('/api/admin/growth-settings');
+  const s = r.settings || {};
+  const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
+  set('gCartThreshold', s.cart_upsell_threshold);
+  set('gCartBonus', s.cart_upsell_bonus_points);
+  set('gPointsCap', s.points_discount_cap_pct);
+  set('gPointsRate', s.points_per_uah);
+  set('gCheckinGoal', s.checkin_goal_days);
+  set('gCheckinPct', s.checkin_bonus_pct);
+  set('gCheckinMin', s.checkin_min_order);
+  set('gCartDelay', s.abandoned_cart_delay_min);
+  set('gCartCooldown', s.abandoned_cart_cooldown_hours);
+  const delayEnabled = document.getElementById('gDelayEnabled');
+  if (delayEnabled) delayEnabled.checked = !!Number(s.order_delay_notice_enabled);
+  set('gDelayMin', s.order_delay_notice_min);
+  const delayText = document.getElementById('gDelayText');
+  if (delayText) delayText.value = s.order_delay_notice_text || '';
+  const reviewEnabled = document.getElementById('gReviewEnabled');
+  if (reviewEnabled) reviewEnabled.checked = !!Number(s.review_reminder_enabled);
+  set('gReviewInterval', s.review_reminder_interval_min);
+  set('gReviewMax', s.review_reminder_max_count);
+}
+
+async function saveGrowthSettings() {
+  const num = id => parseInt(document.getElementById(id).value, 10);
+  const r = await api('/api/admin/growth-settings', 'POST', {
+    cart_upsell_threshold: num('gCartThreshold'),
+    cart_upsell_bonus_points: num('gCartBonus'),
+    points_discount_cap_pct: num('gPointsCap'),
+    points_per_uah: num('gPointsRate'),
+    checkin_goal_days: num('gCheckinGoal'),
+    checkin_bonus_pct: num('gCheckinPct'),
+    checkin_min_order: num('gCheckinMin'),
+    abandoned_cart_delay_min: num('gCartDelay'),
+    abandoned_cart_cooldown_hours: num('gCartCooldown'),
+    order_delay_notice_enabled: !!document.getElementById('gDelayEnabled')?.checked,
+    order_delay_notice_min: num('gDelayMin'),
+    order_delay_notice_text: (document.getElementById('gDelayText')?.value || '').trim(),
+    review_reminder_enabled: !!document.getElementById('gReviewEnabled')?.checked,
+    review_reminder_interval_min: num('gReviewInterval'),
+    review_reminder_max_count: num('gReviewMax'),
+  });
+  if (r.ok) toast('Налаштування росту збережено', 'success');
+  else toast(r.error || 'Помилка', 'error');
 }
 
 function doBroadcast() {
@@ -4059,6 +4440,27 @@ async function submitRating() {
   ratingForTicketId = null;
 }
 
+function toggleAdminMsgComposer(key) {
+  const box = document.getElementById('adminMsg-' + key);
+  if (!box) return;
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+}
+
+async function sendAdminCustomerMessage(userId, orderId, key) {
+  const input = document.getElementById('adminMsgText-' + key);
+  const text = (input?.value || '').trim();
+  if (!userId) { toast('Немає Telegram ID клієнта', 'error'); return; }
+  if (!text) { toast('Текст повідомлення порожній', 'error'); return; }
+  const body = { user_id: userId, text };
+  if (orderId) body.order_id = orderId;
+  const r = await api('/api/admin/message-user', 'POST', body);
+  if (r.ok) {
+    toast('Повідомлення надіслано клієнту', 'success');
+    if (input) input.value = '';
+    toggleAdminMsgComposer(key);
+  } else toast(r.error || 'Помилка', 'error');
+}
+
 // ─── USER FULL PROFILE (ADMIN) ───────────────────────────────────────────────
 async function loadUserFull() {
   const q = (document.getElementById('userFullQ').value || '').trim();
@@ -4082,6 +4484,11 @@ async function loadUserFull() {
           ? `<button class="btn-ghost btn btn-sm" style="color:#6de06d;border-color:#6de06d" onclick="adminBanUser(${r.user_id},'unban')">✅ Розблокувати</button>`
           : `<button class="btn-ghost btn btn-sm" style="color:#e55;border-color:#e55" onclick="adminBanUser(${r.user_id},'ban')">🚫 Заблокувати</button>`}
         <button class="btn-ghost btn btn-sm" onclick="adminAdjPoints(${r.user_id})">🪙 Змінити бали</button>
+        <button class="btn-ghost btn btn-sm" onclick="toggleAdminMsgComposer('user-${r.user_id}')">💬 Написати клієнту</button>
+      </div>
+      <div id="adminMsg-user-${r.user_id}" style="display:none;margin-top:10px">
+        <textarea id="adminMsgText-user-${r.user_id}" rows="3" placeholder="Текст для клієнта без @username..." style="resize:vertical"></textarea>
+        <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${r.user_id}, '', 'user-${r.user_id}')">📨 Надіслати</button>
       </div>
     </div>
     ${orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${orders.length}):</div>

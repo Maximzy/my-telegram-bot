@@ -1,0 +1,1774 @@
+"""Zero-cost growth and pricing helpers.
+
+This module is intentionally independent of payment_service.py, Monobank
+payment verification, and FazerCards. Currency rates use the public
+read-only Monobank endpoint https://api.monobank.ua/bank/currency.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+
+MONOBANK_CURRENCY_URL = "https://api.monobank.ua/bank/currency"
+USD_ISO = 840
+UAH_ISO = 980
+RATE_CACHE_SECONDS = 3600
+DEFAULT_ORDER_DELAY_NOTICE = (
+    "⏳ Твоє замовлення #{order_id} вже прийнято! Адмін зараз трохи зайнятий або може спати, "
+    "тому видача займе трохи більше часу. Не хвилюйся — усе обов'язково виконаємо найближчим часом 🌸"
+)
+WAITING_ADMIN_STATUSES = ("pending",)
+
+PUSH_PRESETS = [
+    {
+        "id": "royal_pass",
+        "title": "Новий Royal Pass",
+        "message": (
+            "👑 Новий Royal Pass уже в PUBG Mobile!\n\n"
+            "Встигни забрати сезонні нагороди — UC можна швидко купити в магазині Nezuko.\n"
+            "Натисни кнопку нижче й обери потрібний пак 🌸"
+        ),
+    },
+    {
+        "id": "pubg_event",
+        "title": "Новий івент / скіни PUBG",
+        "message": (
+            "🎮 Новий івент і свіжі скіни в PUBG Mobile!\n\n"
+            "Поповни UC за пару хвилин і встигни на обмежені нагороди.\n"
+            "Магазин Nezuko уже відкритий 🌸"
+        ),
+    },
+    {
+        "id": "uc_sale",
+        "title": "Акція / бонуси на UC",
+        "message": (
+            "🔥 Акція на UC!\n\n"
+            "Зараз вигідний момент поповнити рахунок — бонуси та швидка видача в магазині Nezuko.\n"
+            "Відкрий Mini App і обери пак 🌸"
+        ),
+    },
+    {
+        "id": "tg_stars",
+        "title": "Telegram Stars / Premium",
+        "message": (
+            "⭐ Telegram Stars і Premium уже в магазині Nezuko!\n\n"
+            "Поповнюй зірки або оформлюй Premium швидко й зручно в Mini App.\n"
+            "Натисни кнопку нижче 🌸"
+        ),
+    },
+    {
+        "id": "custom",
+        "title": "Свій текст",
+        "message": "",
+    },
+]
+
+AUDIENCE_SOURCES = (
+    ("user_profile", "user_id"),
+    ("orders", "chat_id"),
+    ("tickets", "user_id"),
+    ("tickets", "chat_id"),
+    ("pending_wheel_spins", "user_id"),
+    ("referrals", "referrer_id"),
+    ("referrals", "referred_id"),
+    ("user_bonuses", "user_id"),
+    ("user_achievements", "user_id"),
+    ("user_points", "user_id"),
+    ("cart", "user_id"),
+    ("donations", "user_id"),
+    ("notifications", "user_id"),
+    ("wheel_data", "user_id"),
+)
+
+_ctx = {}
+_rate_lock = threading.Lock()
+_rate_mem = {"rate": None, "fetched_at": 0.0, "source": ""}
+_broadcast_lock = threading.Lock()
+_broadcast_state = {
+    "running": False,
+    "id": None,
+    "total": 0,
+    "sent": 0,
+    "blocked": 0,
+    "failed": 0,
+    "status": "idle",
+}
+_jobs_started = False
+_jobs_lock = threading.Lock()
+_admin_msg_awaiting = {}
+
+
+def configure(**kwargs):
+    _ctx.update(kwargs)
+
+
+def _db_query(sql, params=()):
+    return _ctx["db_query"](sql, params)
+
+
+def _db_query_one(sql, params=()):
+    return _ctx["db_query_one"](sql, params)
+
+
+def _db_exec(sql, params=()):
+    return _ctx["db_exec"](sql, params)
+
+
+def _get_setting(key, default=""):
+    return _ctx["get_setting"](key, default)
+
+
+def _set_setting(key, value):
+    return _ctx["set_setting"](key, str(value))
+
+
+def _now():
+    fn = _ctx.get("created_at_now")
+    if fn:
+        return fn()
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _today():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _owner_id():
+    return int(_ctx.get("owner_id") or 0)
+
+
+def _miniapp_url():
+    fn = _ctx.get("get_miniapp_url")
+    return (fn() if fn else "") or ""
+
+
+def _is_banned(uid):
+    fn = _ctx.get("is_banned")
+    if fn:
+        return bool(fn(uid))
+    row = _db_query_one("SELECT user_id FROM banned_users WHERE user_id=?", (uid,))
+    return bool(row)
+
+
+def _add_points(uid, delta, reason=""):
+    fn = _ctx.get("add_points")
+    if fn:
+        fn(uid, delta, reason)
+
+
+def _send_plain(chat_id, text):
+    sender = _ctx.get("telegram_sender")
+    if sender:
+        sender(chat_id, text, None)
+        return
+    fn = _ctx.get("send_tg_message")
+    if fn:
+        fn(chat_id, text)
+
+
+def _parse_float(value, default=None):
+    try:
+        if value is None or value == "":
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_int(value, default=None):
+    try:
+        if value is None or value == "":
+            return default
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _table_columns(table):
+    getter = _ctx.get("get_table_columns")
+    conn = _ctx.get("conn")
+    if getter and conn is not None:
+        try:
+            return [str(c).lower() for c in getter(conn, table)]
+        except Exception:
+            return []
+    return []
+
+
+def _ensure_column(table, column, decl):
+    cols = _table_columns(table)
+    if cols and column.lower() not in cols:
+        try:
+            _db_exec(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        except Exception as exc:
+            logging.warning(f"growth schema: could not add {table}.{column}: {exc}")
+
+
+def ensure_schema():
+    statements = [
+        """CREATE TABLE IF NOT EXISTS push_broadcasts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            preset TEXT,
+            message TEXT,
+            attach_shop_button INTEGER DEFAULT 0,
+            total INTEGER DEFAULT 0,
+            sent INTEGER DEFAULT 0,
+            blocked INTEGER DEFAULT 0,
+            failed INTEGER DEFAULT 0,
+            status TEXT,
+            created_at TEXT,
+            finished_at TEXT,
+            admin_id INTEGER
+        )""",
+        """CREATE TABLE IF NOT EXISTS pack_usd_costs (
+            pack_name TEXT PRIMARY KEY,
+            usd_cost REAL,
+            markup_pct REAL DEFAULT 0,
+            markup_uah REAL DEFAULT 0,
+            region TEXT DEFAULT 'UA'
+        )""",
+        """CREATE TABLE IF NOT EXISTS cart_reminders (
+            user_id INTEGER PRIMARY KEY,
+            last_reminded_at TEXT,
+            last_cart_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS checkin_streaks (
+            user_id INTEGER PRIMARY KEY,
+            streak INTEGER DEFAULT 0,
+            last_checkin_date TEXT,
+            last_reward_at TEXT,
+            last_reward_streak INTEGER DEFAULT 0
+        )""",
+        """CREATE TABLE IF NOT EXISTS referral_rewards (
+            referred_id INTEGER PRIMARY KEY,
+            referrer_id INTEGER,
+            rewarded_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS order_growth_rewards (
+            order_id TEXT PRIMARY KEY,
+            cart_bonus_awarded INTEGER DEFAULT 0,
+            referral_awarded INTEGER DEFAULT 0,
+            processed_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS order_delay_notices (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            sent_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS refund_awaiting (
+            user_id INTEGER PRIMARY KEY,
+            order_id TEXT,
+            created_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS refund_requests (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            username TEXT,
+            card_number TEXT,
+            status TEXT,
+            created_at TEXT,
+            resolved_at TEXT,
+            resolved_by INTEGER
+        )""",
+        """CREATE TABLE IF NOT EXISTS review_reminders (
+            order_id TEXT PRIMARY KEY,
+            user_id INTEGER,
+            reminders_sent INTEGER DEFAULT 0,
+            last_sent_at TEXT,
+            dismissed INTEGER DEFAULT 0
+        )""",
+        """CREATE TABLE IF NOT EXISTS review_pending (
+            user_id INTEGER PRIMARY KEY,
+            order_id TEXT,
+            rating INTEGER,
+            created_at TEXT
+        )""",
+    ]
+    for sql in statements:
+        try:
+            _db_exec(sql)
+        except Exception as exc:
+            logging.warning(f"growth schema create failed: {exc}")
+    _ensure_column("user_bonuses", "min_amount", "INTEGER DEFAULT 0")
+    _ensure_column("reviews", "order_id", "TEXT")
+    _ensure_column("reviews", "rating", "INTEGER")
+    _ensure_column("reviews", "user_id", "INTEGER")
+    seed_default_usd_costs()
+
+
+def seed_default_usd_costs():
+    packs = _ctx.get("all_packs") or {}
+    if not packs:
+        return
+    existing = set()
+    try:
+        existing = {r[0] for r in _db_query("SELECT pack_name FROM pack_usd_costs")}
+    except Exception:
+        return
+    default_markup = _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0)
+    for pack, uah in packs.items():
+        if pack in existing:
+            continue
+        usd = round(max(0.1, float(uah) / 42.0), 2)
+        try:
+            _db_exec(
+                "INSERT OR IGNORE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
+                (pack, usd, default_markup, 0, "UA"),
+            )
+        except Exception:
+            pass
+
+
+# ── Audience / push broadcasts ──────────────────────────────────────────────
+
+def collect_audience_ids():
+    uids = set()
+    for table, col in AUDIENCE_SOURCES:
+        try:
+            rows = _db_query(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL")
+        except Exception:
+            continue
+        for row in rows:
+            uid = _parse_int(row[0], 0) or 0
+            if uid > 0:
+                uids.add(uid)
+    banned = set()
+    try:
+        for row in _db_query("SELECT user_id FROM banned_users"):
+            bid = _parse_int(row[0], 0) or 0
+            if bid:
+                banned.add(bid)
+    except Exception:
+        pass
+    uids -= banned
+    return uids
+
+
+def audience_count():
+    return len(collect_audience_ids())
+
+
+def list_presets():
+    return [dict(p) for p in PUSH_PRESETS]
+
+
+def shop_button_markup():
+    url = _miniapp_url()
+    if not url:
+        return None
+    return {"inline_keyboard": [[{"text": "🌸 Відкрити магазин UC", "web_app": {"url": url}}]]}
+
+
+def classify_tg_error(exc):
+    text = str(exc).lower()
+    body = ""
+    code = getattr(exc, "code", None)
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        text = f"{text} {body.lower()}"
+        code = exc.code
+    retry_after = 0
+    if "retry after" in text or code == 429:
+        retry_after = 1
+        try:
+            payload = json.loads(body) if body else {}
+            retry_after = int((payload.get("parameters") or {}).get("retry_after") or 1)
+        except Exception:
+            retry_after = 1
+        return "retry", retry_after
+    blocked_markers = (
+        "bot was blocked",
+        "user is deactivated",
+        "chat not found",
+        "forbidden",
+        "peer_id_invalid",
+        "bot can't initiate",
+        "have no rights",
+    )
+    if code == 403 or any(m in text for m in blocked_markers):
+        return "blocked", 0
+    return "failed", 0
+
+
+def send_telegram_message(chat_id, text, attach_shop_button=False, timeout=8, reply_markup=None, parse_mode=None):
+    token = _ctx.get("bot_token") or ""
+    sender = _ctx.get("telegram_sender")
+    markup = reply_markup if reply_markup is not None else (shop_button_markup() if attach_shop_button else None)
+    if sender:
+        return sender(chat_id, text, markup)
+    if not token:
+        return False, "failed", "missing token"
+    payload = {"chat_id": chat_id, "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if markup:
+        payload["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+    data = urllib.parse.urlencode(payload).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        parsed = json.loads(raw) if raw else {}
+        if parsed.get("ok"):
+            return True, "sent", ""
+        desc = str(parsed.get("description") or "send failed")
+        kind, _ = classify_tg_error(Exception(desc))
+        return False, kind, desc
+    except Exception as exc:
+        kind, retry_after = classify_tg_error(exc)
+        if kind == "retry":
+            time.sleep(min(max(retry_after, 1), 30))
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", "replace")
+                parsed = json.loads(raw) if raw else {}
+                if parsed.get("ok"):
+                    return True, "sent", ""
+            except Exception as exc2:
+                kind2, _ = classify_tg_error(exc2)
+                return False, kind2 if kind2 != "retry" else "failed", str(exc2)
+        return False, kind if kind != "retry" else "failed", str(exc)
+
+
+def resolve_admin_chat_id(session_user_id):
+    uid = _parse_int(session_user_id, 0) or 0
+    if uid > 0:
+        return uid
+    return _owner_id()
+
+
+def send_test_push(session_user_id, message, attach_shop_button=False):
+    text = (message or "").strip()
+    if not text:
+        return {"ok": False, "error": "Повідомлення порожнє"}
+    chat_id = resolve_admin_chat_id(session_user_id)
+    if not chat_id:
+        return {"ok": False, "error": "Не вдалося визначити Telegram ID адміна"}
+    ok, kind, detail = send_telegram_message(chat_id, text, attach_shop_button=attach_shop_button)
+    if ok:
+        return {"ok": True, "message": "Тестове повідомлення надіслано вам у Telegram", "chat_id": chat_id}
+    return {"ok": False, "error": f"Не вдалося надіслати тест ({kind}): {detail}", "chat_id": chat_id}
+
+
+def _history_row(row):
+    return {
+        "id": row[0],
+        "preset": row[1] or "",
+        "message": row[2] or "",
+        "attach_shop_button": bool(row[3]),
+        "total": row[4] or 0,
+        "sent": row[5] or 0,
+        "blocked": row[6] or 0,
+        "failed": row[7] or 0,
+        "status": row[8] or "",
+        "created_at": (row[9] or "")[:16],
+        "finished_at": (row[10] or "")[:16],
+        "admin_id": row[11] or 0,
+    }
+
+
+def list_broadcast_history(limit=12):
+    try:
+        rows = _db_query(
+            "SELECT id, preset, message, attach_shop_button, total, sent, blocked, failed, status, created_at, finished_at, admin_id "
+            "FROM push_broadcasts ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        )
+    except Exception:
+        return []
+    return [_history_row(r) for r in rows]
+
+
+def get_broadcast_status():
+    with _broadcast_lock:
+        state = dict(_broadcast_state)
+    latest = list_broadcast_history(1)
+    state["latest"] = latest[0] if latest else None
+    return state
+
+
+def _set_broadcast_state(**kwargs):
+    with _broadcast_lock:
+        _broadcast_state.update(kwargs)
+
+
+def _run_broadcast(broadcast_id, message, attach_shop_button, uids):
+    total = len(uids)
+    sent = blocked = failed = 0
+    _set_broadcast_state(running=True, id=broadcast_id, total=total, sent=0, blocked=0, failed=0, status="running")
+    delay = 1.0 / 20.0
+    try:
+        for uid in uids:
+            ok, kind, _detail = send_telegram_message(uid, message, attach_shop_button=attach_shop_button)
+            if ok:
+                sent += 1
+            elif kind == "blocked":
+                blocked += 1
+            else:
+                failed += 1
+            _set_broadcast_state(sent=sent, blocked=blocked, failed=failed)
+            try:
+                _db_exec(
+                    "UPDATE push_broadcasts SET sent=?, blocked=?, failed=?, total=? WHERE id=?",
+                    (sent, blocked, failed, total, broadcast_id),
+                )
+            except Exception:
+                pass
+            time.sleep(delay)
+        status = "done"
+    except Exception as exc:
+        logging.warning(f"broadcast worker failed: {exc}")
+        status = "failed"
+    finished = _now()
+    try:
+        _db_exec(
+            "UPDATE push_broadcasts SET sent=?, blocked=?, failed=?, total=?, status=?, finished_at=? WHERE id=?",
+            (sent, blocked, failed, total, status, finished, broadcast_id),
+        )
+    except Exception:
+        pass
+    _set_broadcast_state(running=False, sent=sent, blocked=blocked, failed=failed, status=status)
+
+
+def start_broadcast(message, attach_shop_button=False, preset="", admin_id=0, wait=False):
+    text = (message or "").strip()
+    if not text:
+        return {"ok": False, "error": "Повідомлення порожнє"}
+    if len(text) > 3500:
+        return {"ok": False, "error": "Повідомлення задовге"}
+    with _broadcast_lock:
+        if _broadcast_state.get("running"):
+            return {"ok": False, "error": "Розсилка вже виконується. Зачекайте завершення."}
+        _broadcast_state["running"] = True
+        _broadcast_state["status"] = "starting"
+    uids = sorted(collect_audience_ids())
+    try:
+        cur = _db_exec(
+            "INSERT INTO push_broadcasts (preset, message, attach_shop_button, total, sent, blocked, failed, status, created_at, finished_at, admin_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (preset or "custom", text, 1 if attach_shop_button else 0, len(uids), 0, 0, 0, "running", _now(), "", int(admin_id or 0)),
+        )
+        broadcast_id = getattr(cur, "lastrowid", None)
+        if not broadcast_id:
+            row = _db_query_one("SELECT id FROM push_broadcasts ORDER BY id DESC LIMIT 1")
+            broadcast_id = row[0] if row else 0
+    except Exception as exc:
+        _set_broadcast_state(running=False, status="failed")
+        return {"ok": False, "error": f"Не вдалося записати історію розсилки: {exc}"}
+    if wait:
+        _run_broadcast(broadcast_id, text, attach_shop_button, uids)
+        status = get_broadcast_status()
+        return {
+            "ok": True,
+            "started": True,
+            "id": broadcast_id,
+            "total": status.get("total", len(uids)),
+            "sent": status.get("sent", 0),
+            "blocked": status.get("blocked", 0),
+            "failed": status.get("failed", 0),
+            "status": status.get("status"),
+        }
+    thread = threading.Thread(
+        target=_run_broadcast,
+        args=(broadcast_id, text, attach_shop_button, uids),
+        daemon=True,
+    )
+    thread.start()
+    return {
+        "ok": True,
+        "started": True,
+        "id": broadcast_id,
+        "total": len(uids),
+        "message": f"Розсилку запущено. Одержувачів: {len(uids)}",
+    }
+
+
+# ── USD/UAH auto pricing ────────────────────────────────────────────────────
+
+def _read_cached_rate():
+    cached = _parse_float(_get_setting("usd_uah_cached", ""), None)
+    cached_at = _parse_float(_get_setting("usd_uah_cached_at", ""), 0) or 0
+    return cached, cached_at
+
+
+def fetch_monobank_usd_uah(force=False):
+    """Fetch USD/UAH from the public Monobank currency list. Independent of payment_service."""
+    now = time.time()
+    with _rate_lock:
+        mem_rate = _rate_mem.get("rate")
+        mem_at = _rate_mem.get("fetched_at") or 0
+        if not force and mem_rate and (now - mem_at) < RATE_CACHE_SECONDS:
+            return {"ok": True, "rate": mem_rate, "source": _rate_mem.get("source") or "cache", "cached": True}
+    cached, cached_at = _read_cached_rate()
+    if not force and cached and (now - cached_at) < RATE_CACHE_SECONDS:
+        with _rate_lock:
+            _rate_mem.update({"rate": cached, "fetched_at": cached_at, "source": "cache"})
+        return {"ok": True, "rate": cached, "source": "cache", "cached": True}
+
+    fetcher = _ctx.get("currency_fetcher")
+    try:
+        if fetcher:
+            payload = fetcher()
+        else:
+            req = urllib.request.Request(MONOBANK_CURRENCY_URL, headers={"User-Agent": "NezukoUCShop/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        rate = None
+        for item in payload or []:
+            if int(item.get("currencyCodeA") or 0) == USD_ISO and int(item.get("currencyCodeB") or 0) == UAH_ISO:
+                rate = item.get("rateSell") or item.get("rateCross") or item.get("rateBuy")
+                break
+        rate = _parse_float(rate, None)
+        if not rate or rate <= 0:
+            raise ValueError("USD/UAH pair not found")
+        _set_setting("usd_uah_cached", str(rate))
+        _set_setting("usd_uah_cached_at", str(now))
+        with _rate_lock:
+            _rate_mem.update({"rate": rate, "fetched_at": now, "source": "monobank"})
+        return {"ok": True, "rate": rate, "source": "monobank", "cached": False}
+    except Exception as exc:
+        logging.warning(f"USD/UAH fetch failed: {exc}")
+        if cached:
+            return {"ok": True, "rate": cached, "source": "cache_fallback", "cached": True, "error": str(exc)}
+        manual = _parse_float(_get_setting("usd_uah_manual", ""), None)
+        if manual:
+            return {"ok": True, "rate": manual, "source": "manual_fallback", "cached": True, "error": str(exc)}
+        return {"ok": False, "error": "Не вдалося отримати курс USD/UAH", "detail": str(exc)}
+
+
+def effective_usd_uah_rate():
+    manual = _parse_float(_get_setting("usd_uah_manual", ""), None)
+    use_manual = _get_setting("usd_uah_use_manual", "0") == "1"
+    if use_manual and manual and manual > 0:
+        return {"ok": True, "rate": manual, "source": "manual"}
+    fetched = fetch_monobank_usd_uah()
+    if fetched.get("ok"):
+        return fetched
+    if manual and manual > 0:
+        return {"ok": True, "rate": manual, "source": "manual_fallback"}
+    return fetched
+
+
+def auto_pricing_enabled():
+    return _get_setting("auto_pricing_enabled", "0") == "1"
+
+
+def round_up_to_step(value, step):
+    step = max(1, int(step or 1))
+    return int(math.ceil(float(value) / step) * step)
+
+
+def get_pack_cost_row(pack):
+    try:
+        return _db_query_one(
+            "SELECT usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs WHERE pack_name=?",
+            (pack,),
+        )
+    except Exception:
+        return None
+
+
+def calculate_pack_price(pack, rate=None):
+    row = get_pack_cost_row(pack)
+    if not row:
+        return None
+    usd_cost = _parse_float(row[0], None)
+    if usd_cost is None or usd_cost <= 0:
+        return None
+    if rate is None:
+        info = effective_usd_uah_rate()
+        if not info.get("ok"):
+            return None
+        rate = info["rate"]
+    markup_pct = _parse_float(row[1], 0) or 0
+    markup_uah = _parse_float(row[2], 0) or 0
+    cost_uah = usd_cost * float(rate)
+    raw = cost_uah * (1.0 + markup_pct / 100.0) + markup_uah
+    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
+    price = max(1, round_up_to_step(raw, step))
+    profit = round(price - cost_uah, 2)
+    margin_pct = round((profit / price) * 100, 1) if price else 0
+    return {
+        "pack": pack,
+        "usd_cost": usd_cost,
+        "markup_pct": markup_pct,
+        "markup_uah": markup_uah,
+        "region": row[3] or "UA",
+        "rate": float(rate),
+        "cost_uah": round(cost_uah, 2),
+        "raw_price": round(raw, 2),
+        "price": price,
+        "profit_uah": profit,
+        "margin_pct": margin_pct,
+        "below_cost": profit < 0,
+    }
+
+
+def auto_price_for_pack(pack):
+    if not auto_pricing_enabled():
+        return None
+    calc = calculate_pack_price(pack)
+    if not calc:
+        return None
+    return int(calc["price"])
+
+
+def get_auto_pricing_config():
+    rate_info = effective_usd_uah_rate()
+    packs = _ctx.get("all_packs") or {}
+    items = []
+    for pack in packs:
+        calc = calculate_pack_price(pack, rate=rate_info.get("rate") if rate_info.get("ok") else None)
+        row = get_pack_cost_row(pack)
+        items.append({
+            "pack": pack,
+            "usd_cost": (row[0] if row else None),
+            "markup_pct": (row[1] if row else None),
+            "markup_uah": (row[2] if row else None),
+            "region": (row[3] if row else "UA"),
+            "calc": calc,
+        })
+    return {
+        "ok": True,
+        "enabled": auto_pricing_enabled(),
+        "round_step": _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5,
+        "default_markup_pct": _parse_float(_get_setting("auto_pricing_default_markup_pct", "18"), 18.0),
+        "manual_rate": _parse_float(_get_setting("usd_uah_manual", ""), None),
+        "use_manual_rate": _get_setting("usd_uah_use_manual", "0") == "1",
+        "rate": rate_info.get("rate"),
+        "rate_source": rate_info.get("source"),
+        "rate_ok": bool(rate_info.get("ok")),
+        "packs": items,
+    }
+
+
+def save_auto_pricing_config(data):
+    if "enabled" in data:
+        _set_setting("auto_pricing_enabled", "1" if data.get("enabled") else "0")
+    if "round_step" in data:
+        step = _parse_int(data.get("round_step"), None)
+        if step not in (1, 5, 10):
+            return {"ok": False, "error": "Крок округлення має бути 1, 5 або 10"}
+        _set_setting("auto_pricing_round_step", str(step))
+    if "default_markup_pct" in data:
+        pct = _parse_float(data.get("default_markup_pct"), None)
+        if pct is None or pct < 0 or pct > 300:
+            return {"ok": False, "error": "Невірна націнка"}
+        _set_setting("auto_pricing_default_markup_pct", str(pct))
+    if "use_manual_rate" in data:
+        _set_setting("usd_uah_use_manual", "1" if data.get("use_manual_rate") else "0")
+    if "manual_rate" in data:
+        rate = _parse_float(data.get("manual_rate"), None)
+        if rate is not None:
+            if rate <= 0 or rate > 200:
+                return {"ok": False, "error": "Невірний ручний курс"}
+            _set_setting("usd_uah_manual", str(rate))
+    packs = data.get("packs")
+    known = _ctx.get("all_packs") or {}
+    if isinstance(packs, list):
+        for item in packs:
+            pack = str(item.get("pack") or "")
+            if pack not in known:
+                continue
+            usd = _parse_float(item.get("usd_cost"), None)
+            markup_pct = _parse_float(item.get("markup_pct"), 0) or 0
+            markup_uah = _parse_float(item.get("markup_uah"), 0) or 0
+            region = str(item.get("region") or "UA")[:16]
+            if usd is None or usd <= 0:
+                continue
+            _db_exec(
+                "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
+                (pack, usd, markup_pct, markup_uah, region),
+            )
+    if data.get("refresh_rate"):
+        fetch_monobank_usd_uah(force=True)
+    return get_auto_pricing_config()
+
+
+# ── Points cap / cart upsell ────────────────────────────────────────────────
+
+def growth_public_settings():
+    return {
+        "cart_upsell_threshold": _parse_int(_get_setting("cart_upsell_threshold", "200"), 200) or 200,
+        "cart_upsell_bonus_points": _parse_int(_get_setting("cart_upsell_bonus_points", "15"), 15) or 15,
+        "points_discount_cap_pct": _parse_int(_get_setting("points_discount_cap_pct", "15"), 15) or 15,
+        "points_per_uah": _parse_int(_get_setting("points_per_uah", "10"), 10) or 10,
+        "checkin_goal_days": _parse_int(_get_setting("checkin_goal_days", "7"), 7) or 7,
+        "checkin_bonus_pct": _parse_int(_get_setting("checkin_bonus_pct", "3"), 3) or 3,
+        "checkin_min_order": _parse_int(_get_setting("checkin_min_order", "100"), 100) or 100,
+        "abandoned_cart_delay_min": _parse_int(_get_setting("abandoned_cart_delay_min", "45"), 45) or 45,
+        "abandoned_cart_cooldown_hours": _parse_int(_get_setting("abandoned_cart_cooldown_hours", "24"), 24) or 24,
+        "order_delay_notice_enabled": 1 if _get_setting("order_delay_notice_enabled", "1") != "0" else 0,
+        "order_delay_notice_min": _parse_int(_get_setting("order_delay_notice_min", "5"), 5) or 5,
+        "order_delay_notice_text": _get_setting("order_delay_notice_text", DEFAULT_ORDER_DELAY_NOTICE) or DEFAULT_ORDER_DELAY_NOTICE,
+        "review_reminder_enabled": 1 if _get_setting("review_reminder_enabled", "1") != "0" else 0,
+        "review_reminder_interval_min": _parse_int(_get_setting("review_reminder_interval_min", "30"), 30) or 30,
+        "review_reminder_max_count": _parse_int(_get_setting("review_reminder_max_count", "2"), 2) or 2,
+    }
+
+
+def save_growth_settings(data):
+    mapping = {
+        "cart_upsell_threshold": (1, 100000),
+        "cart_upsell_bonus_points": (0, 10000),
+        "points_discount_cap_pct": (0, 50),
+        "points_per_uah": (1, 1000),
+        "checkin_goal_days": (2, 30),
+        "checkin_bonus_pct": (1, 20),
+        "checkin_min_order": (1, 100000),
+        "abandoned_cart_delay_min": (30, 180),
+        "abandoned_cart_cooldown_hours": (6, 168),
+        "order_delay_notice_min": (1, 120),
+        "review_reminder_interval_min": (5, 180),
+        "review_reminder_max_count": (1, 5),
+    }
+    for key, (lo, hi) in mapping.items():
+        if key not in data:
+            continue
+        val = _parse_int(data.get(key), None)
+        if val is None or val < lo or val > hi:
+            return {"ok": False, "error": f"Невірне значення: {key}"}
+        _set_setting(key, str(val))
+    if "review_reminder_enabled" in data:
+        enabled = data.get("review_reminder_enabled")
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        _set_setting("review_reminder_enabled", "1" if enabled else "0")
+    if "order_delay_notice_enabled" in data:
+        enabled = data.get("order_delay_notice_enabled")
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        _set_setting("order_delay_notice_enabled", "1" if enabled else "0")
+    if "order_delay_notice_text" in data:
+        text = str(data.get("order_delay_notice_text") or "").strip()
+        if not text:
+            return {"ok": False, "error": "Текст повідомлення про затримку порожній"}
+        if len(text) > 1000:
+            return {"ok": False, "error": "Текст повідомлення про затримку задовгий"}
+        _set_setting("order_delay_notice_text", text)
+    return {"ok": True, "settings": growth_public_settings()}
+
+
+def points_discount_quote(user_id, order_total, points_to_spend):
+    settings = growth_public_settings()
+    cap_pct = max(0, settings["points_discount_cap_pct"])
+    rate = max(1, settings["points_per_uah"])
+    total = max(0, int(order_total or 0))
+    want = max(0, _parse_int(points_to_spend, 0) or 0)
+    balance = 0
+    getter = _ctx.get("get_points")
+    if getter:
+        balance = int(getter(user_id) or 0)
+    spend = min(want, balance)
+    max_uah = int(total * cap_pct / 100)
+    uah_from_points = spend // rate
+    discount_uah = min(uah_from_points, max_uah, max(0, total - 1) if total else 0)
+    points_used = discount_uah * rate
+    final_price = max(1, total - discount_uah) if total else 0
+    return {
+        "points_used": points_used,
+        "discount_uah": discount_uah,
+        "final_price": final_price,
+        "cap_pct": cap_pct,
+        "max_discount_uah": max_uah,
+        "points_per_uah": rate,
+        "balance": balance,
+    }
+
+
+def apply_points_discount(user_id, order_total, points_to_spend):
+    quote = points_discount_quote(user_id, order_total, points_to_spend)
+    if quote["points_used"] > 0:
+        _add_points(user_id, -quote["points_used"], "Знижка балами на замовлення")
+    return quote
+
+
+def cart_progress_for_user(user_id):
+    settings = growth_public_settings()
+    threshold = settings["cart_upsell_threshold"]
+    bonus = settings["cart_upsell_bonus_points"]
+    price_fn = _ctx.get("get_effective_price")
+    total = 0
+    try:
+        rows = _db_query("SELECT pack FROM cart WHERE user_id=?", (user_id,))
+    except Exception:
+        rows = []
+    for row in rows:
+        pack = row[0]
+        if price_fn:
+            total += int(price_fn(pack) or 0)
+        else:
+            total += 0
+    remaining = max(0, threshold - total)
+    pct = 100 if threshold <= 0 else min(100, int(total * 100 / threshold))
+    reached = total >= threshold > 0
+    if reached:
+        text = f"Поріг зібрано! Після оплати від {threshold} грн нарахуємо +{bonus} балів на наступне замовлення."
+    else:
+        text = f"Додай ще на {remaining} грн і отримай +{bonus} балів на наступне замовлення"
+    return {
+        "cart_total": total,
+        "threshold": threshold,
+        "bonus_points": bonus,
+        "remaining": remaining,
+        "percent": pct,
+        "reached": reached,
+        "text": text,
+        "points_cap_pct": settings["points_discount_cap_pct"],
+        "points_per_uah": settings["points_per_uah"],
+    }
+
+
+def maybe_award_cart_upsell(order_id, user_id, amount):
+    settings = growth_public_settings()
+    threshold = settings["cart_upsell_threshold"]
+    bonus = settings["cart_upsell_bonus_points"]
+    try:
+        amt = int(float(amount or 0))
+    except (TypeError, ValueError):
+        amt = 0
+    if bonus <= 0 or amt < threshold:
+        return False
+    row = _db_query_one("SELECT cart_bonus_awarded FROM order_growth_rewards WHERE order_id=?", (order_id,))
+    if row and row[0]:
+        return False
+    _add_points(user_id, bonus, f"Бонус за замовлення від {threshold} грн")
+    if row:
+        _db_exec("UPDATE order_growth_rewards SET cart_bonus_awarded=1, processed_at=? WHERE order_id=?", (_now(), order_id))
+    else:
+        _db_exec(
+            "INSERT OR IGNORE INTO order_growth_rewards (order_id, cart_bonus_awarded, referral_awarded, processed_at) VALUES (?,?,?,?)",
+            (order_id, 1, 0, _now()),
+        )
+    _send_plain(user_id, f"🎁 Дякуємо за замовлення від {threshold} грн! Нараховано +{bonus} балів.")
+    return True
+
+
+# ── Check-in streak ─────────────────────────────────────────────────────────
+
+def get_checkin_status(user_id):
+    settings = growth_public_settings()
+    row = None
+    try:
+        row = _db_query_one(
+            "SELECT streak, last_checkin_date, last_reward_streak FROM checkin_streaks WHERE user_id=?",
+            (user_id,),
+        )
+    except Exception:
+        row = None
+    streak = int(row[0] or 0) if row else 0
+    last = (row[1] or "") if row else ""
+    today = _today()
+    checked_today = last == today
+    goal = settings["checkin_goal_days"]
+    return {
+        "ok": True,
+        "streak": streak,
+        "goal": goal,
+        "checked_today": checked_today,
+        "last_checkin_date": last,
+        "bonus_pct": settings["checkin_bonus_pct"],
+        "min_order": settings["checkin_min_order"],
+        "progress_text": f"Стрік заходів: {streak}/{goal}",
+    }
+
+
+def perform_checkin(user_id):
+    settings = growth_public_settings()
+    today = _today()
+    row = _db_query_one(
+        "SELECT streak, last_checkin_date, last_reward_streak FROM checkin_streaks WHERE user_id=?",
+        (user_id,),
+    )
+    if row and (row[1] or "") == today:
+        status = get_checkin_status(user_id)
+        status["ok"] = True
+        status["already"] = True
+        status["message"] = "Сьогодні відмітку вже зараховано"
+        return status
+    streak = 1
+    last_reward_streak = int(row[2] or 0) if row else 0
+    if row and row[1]:
+        try:
+            last_dt = datetime.strptime(row[1], "%Y-%m-%d").date()
+            diff = (datetime.now().date() - last_dt).days
+            streak = (int(row[0] or 0) + 1) if diff == 1 else 1
+        except Exception:
+            streak = 1
+    if row:
+        _db_exec(
+            "UPDATE checkin_streaks SET streak=?, last_checkin_date=? WHERE user_id=?",
+            (streak, today, user_id),
+        )
+    else:
+        _db_exec(
+            "INSERT OR REPLACE INTO checkin_streaks (user_id, streak, last_checkin_date, last_reward_at, last_reward_streak) VALUES (?,?,?,?,?)",
+            (user_id, streak, today, "", 0),
+        )
+    awarded = None
+    goal = settings["checkin_goal_days"]
+    if streak >= goal and last_reward_streak < goal:
+        pct = settings["checkin_bonus_pct"]
+        min_order = settings["checkin_min_order"]
+        bonus_type = f"discount_custom_{pct}"
+        _db_exec(
+            "INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, min_uc, max_uc, min_amount, used, created_at) VALUES (?,?,?,?,?,?,0,?)",
+            (user_id, bonus_type, pct, 0, 0, min_order, _now()),
+        )
+        _db_exec(
+            "UPDATE checkin_streaks SET last_reward_at=?, last_reward_streak=? WHERE user_id=?",
+            (_now(), streak, user_id),
+        )
+        awarded = {
+            "pct": pct,
+            "min_order": min_order,
+            "bonus_type": bonus_type,
+        }
+        _send_plain(
+            user_id,
+            f"🔥 Стрік {streak} днів! Знижка {pct}% на замовлення від {min_order} грн уже в бонусах.",
+        )
+    status = get_checkin_status(user_id)
+    status["already"] = False
+    status["awarded"] = awarded
+    status["message"] = "Відмітку зараховано"
+    return status
+
+
+def bonus_min_amount_ok(bonus_id, order_amount):
+    try:
+        row = _db_query_one("SELECT min_amount FROM user_bonuses WHERE id=?", (bonus_id,))
+    except Exception:
+        return True
+    if not row:
+        return True
+    min_amount = _parse_int(row[0], 0) or 0
+    if min_amount <= 0:
+        return True
+    try:
+        return float(order_amount or 0) >= min_amount
+    except (TypeError, ValueError):
+        return False
+
+
+# ── Paid-order referral rewards ─────────────────────────────────────────────
+
+def award_referral_for_paid_order(buyer_id, order_id=None):
+    """Credit the referrer only after the invited friend has a paid/completed order."""
+    buyer_id = _parse_int(buyer_id, 0) or 0
+    if buyer_id <= 0:
+        return False
+    already = _db_query_one("SELECT referred_id FROM referral_rewards WHERE referred_id=?", (buyer_id,))
+    if already:
+        return False
+    ref = _db_query_one("SELECT referrer_id FROM referrals WHERE referred_id=?", (buyer_id,))
+    if not ref:
+        return False
+    done = _db_query_one("SELECT COUNT(*) FROM orders WHERE chat_id=? AND status='done'", (buyer_id,))
+    if not done or int(done[0] or 0) < 1:
+        return False
+    referrer_id = int(ref[0])
+    _db_exec("INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)", (referrer_id, _now()))
+    _db_exec(
+        "INSERT OR IGNORE INTO referral_rewards (referred_id, referrer_id, rewarded_at) VALUES (?,?,?)",
+        (buyer_id, referrer_id, _now()),
+    )
+    bonus_points = _parse_int(_get_setting("referral_reward_points", "0"), 0) or 0
+    if bonus_points > 0:
+        _add_points(referrer_id, bonus_points, "Реферал: друг завершив оплату")
+    _send_plain(referrer_id, "🎉 Ваш реферал зробив першу покупку! Ви отримали знижку 1%.")
+    if order_id:
+        row = _db_query_one("SELECT order_id FROM order_growth_rewards WHERE order_id=?", (order_id,))
+        if row:
+            _db_exec("UPDATE order_growth_rewards SET referral_awarded=1, processed_at=? WHERE order_id=?", (_now(), order_id))
+        else:
+            _db_exec(
+                "INSERT OR IGNORE INTO order_growth_rewards (order_id, cart_bonus_awarded, referral_awarded, processed_at) VALUES (?,?,?,?)",
+                (order_id, 0, 1, _now()),
+            )
+    return True
+
+
+def process_completed_order_rewards(order_id, user_id, amount):
+    """Safe post-completion hook. Does not touch payment verification."""
+    awarded_ref = award_referral_for_paid_order(user_id, order_id=order_id)
+    awarded_cart = maybe_award_cart_upsell(order_id, user_id, amount)
+    return {"referral": awarded_ref, "cart_bonus": awarded_cart}
+
+
+def scan_completed_orders_for_rewards(limit=50):
+    """Catch completions that did not go through admin mark-paid (without editing FazerCards)."""
+    try:
+        rows = _db_query(
+            "SELECT id, chat_id, amount FROM orders WHERE status='done' ORDER BY created_at DESC LIMIT ?",
+            (int(limit),),
+        )
+    except Exception:
+        return 0
+    processed = 0
+    for order_id, chat_id, amount in rows:
+        existing = _db_query_one(
+            "SELECT cart_bonus_awarded, referral_awarded FROM order_growth_rewards WHERE order_id=?",
+            (order_id,),
+        )
+        if existing and existing[0] and existing[1]:
+            continue
+        process_completed_order_rewards(order_id, chat_id, amount)
+        processed += 1
+    return processed
+
+
+# ── Abandoned cart reminders ────────────────────────────────────────────────
+
+def _parse_dt(value):
+    text = (value or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(text[:19], fmt)
+        except Exception:
+            continue
+    return None
+
+
+def remind_abandoned_carts(now=None):
+    settings = growth_public_settings()
+    delay_min = settings["abandoned_cart_delay_min"]
+    cooldown_h = settings["abandoned_cart_cooldown_hours"]
+    now = now or datetime.now()
+    try:
+        rows = _db_query("SELECT user_id, MIN(added_at), MAX(added_at) FROM cart GROUP BY user_id")
+    except Exception as exc:
+        logging.warning(f"abandoned cart scan failed: {exc}")
+        return {"ok": False, "reminded": 0, "error": str(exc)}
+    reminded = 0
+    skipped = 0
+    markup = shop_button_markup()
+    for user_id, first_added, last_added in rows:
+        uid = _parse_int(user_id, 0) or 0
+        if uid <= 0 or _is_banned(uid):
+            skipped += 1
+            continue
+        added_dt = _parse_dt(first_added) or _parse_dt(last_added)
+        if not added_dt:
+            skipped += 1
+            continue
+        age_min = (now - added_dt).total_seconds() / 60.0
+        if age_min < delay_min:
+            skipped += 1
+            continue
+        later_order = _db_query_one(
+            "SELECT id FROM orders WHERE chat_id=? AND created_at>=? LIMIT 1",
+            (uid, first_added or last_added),
+        )
+        if later_order:
+            skipped += 1
+            continue
+        rem = _db_query_one("SELECT last_reminded_at FROM cart_reminders WHERE user_id=?", (uid,))
+        if rem and rem[0]:
+            last_dt = _parse_dt(rem[0])
+            if last_dt and (now - last_dt) < timedelta(hours=cooldown_h):
+                skipped += 1
+                continue
+        text = (
+            "🛒 Ти залишив паки в кошику Nezuko.\n\n"
+            "Вони ще чекають — можна оформити замовлення за хвилину, коли буде зручно 🌸"
+        )
+        ok, _kind, _detail = send_telegram_message(uid, text, attach_shop_button=bool(markup))
+        stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        if rem:
+            _db_exec(
+                "UPDATE cart_reminders SET last_reminded_at=?, last_cart_at=? WHERE user_id=?",
+                (stamp, last_added or first_added, uid),
+            )
+        else:
+            _db_exec(
+                "INSERT OR REPLACE INTO cart_reminders (user_id, last_reminded_at, last_cart_at) VALUES (?,?,?)",
+                (uid, stamp, last_added or first_added),
+            )
+        if ok:
+            reminded += 1
+        time.sleep(0.05)
+    return {"ok": True, "reminded": reminded, "skipped": skipped}
+
+
+def _format_delay_notice(template, order_id):
+    text = (template or DEFAULT_ORDER_DELAY_NOTICE).replace("{order_id}", str(order_id))
+    return text
+
+
+def notify_delayed_orders(now=None):
+    """Send one reassurance message for pending orders waiting on admin fulfillment."""
+    settings = growth_public_settings()
+    if not settings.get("order_delay_notice_enabled"):
+        return {"ok": True, "sent": 0, "skipped": 0, "disabled": True}
+    delay_min = settings.get("order_delay_notice_min") or 5
+    template = settings.get("order_delay_notice_text") or DEFAULT_ORDER_DELAY_NOTICE
+    now = now or datetime.now()
+    placeholders = ",".join(["?"] * len(WAITING_ADMIN_STATUSES))
+    try:
+        rows = _db_query(
+            f"SELECT id, chat_id, status, created_at FROM orders WHERE status IN ({placeholders})",
+            WAITING_ADMIN_STATUSES,
+        )
+    except Exception as exc:
+        logging.warning(f"order delay scan failed: {exc}")
+        return {"ok": False, "sent": 0, "error": str(exc)}
+    sent = 0
+    skipped = 0
+    for order_id, chat_id, status, created_at in rows:
+        uid = _parse_int(chat_id, 0) or 0
+        if not order_id or uid <= 0:
+            skipped += 1
+            continue
+        created_dt = _parse_dt(created_at)
+        if not created_dt:
+            skipped += 1
+            continue
+        age_min = (now - created_dt).total_seconds() / 60.0
+        if age_min < delay_min:
+            skipped += 1
+            continue
+        already = _db_query_one("SELECT order_id FROM order_delay_notices WHERE order_id=?", (order_id,))
+        if already:
+            skipped += 1
+            continue
+        try:
+            cur = _db_exec(
+                "INSERT OR IGNORE INTO order_delay_notices (order_id, user_id, sent_at) VALUES (?,?,?)",
+                (str(order_id), uid, now.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            if getattr(cur, "rowcount", 1) == 0:
+                skipped += 1
+                continue
+        except Exception:
+            skipped += 1
+            continue
+        text = _format_delay_notice(template, order_id)
+        ok, _kind, _detail = send_telegram_message(
+            uid, text, attach_shop_button=False, reply_markup=refund_request_markup(order_id)
+        )
+        if ok:
+            sent += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "skipped": skipped}
+
+
+def refund_request_markup(order_id):
+    return {"inline_keyboard": [[{"text": "💸 Повернути гроші", "callback_data": f"refund_req:{order_id}"}]]}
+
+
+def refund_cancel_markup():
+    return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "refund_cancel"}]]}
+
+
+def manager_handle():
+    raw = (
+        os.environ.get("MANAGER_USERNAME")
+        or os.environ.get("MANAGER_HANDLE")
+        or "Manager_Nezuko"
+    )
+    handle = str(raw).strip().lstrip("@")
+    return handle or "Manager_Nezuko"
+
+
+def manager_dm_url():
+    return f"https://t.me/{manager_handle()}"
+
+
+def manager_dm_markup():
+    return {"inline_keyboard": [[{"text": "💬 Написати менеджеру", "url": manager_dm_url()}]]}
+
+
+def message_customer(user_id, text, order_id=None):
+    uid = _parse_int(user_id, 0) or 0
+    body = str(text or "").strip()
+    if uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    if not body:
+        return {"ok": False, "error": "Текст повідомлення порожній"}
+    if len(body) > 3500:
+        return {"ok": False, "error": "Текст повідомлення задовгий"}
+    order_id = str(order_id or "").strip()
+    header = "📩 Повідомлення від менеджера Nezuko UC Shop:"
+    if order_id:
+        header += f"\nЗамовлення #{order_id}"
+    full = f"{header}\n\n{body}"
+    ok, kind, detail = send_telegram_message(uid, full, reply_markup=manager_dm_markup())
+    if ok:
+        return {"ok": True, "user_id": uid, "order_id": order_id or None}
+    if kind == "blocked":
+        return {"ok": False, "error": "Користувач заблокував бота або чат недоступний", "kind": kind}
+    return {"ok": False, "error": f"Не вдалося надіслати повідомлення: {detail or kind}", "kind": kind}
+
+
+def admin_message_cancel_markup():
+    return {"inline_keyboard": [[{"text": "❌ Скасувати", "callback_data": "msg_cancel"}]]}
+
+
+def start_admin_message_prompt(admin_id, user_id, order_id=None):
+    admin_id = _parse_int(admin_id, 0) or 0
+    uid = _parse_int(user_id, 0) or 0
+    if admin_id <= 0 or uid <= 0:
+        return {"ok": False, "error": "Невірний user_id"}
+    _admin_msg_awaiting[admin_id] = {"user_id": uid, "order_id": str(order_id or "").strip()}
+    order_line = f"\nЗамовлення #{order_id}" if order_id else ""
+    prompt = (
+        f"💬 Написати клієнту\n"
+        f"ID: {uid}{order_line}\n\n"
+        "Надішли текст повідомлення одним повідомленням.\n"
+        "Клієнт отримає його від бота з кнопкою «💬 Написати менеджеру»."
+    )
+    send_telegram_message(admin_id, prompt, reply_markup=admin_message_cancel_markup())
+    return {"ok": True, "user_id": uid, "order_id": order_id or None}
+
+
+def get_admin_message_awaiting(admin_id):
+    return _admin_msg_awaiting.get(_parse_int(admin_id, 0) or 0)
+
+
+def cancel_admin_message(admin_id):
+    _admin_msg_awaiting.pop(_parse_int(admin_id, 0) or 0, None)
+    send_telegram_message(admin_id, "❌ Надсилання клієнту скасовано.")
+    return {"ok": True}
+
+
+def submit_admin_message(admin_id, text):
+    pending = get_admin_message_awaiting(admin_id)
+    if not pending:
+        return {"ok": False, "error": "Немає активного повідомлення клієнту"}
+    result = message_customer(pending.get("user_id"), text, pending.get("order_id"))
+    if result.get("ok"):
+        _admin_msg_awaiting.pop(_parse_int(admin_id, 0) or 0, None)
+        send_telegram_message(admin_id, f"✅ Повідомлення надіслано клієнту {pending.get('user_id')}.")
+    else:
+        send_telegram_message(admin_id, f"❌ {result.get('error') or 'Не вдалося надіслати'}")
+    return result
+
+
+def refund_admin_markup(order_id, user_id=None):
+    rows = [[
+        {"text": "✅ Повернення зроблено", "callback_data": f"refund_done:{order_id}"},
+        {"text": "❌ Відхилити", "callback_data": f"refund_reject:{order_id}"},
+    ]]
+    uid = _parse_int(user_id, 0) or 0
+    if uid > 0:
+        rows.append([{"text": "💬 Написати клієнту", "callback_data": f"msg_user:{uid}:{order_id}"}])
+    return {"inline_keyboard": rows}
+
+
+def normalize_card_number(raw):
+    return "".join(ch for ch in str(raw or "") if ch.isdigit())
+
+
+def validate_card_number(raw):
+    digits = normalize_card_number(raw)
+    return len(digits) == 16, digits
+
+
+def format_card_number(digits):
+    digits = normalize_card_number(digits)
+    return " ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+
+
+def _order_row(order_id):
+    return _db_query_one(
+        "SELECT id, chat_id, pack, status, amount, user FROM orders WHERE id=?",
+        (order_id,),
+    )
+
+
+def start_refund_request(user_id, order_id):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    if uid <= 0 or not order_id:
+        return {"ok": False, "error": "Невірні дані замовлення"}
+    row = _order_row(order_id)
+    if not row:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    _oid, chat_id, pack, status, amount, username = row
+    if int(chat_id or 0) != uid:
+        return {"ok": False, "error": "Це замовлення належить іншому користувачу"}
+    if status != "pending":
+        return {"ok": False, "error": "Повернення доступне лише для замовлень, які ще очікують видачі"}
+    existing = _db_query_one("SELECT status FROM refund_requests WHERE order_id=?", (order_id,))
+    if existing and existing[0] in ("pending", "done"):
+        return {"ok": False, "error": "Запит на повернення вже надіслано"}
+    _db_exec(
+        "INSERT OR REPLACE INTO refund_awaiting (user_id, order_id, created_at) VALUES (?,?,?)",
+        (uid, order_id, _now()),
+    )
+    prompt = (
+        f"💸 Повернення за замовлення #{order_id}\n\n"
+        "Надішли в чат лише 16-значний номер картки, на яку потрібно повернути гроші.\n"
+        "Не надсилай CVV і термін дії — лише номер картки.\n\n"
+        "Якщо передумав, натисни «❌ Скасувати»."
+    )
+    send_telegram_message(uid, prompt, reply_markup=refund_cancel_markup())
+    return {"ok": True, "order_id": order_id, "pack": pack, "amount": amount, "message": prompt}
+
+
+def cancel_refund_request(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+    send_telegram_message(uid, "❌ Запит на повернення скасовано. Замовлення лишається в роботі 🌸")
+    return {"ok": True}
+
+
+def get_refund_awaiting(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    row = _db_query_one("SELECT order_id FROM refund_awaiting WHERE user_id=?", (uid,))
+    return row[0] if row else None
+
+
+def _admin_recipient_ids():
+    ids = set()
+    owner = _owner_id()
+    if owner:
+        ids.add(owner)
+    try:
+        for row in _db_query("SELECT id FROM admins"):
+            aid = _parse_int(row[0], 0) or 0
+            if aid:
+                ids.add(aid)
+    except Exception:
+        pass
+    return ids
+
+
+def submit_refund_card(user_id, card_text, username=""):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = get_refund_awaiting(uid)
+    if not order_id:
+        return {"ok": False, "error": "Немає активного запиту на повернення"}
+    ok, digits = validate_card_number(card_text)
+    if not ok:
+        send_telegram_message(
+            uid,
+            "❌ Потрібен лише 16-значний номер картки. Можна з пробілами або дефісами.\n"
+            "Спробуй ще раз або натисни «❌ Скасувати».",
+            reply_markup=refund_cancel_markup(),
+        )
+        return {"ok": False, "error": "invalid_card", "retry": True}
+    row = _order_row(order_id)
+    if not row or row[3] != "pending" or int(row[1] or 0) != uid:
+        _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+        return {"ok": False, "error": "Замовлення вже не очікує видачі"}
+    _oid, chat_id, pack, status, amount, order_user = row
+    uname = (username or order_user or "").lstrip("@")
+    existing = _db_query_one("SELECT status FROM refund_requests WHERE order_id=?", (order_id,))
+    if existing and existing[0] == "done":
+        _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+        return {"ok": False, "error": "Повернення вже виконано"}
+    _db_exec(
+        "INSERT OR REPLACE INTO refund_requests (order_id, user_id, username, card_number, status, created_at, resolved_at, resolved_by) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (order_id, uid, uname, digits, "pending", _now(), "", 0),
+    )
+    _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
+    send_telegram_message(uid, f"✅ Запит на повернення за замовлення #{order_id} надіслано адміну. Очікуй підтвердження 🌸")
+    user_label = f"@{uname}" if uname else str(uid)
+    admin_text = (
+        f"💸 ЗАПИТ НА ПОВЕРНЕННЯ\n"
+        f"🆔 #{order_id}\n"
+        f"📦 {pack}\n"
+        f"💵 {amount} грн\n"
+        f"👤 {user_label} (ID: {uid})\n"
+        f"💳 Картка:\n<code>{format_card_number(digits)}</code>"
+    )
+    markup = refund_admin_markup(order_id, uid)
+    for admin_id in _admin_recipient_ids():
+        send_telegram_message(admin_id, admin_text, reply_markup=markup, parse_mode="HTML")
+    return {"ok": True, "order_id": order_id, "card_number": digits}
+
+
+def _caller_is_admin(admin_id):
+    fn = _ctx.get("is_admin")
+    if fn:
+        return bool(fn(admin_id))
+    if int(admin_id or 0) == _owner_id():
+        return True
+    row = _db_query_one("SELECT id FROM admins WHERE id=?", (admin_id,))
+    return bool(row)
+
+
+def complete_refund(admin_id, order_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    order_id = str(order_id or "").strip()
+    req = _db_query_one(
+        "SELECT user_id, status FROM refund_requests WHERE order_id=?",
+        (order_id,),
+    )
+    if not req:
+        return {"ok": False, "error": "Запит на повернення не знайдено"}
+    user_id, status = req
+    if status == "done":
+        return {"ok": True, "already": True, "message": "✅ Повернення виконано"}
+    if status == "rejected":
+        return {"ok": False, "error": "Запит уже відхилено"}
+    _db_exec(
+        "UPDATE refund_requests SET status='done', resolved_at=?, resolved_by=? WHERE order_id=? AND status='pending'",
+        (_now(), int(admin_id or 0), order_id),
+    )
+    _db_exec("UPDATE orders SET status='refunded' WHERE id=? AND status='pending'", (order_id,))
+    send_telegram_message(user_id, f"✅ Повернення коштів за замовлення #{order_id} виконано!")
+    return {"ok": True, "already": False, "message": "✅ Повернення виконано"}
+
+
+def reject_refund(admin_id, order_id):
+    if not _caller_is_admin(admin_id):
+        return {"ok": False, "error": "Тільки для адміна", "forbidden": True}
+    order_id = str(order_id or "").strip()
+    req = _db_query_one("SELECT user_id, status FROM refund_requests WHERE order_id=?", (order_id,))
+    if not req:
+        return {"ok": False, "error": "Запит на повернення не знайдено"}
+    user_id, status = req
+    if status == "rejected":
+        return {"ok": True, "already": True, "message": "❌ Запит на повернення відхилено"}
+    if status == "done":
+        return {"ok": False, "error": "Повернення вже виконано"}
+    _db_exec(
+        "UPDATE refund_requests SET status='rejected', resolved_at=?, resolved_by=? WHERE order_id=? AND status='pending'",
+        (_now(), int(admin_id or 0), order_id),
+    )
+    send_telegram_message(user_id, f"❌ Запит на повернення за замовлення #{order_id} відхилено. Якщо є питання — напиши в підтримку.")
+    return {"ok": True, "already": False, "message": "❌ Запит на повернення відхилено"}
+
+
+REVIEW_REMINDER_MAX_AGE_HOURS = 24
+
+
+def review_reminder_markup(order_id):
+    stars = [{"text": f"{n}⭐", "callback_data": f"rev_star:{order_id}:{n}"} for n in range(1, 6)]
+    return {"inline_keyboard": [
+        stars[:3],
+        stars[3:],
+        [{"text": "✍️ Написати відгук", "callback_data": f"rev_comment:{order_id}"}],
+        [{"text": "🔕 Не нагадувати", "callback_data": f"rev_dismiss:{order_id}"}],
+    ]}
+
+
+def order_has_review(order_id):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return False
+    try:
+        row = _db_query_one("SELECT 1 FROM reviews WHERE order_id=? LIMIT 1", (order_id,))
+        return bool(row)
+    except Exception:
+        return False
+
+
+def dismiss_review_reminder(user_id, order_id):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    row = _db_query_one("SELECT chat_id FROM orders WHERE id=?", (order_id,))
+    if not row or int(row[0] or 0) != uid:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    existing = _db_query_one("SELECT order_id FROM review_reminders WHERE order_id=?", (order_id,))
+    if existing:
+        _db_exec("UPDATE review_reminders SET dismissed=1 WHERE order_id=?", (order_id,))
+    else:
+        _db_exec(
+            "INSERT OR REPLACE INTO review_reminders (order_id, user_id, reminders_sent, last_sent_at, dismissed) VALUES (?,?,?,?,?)",
+            (order_id, uid, 0, "", 1),
+        )
+    send_telegram_message(uid, "🔕 Добре, більше не нагадуватимемо про відгук за це замовлення.")
+    return {"ok": True}
+
+
+def start_order_review(user_id, order_id, rating=None):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    row = _db_query_one("SELECT chat_id, status FROM orders WHERE id=?", (order_id,))
+    if not row or int(row[0] or 0) != uid:
+        return {"ok": False, "error": "Замовлення не знайдено"}
+    if row[1] != "done":
+        return {"ok": False, "error": "Відгук можна залишити після виконання замовлення"}
+    if order_has_review(order_id):
+        return {"ok": False, "error": "Відгук за це замовлення вже збережено"}
+    stars = _parse_int(rating, 0) or 0
+    if stars and (stars < 1 or stars > 5):
+        return {"ok": False, "error": "Оцінка має бути від 1 до 5"}
+    _db_exec(
+        "INSERT OR REPLACE INTO review_pending (user_id, order_id, rating, created_at) VALUES (?,?,?,?)",
+        (uid, order_id, stars or None, _now()),
+    )
+    if stars:
+        prompt = f"⭐ Дякуємо за оцінку {stars}/5 для замовлення #{order_id}!\nНапиши короткий коментар одним повідомленням."
+    else:
+        prompt = f"✍️ Напиши короткий відгук про замовлення #{order_id}."
+    send_telegram_message(uid, prompt)
+    return {"ok": True, "order_id": order_id, "rating": stars or None}
+
+
+def get_review_pending(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    try:
+        row = _db_query_one("SELECT order_id, rating FROM review_pending WHERE user_id=?", (uid,))
+    except Exception:
+        return None
+    if not row:
+        return None
+    return {"order_id": row[0], "rating": row[1]}
+
+
+def save_order_review(user_id, text, username=""):
+    pending = get_review_pending(user_id)
+    if not pending:
+        return {"ok": False, "error": "Немає активного відгуку"}
+    body = str(text or "").strip()
+    if len(body) < 3:
+        send_telegram_message(user_id, "❌ Відгук занадто короткий. Напиши хоча б кілька слів.")
+        return {"ok": False, "error": "too_short", "retry": True}
+    if len(body) > 500:
+        send_telegram_message(user_id, "❌ Відгук занадто довгий (макс. 500 символів).")
+        return {"ok": False, "error": "too_long", "retry": True}
+    order_id = pending["order_id"]
+    rating = pending.get("rating")
+    if order_has_review(order_id):
+        _db_exec("DELETE FROM review_pending WHERE user_id=?", (user_id,))
+        return {"ok": False, "error": "Відгук уже збережено"}
+    label = f"@{username}" if username else str(user_id)
+    stars = f"{'⭐' * int(rating)} " if rating else ""
+    stored = f"{stars}{body} (#{order_id})"
+    try:
+        _db_exec(
+            "INSERT INTO reviews (user, text, order_id, rating, user_id) VALUES (?,?,?,?,?)",
+            (label, stored, order_id, rating, user_id),
+        )
+    except Exception:
+        _db_exec("INSERT INTO reviews (user, text) VALUES (?,?)", (label, stored))
+    _db_exec("DELETE FROM review_pending WHERE user_id=?", (user_id,))
+    send_telegram_message(user_id, "✅ Відгук збережено. Дякуємо 🌸")
+    return {"ok": True, "order_id": order_id}
+
+
+def send_review_reminders(now=None):
+    settings = growth_public_settings()
+    if not settings.get("review_reminder_enabled"):
+        return {"ok": True, "sent": 0, "skipped": 0, "disabled": True}
+    interval = settings.get("review_reminder_interval_min") or 30
+    max_count = settings.get("review_reminder_max_count") or 2
+    now = now or datetime.now()
+    try:
+        rows = _db_query(
+            "SELECT id, chat_id, completed_at, created_at FROM orders WHERE status='done'"
+        )
+    except Exception as exc:
+        logging.warning(f"review reminder scan failed: {exc}")
+        return {"ok": False, "sent": 0, "error": str(exc)}
+    sent = 0
+    skipped = 0
+    for order_id, chat_id, completed_at, created_at in rows:
+        uid = _parse_int(chat_id, 0) or 0
+        stamp = completed_at or created_at
+        done_dt = _parse_dt(stamp)
+        if uid <= 0 or not order_id or not done_dt:
+            skipped += 1
+            continue
+        age_min = (now - done_dt).total_seconds() / 60.0
+        if age_min > REVIEW_REMINDER_MAX_AGE_HOURS * 60:
+            skipped += 1
+            continue
+        if order_has_review(order_id):
+            skipped += 1
+            continue
+        rem = _db_query_one(
+            "SELECT reminders_sent, last_sent_at, dismissed FROM review_reminders WHERE order_id=?",
+            (order_id,),
+        )
+        sent_count = int(rem[0] or 0) if rem else 0
+        dismissed = bool(rem[2]) if rem else False
+        if dismissed or sent_count >= max_count:
+            skipped += 1
+            continue
+        next_n = sent_count + 1
+        due_after = interval * next_n
+        if age_min < due_after:
+            skipped += 1
+            continue
+        if rem and rem[1]:
+            last_dt = _parse_dt(rem[1])
+            if last_dt and (now - last_dt).total_seconds() / 60.0 < interval:
+                skipped += 1
+                continue
+        text = (
+            f"🌸 Замовлення #{order_id} виконано!\n\n"
+            "Будь ласка, оціни сервіс зірками і залиш короткий коментар — це дуже допомагає магазину."
+        )
+        ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=review_reminder_markup(order_id))
+        stamp_now = now.strftime("%Y-%m-%d %H:%M:%S")
+        if rem:
+            _db_exec(
+                "UPDATE review_reminders SET reminders_sent=?, last_sent_at=?, user_id=? WHERE order_id=?",
+                (next_n, stamp_now, uid, order_id),
+            )
+        else:
+            _db_exec(
+                "INSERT OR REPLACE INTO review_reminders (order_id, user_id, reminders_sent, last_sent_at, dismissed) VALUES (?,?,?,?,?)",
+                (order_id, uid, next_n, stamp_now, 0),
+            )
+        if ok:
+            sent += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "skipped": skipped}
+
+
+def _growth_worker_loop():
+    while True:
+        try:
+            remind_abandoned_carts()
+        except Exception as exc:
+            logging.warning(f"abandoned cart worker: {exc}")
+        try:
+            notify_delayed_orders()
+        except Exception as exc:
+            logging.warning(f"order delay worker: {exc}")
+        try:
+            send_review_reminders()
+        except Exception as exc:
+            logging.warning(f"review reminder worker: {exc}")
+        try:
+            scan_completed_orders_for_rewards()
+        except Exception as exc:
+            logging.warning(f"order rewards worker: {exc}")
+        try:
+            if auto_pricing_enabled():
+                fetch_monobank_usd_uah()
+        except Exception as exc:
+            logging.warning(f"rate refresh worker: {exc}")
+        time.sleep(60)
+
+
+def start_background_jobs():
+    global _jobs_started
+    with _jobs_lock:
+        if _jobs_started:
+            return
+        _jobs_started = True
+    threading.Thread(target=_growth_worker_loop, daemon=True, name="growth-jobs").start()
+    logging.info("Growth background jobs started")
+
+
+async def job_queue_tick(context=None):
+    try:
+        remind_abandoned_carts()
+        notify_delayed_orders()
+        send_review_reminders()
+        scan_completed_orders_for_rewards()
+        if auto_pricing_enabled():
+            fetch_monobank_usd_uah()
+    except Exception as exc:
+        logging.warning(f"growth job_queue tick: {exc}")

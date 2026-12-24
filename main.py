@@ -6,6 +6,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 
 # ── Database compatibility layer (SQLite + PostgreSQL) ──
 from db_compat import get_connection, get_table_columns, table_exists, USE_POSTGRES, _adapt_sql
+import growth_features
 from auth_security import (
     INIT_DATA_HEADER,
     ADMIN_TOKEN_HEADER,
@@ -858,10 +859,13 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
         nick_line = f"\n🪪 Нік: {player_nick}" if player_nick else ""
         bank_line = f"\n🏦 Банк: {payment_bank}" if payment_bank else ""
         text = (f"💰 ОПЛАТА (Mini App)!\n{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}")
-        ok_btn = json.dumps({"inline_keyboard": [[
-            {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
-            {"text": "❌ Відхилити", "callback_data": f"no_{order_id}"}
-        ]]})
+        ok_btn = json.dumps({"inline_keyboard": [
+            [
+                {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
+                {"text": "❌ Відхилити", "callback_data": f"no_{order_id}"},
+            ],
+            [{"text": "💬 Написати клієнту", "callback_data": f"msg_user:{user_id}:{order_id}"}],
+        ]})
         params = urllib.parse.urlencode({"chat_id": MY_ID, "text": text, "reply_markup": ok_btn}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
         urllib.request.urlopen(req, timeout=5)
@@ -1361,7 +1365,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "consecutive_days": (profile[2] if profile else 0),
                 "total_orders": total_orders, "total_spent": total_spent,
                 "total_uc": total_uc, "points": points, "achievements": ach_count,
-                "badge": badge
+                "badge": badge,
+                "checkin": growth_features.get_checkin_status(user_id),
+                "growth": growth_features.growth_public_settings(),
             }); return
 
         if path == "/api/points":
@@ -1448,8 +1454,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             sale = get_active_sale()
             result = {}
             for pack, base_price in ALL_PACKS.items():
-                override = db_query_one("SELECT price FROM price_overrides WHERE pack_name=?", (pack,))
-                price = override[0] if override else base_price
+                price = get_pack_price(pack)
                 if sale:
                     cats = sale.get("categories", [])
                     if "all" in cats or get_pack_category(pack) in cats:
@@ -1604,8 +1609,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = {}
             for pack, base_price in ALL_PACKS.items():
-                override = db_query_one("SELECT price FROM price_overrides WHERE pack_name=?", (pack,))
-                result[pack] = {"current": override[0] if override else base_price, "base": base_price}
+                result[pack] = {"current": get_pack_price(pack), "base": base_price}
             _json_response(self, {"ok": True, "prices": result}); return
 
         if path == "/api/admin/tg-prices":
@@ -1692,7 +1696,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _reject_user_auth(self, _auth_err); return
             rows = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (user_id,))
             items = [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in rows]
-            _json_response(self, {"ok": True, "items": items}); return
+            progress = growth_features.cart_progress_for_user(user_id)
+            _json_response(self, {"ok": True, "items": items, "progress": progress}); return
 
         if path == "/api/admin/carts":
             pwd = _admin_token_from_request(self)
@@ -1773,6 +1778,54 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "user": f"@{ticket[1]}" if ticket[1] else str(ticket[0]),
                 "category": ticket[2], "status": ticket[3]
             }}); return
+
+        if path == "/api/growth-settings":
+            _json_response(self, {"ok": True, "settings": growth_features.growth_public_settings()}); return
+
+        if path == "/api/checkin":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, growth_features.get_checkin_status(user_id)); return
+
+        if path == "/api/admin/push/presets":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {"ok": True, "presets": growth_features.list_presets()}); return
+
+        if path == "/api/admin/push/audience":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {"ok": True, "count": growth_features.audience_count()}); return
+
+        if path == "/api/admin/push/history":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {
+                "ok": True,
+                "history": growth_features.list_broadcast_history(),
+                "status": growth_features.get_broadcast_status(),
+            }); return
+
+        if path == "/api/admin/auto-pricing":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, growth_features.get_auto_pricing_config()); return
+
+        if path == "/api/admin/growth-settings":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {"ok": True, "settings": growth_features.growth_public_settings()}); return
 
         if path.startswith("/api/"):
             _json_response(self, {"ok": False, "error": "Невідомий метод API"}, 404); return
@@ -1889,6 +1942,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+            points_quote = growth_features.apply_points_discount(user_id, final_price, data.get("points_to_spend", 0))
+            if points_quote.get("discount_uah"):
+                final_price = points_quote["final_price"]
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec(
                 "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -1902,7 +1958,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if flash_order:
                 grant_achievement(user_id, "flash")
             _json_response(self, {"ok": True, "order_id": order_id, "final_price": final_price,
-                                  "discount": disc_pct}); return
+                                  "discount": disc_pct, "points_used": points_quote.get("points_used", 0),
+                                  "points_discount_uah": points_quote.get("discount_uah", 0)}); return
 
         if path == "/api/submit-tg-order":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -2356,12 +2413,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             chat_id, pack, user, player_id = res
             if action == "ok":
                 db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), order_id))
-                ref = db_query_one("SELECT referrer_id FROM referrals WHERE referred_id=?", (chat_id,))
-                if ref:
-                    done_cnt = db_query_one("SELECT COUNT(*) FROM orders WHERE chat_id=? AND status='done'", (chat_id,))
-                    if done_cnt and done_cnt[0] <= 1:
-                        db_exec("INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)", (ref[0], created_at_now()))
-                        _send_tg_message(ref[0], "🎉 Ваш реферал зробив першу покупку! Ви отримали знижку 1%.")
+                amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
+                growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
                 if "Мікс UC" in pack:
                     _send_tg_message(chat_id, f"✅ Мікс UC нараховано! 🎉\n💎 {pack}\nУсі UC вже у грі. Дякуємо за покупку! 🌸")
                 else:
@@ -2824,6 +2877,85 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 except: pass
             _json_response(self, {"ok": True, "message": f"Розсилку надіслано. Отримали: {sent}"}); return
 
+        if path == "/api/checkin":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, growth_features.perform_checkin(user_id)); return
+
+        if path == "/api/points-quote":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            total = _parse_int(data.get("amount"), 0) or 0
+            quote = growth_features.points_discount_quote(user_id, total, data.get("points_to_spend", 0))
+            quote["ok"] = True
+            _json_response(self, quote); return
+
+        if path == "/api/admin/push/test":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            session = _admin_sessions.get(pwd) or (0, 0)
+            result = growth_features.send_test_push(
+                session[0],
+                str(data.get("message", "")),
+                attach_shop_button=bool(data.get("attach_shop_button")),
+            )
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/push/send":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            if not data.get("confirm"):
+                _json_response(self, {"ok": False, "error": "Потрібне підтвердження розсилки"}, 400); return
+            session = _admin_sessions.get(pwd) or (0, 0)
+            wait = bool(data.get("wait")) or os.environ.get("GROWTH_SYNC_BROADCAST") == "1"
+            result = growth_features.start_broadcast(
+                str(data.get("message", "")),
+                attach_shop_button=bool(data.get("attach_shop_button")),
+                preset=str(data.get("preset", "") or "custom"),
+                admin_id=session[0] or MY_ID,
+                wait=wait,
+            )
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/auto-pricing":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = growth_features.save_auto_pricing_config(data if isinstance(data, dict) else {})
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/growth-settings":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = growth_features.save_growth_settings(data if isinstance(data, dict) else {})
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/message-user":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            user_id = _parse_int(data.get("user_id"), 0) or 0
+            text = str(data.get("text", "") or "")
+            order_id = str(data.get("order_id", "") or "").strip()
+            if user_id <= 0:
+                _json_response(self, {"ok": False, "error": "Невірний user_id"}, 400); return
+            if not text.strip():
+                _json_response(self, {"ok": False, "error": "Текст повідомлення порожній"}, 400); return
+            if len(text.strip()) > 3500:
+                _json_response(self, {"ok": False, "error": "Текст повідомлення задовгий"}, 400); return
+            result = growth_features.message_customer(user_id, text, order_id or None)
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
         if path == "/api/verify-payment":
             order_id = str(data.get("order_id", "")).strip()
             if not order_id:
@@ -2964,6 +3096,7 @@ def start_policy_server():
     server = ThreadingHTTPServer(("0.0.0.0", port), PolicyHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     logging.info(f"Веб-сервер запущено на порту {port}")
+    growth_features.start_background_jobs()
 
 
 def _db_backup_worker():
@@ -3134,6 +3267,9 @@ def get_policy_url():
     return f"https://{domain}/policy" if domain else "/policy"
 
 def get_pack_price(pack):
+    auto_price = growth_features.auto_price_for_pack(pack)
+    if auto_price:
+        return auto_price
     override = db_query_one("SELECT price FROM price_overrides WHERE pack_name=?", (pack,))
     if override:
         return override[0]
@@ -3264,28 +3400,33 @@ def get_user_discount(uid, pack_name):
     m = re.search(r"^(\d+)\s*UC", pack_name)
     if m:
         pack_uc = int(m.group(1))
+    pack_price_for_min = get_effective_price(pack_name)
     if pack_name in SMALL_UC:
         for pct in [5, 4, 3, 2, 1]:
             b = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (uid, f"discount_small_{pct}"))
-            if b: return pct, "promo", b[0]
+            if b and growth_features.bonus_min_amount_ok(b[0], pack_price_for_min):
+                return pct, "promo", b[0]
     if pack_name in MEDIUM_UC:
         for pct in [2, 1]:
             b = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (uid, f"discount_medium_{pct}"))
-            if b: return pct, "promo", b[0]
-    if pack_uc > 0:
-        custom = db_query("SELECT id, bonus_type, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND bonus_type LIKE 'discount_custom_%' AND used=0", (uid,))
-        best_pct, best_id = 0, None
-        for row in custom:
-            bid, bt, min_uc, max_uc = row
-            if (min_uc or 0) <= pack_uc <= (max_uc or 0):
-                try:
-                    pct = int(bt.split("_")[2])
-                except:
-                    pct = 0
-                if pct > best_pct:
-                    best_pct, best_id = pct, bid
-        if best_pct > 0:
-            return best_pct, "promo", best_id
+            if b and growth_features.bonus_min_amount_ok(b[0], pack_price_for_min):
+                return pct, "promo", b[0]
+    custom = db_query("SELECT id, bonus_type, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND bonus_type LIKE 'discount_custom_%' AND used=0", (uid,))
+    best_pct, best_id = 0, None
+    for row in custom:
+        bid, bt, min_uc, max_uc = row
+        uc_ok = True
+        if pack_uc > 0 and ((min_uc or 0) or (max_uc or 0)):
+            uc_ok = (min_uc or 0) <= pack_uc <= (max_uc or 999999)
+        if uc_ok and growth_features.bonus_min_amount_ok(bid, pack_price_for_min):
+            try:
+                pct = int(bt.split("_")[2])
+            except:
+                pct = 0
+            if pct > best_pct:
+                best_pct, best_id = pct, bid
+    if best_pct > 0:
+        return best_pct, "promo", best_id
     r = db_query_one("SELECT id FROM ref_discounts WHERE user_id=? LIMIT 1", (uid,))
     if r: return 1, "ref", r[0]
     return 0, None, None
@@ -4051,6 +4192,21 @@ async def find_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     header = f"🔎 Знайдено: {len(orders)} замовлень\n\n" if len(orders) > 1 else "🔎 Замовлення:\n\n"
     await update.message.reply_text(header + "\n".join(lines))
 
+async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    if not is_admin(uid):
+        await update.message.reply_text("⛔ Тільки для адміна."); return
+    if not context.args or len(context.args) < 2:
+        await update.message.reply_text("Використання: /msg <user_id> <текст>"); return
+    target_id = _parse_int(context.args[0], 0) or 0
+    text = " ".join(context.args[1:]).strip()
+    result = growth_features.message_customer(target_id, text)
+    if result.get("ok"):
+        await update.message.reply_text(f"✅ Повідомлення надіслано клієнту {target_id}.")
+    else:
+        await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося надіслати'}")
+
+
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not is_admin(uid):
@@ -4113,6 +4269,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if not update.message.text: return
     text = update.message.text
+    if is_admin(uid) and growth_features.get_admin_message_awaiting(uid):
+        if text.strip() in ("❌ Скасувати", "/cancel"):
+            growth_features.cancel_admin_message(uid)
+            return
+        growth_features.submit_admin_message(uid, text)
+        return
+    if growth_features.get_refund_awaiting(uid):
+        if text.strip() in ("❌ Скасувати", "/cancel"):
+            growth_features.cancel_refund_request(uid)
+            return
+        growth_features.submit_refund_card(uid, text, username=(update.effective_user.username or ""))
+        return
     state = user_states.get(uid)
     if state == "ADMIN_MODE" and is_admin(uid) and not _admin_session_valid(uid):
         _admin_logout(uid)
@@ -4137,6 +4305,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         else:
             await update.message.reply_text("❌ Mini App тимчасово недоступний.")
+        return
+
+    if growth_features.get_review_pending(uid):
+        result = growth_features.save_order_review(uid, text, username=(update.effective_user.username or ""))
+        if result.get("retry"):
+            return
+        user_states[uid] = None
+        if not result.get("ok"):
+            await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося зберегти відгук'}")
         return
 
     if state == "WAIT_REVIEW":
@@ -4387,7 +4564,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🔗 Ваше посилання:\n{ref_link}\n\n"
             f"👤 Запрошено людей: {len(refs)}\n"
             f"🎁 Знижок доступно (1%): {len(discounts)}\n\n"
-            f"За кожного друга, що зробить покупку — знижка 1%!\n"
+            f"За кожного друга — знижка 1% лише після його оплаченого замовлення.\n"
+            f"Просте запрошення або /start винагороду не нараховує.\n"
             f"· · · Z · · ·"
         )
         await update.message.reply_text(msg); return
@@ -4617,6 +4795,88 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     data = q.data
 
+    if data.startswith("msg_user:"):
+        if not is_admin(q.from_user.id):
+            return
+        parts = data.split(":")
+        target_id = _parse_int(parts[1] if len(parts) > 1 else 0, 0) or 0
+        order_id = parts[2] if len(parts) > 2 else ""
+        growth_features.start_admin_message_prompt(q.from_user.id, target_id, order_id or None)
+        return
+
+    if data == "msg_cancel":
+        if not is_admin(q.from_user.id):
+            return
+        growth_features.cancel_admin_message(q.from_user.id)
+        return
+
+    if data.startswith("refund_req:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.start_refund_request(q.from_user.id, order_id)
+        if not result.get("ok"):
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося створити запит на повернення'}")
+            except Exception:
+                pass
+        return
+
+    if data == "refund_cancel":
+        growth_features.cancel_refund_request(q.from_user.id)
+        return
+
+    if data.startswith("refund_done:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.complete_refund(q.from_user.id, order_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
+        return
+
+    if data.startswith("refund_reject:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.reject_refund(q.from_user.id, order_id)
+        if result.get("forbidden"):
+            return
+        try:
+            await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
+        except Exception:
+            pass
+        return
+
+    if data.startswith("rev_star:"):
+        parts = data.split(":")
+        order_id = parts[1] if len(parts) > 1 else ""
+        rating = _parse_int(parts[2] if len(parts) > 2 else 0, 0) or 0
+        result = growth_features.start_order_review(q.from_user.id, order_id, rating)
+        if result.get("ok"):
+            user_states[q.from_user.id] = "WAIT_REVIEW"
+        else:
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("rev_comment:"):
+        order_id = data.split(":", 1)[1]
+        result = growth_features.start_order_review(q.from_user.id, order_id, None)
+        if result.get("ok"):
+            user_states[q.from_user.id] = "WAIT_REVIEW"
+        else:
+            try:
+                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("rev_dismiss:"):
+        order_id = data.split(":", 1)[1]
+        growth_features.dismiss_review_reminder(q.from_user.id, order_id)
+        return
+
     if data == "leave_review":
         user_states[q.from_user.id] = "WAIT_REVIEW"
         await context.bot.send_message(q.from_user.id, "✍️ Напишіть ваш відгук:")
@@ -4769,13 +5029,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id, pack = res
         db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), order_id))
         log_admin_action(q.from_user.id, "ORDER_DONE", f"order={order_id} pack={pack} user={chat_id}")
-        ref = db_query_one("SELECT referrer_id FROM referrals WHERE referred_id=?", (chat_id,))
-        if ref:
-            done_cnt = db_query_one("SELECT COUNT(*) FROM orders WHERE chat_id=? AND status='done'", (chat_id,))
-            if done_cnt and done_cnt[0] <= 1:
-                db_exec("INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)", (ref[0], created_at_now()))
-                try: await context.bot.send_message(ref[0], "🎉 Ваш реферал зробив першу покупку! Ви отримали знижку 1%.")
-                except: pass
+        amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
+        growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
         if "Мікс UC" in pack:
             done_msg = f"✅ Мікс UC нараховано! 🎉\n💎 {dynamic_label(pack)}\nУсі UC вже у грі. Дякуємо! 🌸"
         else:
@@ -5065,6 +5320,7 @@ def main():
     app.add_handler(CommandHandler("stats", stats_command))
     app.add_handler(CommandHandler("find", find_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
+    app.add_handler(CommandHandler("msg", msg_command))
     app.add_handler(CommandHandler("achievements", achievements_command))
     app.add_handler(CommandHandler("profile", profile_command))
     app.add_handler(CommandHandler("setprice", setprice_command))
@@ -5085,8 +5341,35 @@ def main():
     app.add_handler(CallbackQueryHandler(callback))
     if app.job_queue:
         app.job_queue.run_repeating(_send_db_to_owner, interval=3600, first=3600)
+        app.job_queue.run_repeating(growth_features.job_queue_tick, interval=300, first=60)
     logging.info("Бот запущено!")
     app.run_polling(drop_pending_updates=True)
+
+def _configure_growth_features():
+    growth_features.configure(
+        db_query=db_query,
+        db_query_one=db_query_one,
+        db_exec=db_exec,
+        get_setting=get_setting,
+        set_setting=set_setting,
+        created_at_now=created_at_now,
+        owner_id=MY_ID,
+        get_miniapp_url=get_miniapp_url,
+        is_banned=is_banned,
+        add_points=add_points,
+        get_points=get_points,
+        send_tg_message=_send_tg_message,
+        bot_token=TOKEN,
+        get_table_columns=get_table_columns,
+        conn=conn,
+        all_packs=ALL_PACKS,
+        get_effective_price=get_effective_price,
+        is_admin=is_admin,
+    )
+    growth_features.ensure_schema()
+
+
+_configure_growth_features()
 
 if __name__ == "__main__":
     import time as _time

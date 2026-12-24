@@ -18,6 +18,16 @@ _INSERT_OR_REPLACE_PKS = {
     'points_price_overrides': 'item_id',
     'banned_users': 'user_id',
     'promo_codes': 'code',
+    'pack_usd_costs': 'pack_name',
+    'cart_reminders': 'user_id',
+    'checkin_streaks': 'user_id',
+    'referral_rewards': 'referred_id',
+    'order_growth_rewards': 'order_id',
+    'order_delay_notices': 'order_id',
+    'refund_awaiting': 'user_id',
+    'refund_requests': 'order_id',
+    'review_reminders': 'order_id',
+    'review_pending': 'user_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -38,6 +48,16 @@ _INSERT_OR_IGNORE_PKS = {
     'custom_points_items': 'id',
     'referrals': 'referred_id',
     'fake_pay_log': 'user_id',
+    'pack_usd_costs': 'pack_name',
+    'cart_reminders': 'user_id',
+    'checkin_streaks': 'user_id',
+    'referral_rewards': 'referred_id',
+    'order_growth_rewards': 'order_id',
+    'order_delay_notices': 'order_id',
+    'refund_awaiting': 'user_id',
+    'refund_requests': 'order_id',
+    'review_reminders': 'order_id',
+    'review_pending': 'user_id',
 }
 
 
