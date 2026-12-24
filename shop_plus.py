@@ -62,7 +62,11 @@ CHANNEL_MEMBER_OK = {"creator", "administrator", "member", "restricted"}
 
 _ctx = {}
 _fulfillment_cache = {"at": 0.0, "payload": None}
-_leaderboard_cache = {"at": 0.0, "month": "", "payload": None}
+_leaderboard_cache = {"at": 0.0, "month": "", "payload": None, "rows": None, "vip_map": None}
+_leaderboard_lock = threading.Lock()
+_vip_catalog_cache = {"at": 0.0, "payload": None}
+_vip_catalog_lock = threading.Lock()
+VIP_CATALOG_TTL_SEC = 45
 _jobs_started = False
 _jobs_lock = threading.Lock()
 _channel_member_cache = {}
@@ -456,6 +460,7 @@ def save_settings(data):
             invalidate()
         except Exception:
             pass
+    invalidate_settings_derived_caches()
     return {"ok": True, "settings": public_settings()}
 
 
@@ -795,7 +800,24 @@ def apply_vip_discount(user_id, pack, price):
     return max(1, int(base * (100 - pct) / 100)), pct
 
 
+def invalidate_settings_derived_caches():
+    with _vip_catalog_lock:
+        _vip_catalog_cache["payload"] = None
+        _vip_catalog_cache["at"] = 0.0
+    with _leaderboard_lock:
+        _leaderboard_cache["payload"] = None
+        _leaderboard_cache["rows"] = None
+        _leaderboard_cache["vip_map"] = None
+        _leaderboard_cache["at"] = 0.0
+    _fulfillment_cache["payload"] = None
+
+
 def vip_public_catalog():
+    now = time.time()
+    with _vip_catalog_lock:
+        cached = _vip_catalog_cache.get("payload")
+        if cached is not None and (now - float(_vip_catalog_cache.get("at") or 0)) < VIP_CATALOG_TTL_SEC:
+            return json.loads(json.dumps(cached))
     items = []
     price_fn = _ctx.get("get_effective_price")
     for tier, pack in VIP_PACK_BY_TIER.items():
@@ -822,7 +844,10 @@ def vip_public_catalog():
             "presentation": vip_tier_presentation(cfg),
             "perks": vip_perk_lines(cfg),
         })
-    return items
+    with _vip_catalog_lock:
+        _vip_catalog_cache["payload"] = items
+        _vip_catalog_cache["at"] = time.time()
+    return json.loads(json.dumps(items))
 
 
 def vip_program_intro():
@@ -1105,41 +1130,54 @@ def _mask_buyer(username, user_id):
 
 def monthly_leaderboard(viewer_id=None, month_key=None):
     month_key, start, end = _month_bounds(month_key)
-    cache_ok = (
-        _leaderboard_cache.get("payload") is not None
-        and _leaderboard_cache.get("month") == month_key
-        and (time.time() - float(_leaderboard_cache.get("at") or 0)) < LEADERBOARD_TTL_SEC
-        and not viewer_id
-    )
-    if cache_ok:
-        return _leaderboard_cache["payload"]
-    sql = """
-        SELECT o.chat_id,
-               MAX(o.user) AS username,
-               COUNT(*) AS orders,
-               COALESCE(SUM(CAST(COALESCE(o.amount, 0) AS INTEGER)), 0) AS spent
-        FROM orders o
-        WHERE o.status='done'
-          AND COALESCE(o.completed_at, o.created_at) >= ?
-          AND COALESCE(o.completed_at, o.created_at) < ?
-        GROUP BY o.chat_id
-        ORDER BY spent DESC, orders DESC
-        LIMIT 50
-    """
-    try:
-        rows = _db_query(sql, (start, end))
-    except Exception as exc:
-        logging.warning(f"leaderboard query failed: {exc}")
-        rows = []
+    now = time.time()
+    rows = None
+    vip_map = None
+    with _leaderboard_lock:
+        cache_ok = (
+            _leaderboard_cache.get("rows") is not None
+            and _leaderboard_cache.get("month") == month_key
+            and (now - float(_leaderboard_cache.get("at") or 0)) < LEADERBOARD_TTL_SEC
+        )
+        if cache_ok:
+            rows = list(_leaderboard_cache.get("rows") or [])
+            vip_map = dict(_leaderboard_cache.get("vip_map") or {})
+    if rows is None:
+        sql = """
+            SELECT o.chat_id,
+                   MAX(o.user) AS username,
+                   COUNT(*) AS orders,
+                   COALESCE(SUM(CAST(COALESCE(o.amount, 0) AS INTEGER)), 0) AS spent
+            FROM orders o
+            WHERE o.status='done'
+              AND COALESCE(o.completed_at, o.created_at) >= ?
+              AND COALESCE(o.completed_at, o.created_at) < ?
+            GROUP BY o.chat_id
+            ORDER BY spent DESC, orders DESC
+            LIMIT 50
+        """
+        try:
+            rows = _db_query(sql, (start, end)) or []
+        except Exception as exc:
+            logging.warning(f"leaderboard query failed: {exc}")
+            rows = []
+        vip_map = load_vip_map([row[0] for row in (rows or [])[:5]])
+        with _leaderboard_lock:
+            _leaderboard_cache.update({
+                "at": time.time(),
+                "month": month_key,
+                "rows": list(rows or []),
+                "vip_map": dict(vip_map or {}),
+                "payload": None,
+            })
     ranked = []
     viewer_rank = None
     viewer_spent = 0
     viewer_orders = 0
     vid = _parse_int(viewer_id, 0) or 0
-    vip_map = load_vip_map([row[0] for row in (rows or [])[:5]])
     for idx, row in enumerate(rows or [], start=1):
         uid = _parse_int(row[0], 0) or 0
-        vip = vip_map.get(uid) or {}
+        vip = (vip_map or {}).get(uid) or {}
         item = {
             "rank": idx,
             "name": _mask_buyer(row[1], uid),
@@ -1166,7 +1204,8 @@ def monthly_leaderboard(viewer_id=None, month_key=None):
         "reward_text": "Топ-3 місяця: статус і одноразовий купон −5%. Без грошових призів.",
     }
     if not viewer_id:
-        _leaderboard_cache.update({"at": time.time(), "month": month_key, "payload": payload})
+        with _leaderboard_lock:
+            _leaderboard_cache["payload"] = payload
     return payload
 
 
@@ -1447,8 +1486,13 @@ def on_order_completed(order_id, user_id, amount=0, pack=None, send_share=True):
     maybe_grant_vip_weekly_spin(user_id)
     if send_share:
         send_share_notice(user_id, order_id)
-    _fulfillment_cache["payload"] = None
-    _leaderboard_cache["payload"] = None
+    invalidate_settings_derived_caches()
+    inv = _ctx.get("invalidate_read_caches")
+    if inv:
+        try:
+            inv(user_id)
+        except Exception:
+            pass
     return True
 
 

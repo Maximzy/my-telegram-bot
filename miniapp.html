@@ -1816,6 +1816,7 @@ let freePrizes = [], paidPrizes = [];
 let prices = {};
 let curGiftName = '', curGiftImg = '';
 let curCat = null, curPack = null;
+let uiNavToken = 0;
 let curTgCat = null, curTgPack = null, tgStarsAmount = 0;
 let tgStarsRate = 0.81, tgStarsMin = 50, tgStarsMax = 100000, tgShopTag = '', tgPremiumPacks = [];
 let paidWheelPrice = 40;
@@ -1826,6 +1827,8 @@ let pricesFetchedAt = 0;
 const PRICES_LS_KEY = 'nezuko_miniapp_prices';
 const PRICES_FRESH_MS = 30000;
 const BONUSES_FRESH_MS = 30000;
+const PRICE_ALERTS_FRESH_MS = 30000;
+let priceAlertsFetchedAt = 0;
 
 async function loadUserBonuses(force=false) {
   if (!uid) return;
@@ -2072,7 +2075,7 @@ async function initUser() {
     try {
       await loadUserBonuses();
       renderPopular();
-      if (curCat) await showPacks(curCat);
+      if (canRefreshShopPacks(curCat)) await showPacks(curCat);
     } catch(e) {}
   };
   if (uid) {
@@ -2100,6 +2103,33 @@ function showWithAnim(el) {
   el.classList.remove('anim-in');
   void el.offsetWidth;
   el.classList.add('anim-in');
+}
+
+function bumpUiNav() {
+  uiNavToken += 1;
+  return uiNavToken;
+}
+
+function currentUiNav() {
+  return uiNavToken;
+}
+
+function isUiNavCurrent(token) {
+  return token === uiNavToken;
+}
+
+function isScreenVisible(id) {
+  const el = document.getElementById(id);
+  return !!(el && el.style.display !== 'none');
+}
+
+function isTabActive(tabId) {
+  const el = document.getElementById(tabId);
+  return !!(el && el.classList.contains('active'));
+}
+
+function canApplyShopNav(token, screenId) {
+  return isUiNavCurrent(token) && isTabActive('tab-shop') && (!screenId || isScreenVisible(screenId));
 }
 
 // ─── BOTTOM NAV ──────────────────────────────────────────────────────────────
@@ -2140,6 +2170,7 @@ document.querySelectorAll('.nav-item').forEach(el => {
     const tab = el.dataset.tab;
     const newIdx = _TAB_ORDER.indexOf(tab);
     const goRight = newIdx > _curTabIdx;
+    bumpUiNav();
 
     // Directional slide on new tab
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active','tab-from-right','tab-from-left'));
@@ -2167,6 +2198,7 @@ document.querySelectorAll('.nav-item').forEach(el => {
 document.querySelectorAll('#svcTabs .sub-tab').forEach(el => {
   el.addEventListener('click', () => {
     const svc = el.dataset.svc;
+    bumpUiNav();
     document.querySelectorAll('.svc').forEach(s => s.style.display = 'none');
     document.querySelectorAll('#svcTabs .sub-tab').forEach(t => t.classList.remove('active'));
     showWithAnim(document.getElementById('svc-' + svc));
@@ -2189,6 +2221,7 @@ document.querySelectorAll('#svcTabs .sub-tab').forEach(el => {
 document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
   el.addEventListener('click', () => {
     const tab = el.dataset.atab;
+    bumpUiNav();
     document.querySelectorAll('.atab').forEach(t => t.style.display = 'none');
     document.querySelectorAll('#aTabs .sub-tab').forEach(t => t.classList.remove('active'));
     showWithAnim(document.getElementById('atab-' + tab));
@@ -2406,6 +2439,7 @@ const CAT_LABEL = {
 };
 
 function renderPackList(cat) {
+  if (curCat !== cat) return;
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
   document.getElementById('packTitle').innerHTML = CAT_LABEL[cat];
   const riseNote = cat === 'rise'
@@ -2446,7 +2480,16 @@ function renderPackList(cat) {
   refreshCatalogUx(isUcCat);
 }
 
+function shopPacksAreVisible() {
+  return document.getElementById('shopPacks')?.style.display !== 'none';
+}
+
+function canRefreshShopPacks(cat) {
+  return !!cat && curCat === cat && shopPacksAreVisible() && isTabActive('tab-shop');
+}
+
 async function showPacks(cat) {
+  const token = bumpUiNav();
   curCat = cat;
   renderPackList(cat);
   if (!uid) return;
@@ -2456,7 +2499,8 @@ async function showPacks(cat) {
   }
   jobs.push(loadPriceAlerts());
   Promise.all(jobs).then(() => {
-    if (curCat === cat) renderPackList(cat);
+    if (!isUiNavCurrent(token)) return;
+    if (canRefreshShopPacks(cat)) renderPackList(cat);
   }).catch(() => {});
 }
 
@@ -2464,8 +2508,10 @@ let curGroup = '';
 let shopSubView = 'group';
 
 function showGroup(group) {
+  bumpUiNav();
   curGroup = group;
   shopSubView = 'group';
+  document.getElementById('shopPacks').style.display = 'none';
   const list = document.getElementById('subCatsList');
   if (group === 'pubg') {
     list.innerHTML = `
@@ -2523,7 +2569,10 @@ function showGroup(group) {
 }
 
 function showUCSizes() {
+  bumpUiNav();
   shopSubView = 'uc_sizes';
+  curCat = '';
+  document.getElementById('shopPacks').style.display = 'none';
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
     <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
@@ -2560,14 +2609,19 @@ function backFromSubCats() {
 }
 
 function backToGroups() {
+  bumpUiNav();
   document.getElementById('shopSubCats').style.display = 'none';
+  document.getElementById('shopPacks').style.display = 'none';
   curGroup = '';
   shopSubView = 'group';
+  curCat = '';
   showWithAnim(document.getElementById('shopCats'));
 }
 
 function backToCats() {
+  bumpUiNav();
   document.getElementById('shopPacks').style.display = 'none';
+  curCat = '';
   if (curGroup) {
     showWithAnim(document.getElementById('shopSubCats'));
   } else {
@@ -2576,12 +2630,14 @@ function backToCats() {
 }
 
 async function selectPack(p) {
+  const token = bumpUiNav();
   curPack = p;
   document.getElementById('selPackName').textContent = stripPackPrice(p);
   document.getElementById('selPackPrice').textContent = (prices[p] || 0) + ' грн';
   document.getElementById('discInfo').textContent = '';
   if (uid) {
     if (!userBonuses.length) await loadUserBonuses();
+    if (!canApplyShopNav(token)) return;
     const bestDisc = getPackDiscount(p, userBonuses);
     if (bestDisc > 0) {
       const base = prices[p] || 0;
@@ -2593,6 +2649,7 @@ async function selectPack(p) {
         '✂️ Знижка ' + bestDisc + '% — економія ' + (base - dp) + ' грн';
     }
   }
+  if (!canApplyShopNav(token)) return;
   document.getElementById('shopPacks').style.display = 'none';
   document.getElementById('shopCats').style.display = 'none';
   document.getElementById('shopSubCats').style.display = 'none';
@@ -2604,17 +2661,20 @@ async function selectPack(p) {
 }
 
 function backToPacks() {
+  bumpUiNav();
   document.getElementById('shopId').style.display = 'none';
   if (curCat) showPacks(curCat);
   else { showWithAnim(document.getElementById('shopCats')); }
 }
 
 function backToId() {
+  bumpUiNav();
   document.getElementById('shopPay').style.display = 'none';
   showWithAnim(document.getElementById('shopId'));
 }
 
 function goToPayment() {
+  bumpUiNav();
   const gid = document.getElementById('gameIdInput').value.trim();
   if (!gid || gid.length < 5) { toast('Введіть правильний ігровий ID', 'error'); return; }
   const gnick = document.getElementById('gameNickInput').value.trim();
@@ -2679,6 +2739,7 @@ function updateMixTotals() {
 }
 
 function backMixToId() {
+  bumpUiNav();
   mixExtra = []; mixCounts = {};
   document.getElementById('shopMix').style.display = 'none';
   showWithAnim(document.getElementById('shopId'));
@@ -2688,6 +2749,7 @@ function skipMix() { mixExtra = []; mixCounts = {}; goToPaymentDirect(); }
 function confirmMix() { goToPaymentDirect(); }
 
 function goToPaymentDirect() {
+  bumpUiNav();
   const gid = document.getElementById('gameIdInput').value.trim();
   const gnick = document.getElementById('gameNickInput').value.trim();
   const allPacks = [curPack, ...mixExtra];
@@ -2774,12 +2836,14 @@ function selectPayCard(idx) {
 }
 
 async function loadPayCards() {
+  const token = currentUiNav();
   try {
     const r = await api('/api/payment-cards');
     _payCards = (r.ok && r.cards && r.cards.length) ? r.cards : [{bank_name:'Карта', card_number:'4874070020367247'}];
   } catch(e) {
     _payCards = [{bank_name:'Карта', card_number:'4874070020367247'}];
   }
+  if (!isUiNavCurrent(token)) return;
   _selectedCardIdx = 0;
   renderPayCardSelector();
 }
@@ -2792,6 +2856,7 @@ function copyCard() {
 }
 
 async function submitOrder() {
+  const token = currentUiNav();
   const btn = document.getElementById('payBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
   const giftOn = !!document.getElementById('payGiftToggle')?.checked;
@@ -2827,6 +2892,10 @@ async function submitOrder() {
   const r = await api('/api/submit-order', 'POST', payload);
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
+    if (!canApplyShopNav(token, 'shopPay')) {
+      toast('Замовлення створено', 'success');
+      return;
+    }
     if (r.final_price && !mixFinalPack) {
       const basePrice = prices[curPack] || 0;
       const fp = r.final_price;
@@ -2854,6 +2923,7 @@ async function submitOrder() {
 }
 
 async function verifyPaymentFromMiniApp() {
+  const token = currentUiNav();
   const btn = document.getElementById('verifyPayBtn');
   const resultDiv = document.getElementById('verifyResult');
   const orderId = document.getElementById('doneId').textContent.trim();
@@ -2862,6 +2932,7 @@ async function verifyPaymentFromMiniApp() {
   resultDiv.style.display = 'none';
   try {
     const r = await api('/api/verify-payment', 'POST', { order_id: orderId });
+    if (!canApplyShopNav(token, 'shopDone')) return;
     resultDiv.style.display = 'block';
     if (r.ok && r.verified) {
       resultDiv.style.background = 'rgba(76,175,80,.15)';
@@ -2876,6 +2947,7 @@ async function verifyPaymentFromMiniApp() {
       btn.disabled = false; btn.textContent = '⏳ Перевірити оплату';
     }
   } catch {
+    if (!canApplyShopNav(token, 'shopDone')) return;
     resultDiv.style.display = 'block';
     resultDiv.style.background = 'rgba(244,67,54,.15)';
     resultDiv.style.color = '#F44336';
@@ -2885,12 +2957,18 @@ async function verifyPaymentFromMiniApp() {
 }
 
 function resetShop() {
+  bumpUiNav();
   document.getElementById('shopDone').style.display = 'none';
   document.getElementById('shopId').style.display = 'none';
   document.getElementById('shopMix').style.display = 'none';
   document.getElementById('shopPacks').style.display = 'none';
+  document.getElementById('shopSubCats').style.display = 'none';
   document.getElementById('shopTg').style.display = 'none';
   document.getElementById('shopTgPay').style.display = 'none';
+  const shopGifts = document.getElementById('shopGifts');
+  if (shopGifts) shopGifts.style.display = 'none';
+  const shopGiftPay = document.getElementById('shopGiftPay');
+  if (shopGiftPay) shopGiftPay.style.display = 'none';
   const dpInfo = document.getElementById('donePayInfo');
   if (dpInfo) dpInfo.style.display = 'none';
   const vBtn = document.getElementById('verifyPayBtn');
@@ -2915,10 +2993,13 @@ function resetShop() {
 
 // ─── TG STARS / PREMIUM ──────────────────────────────────────────────────────
 async function showTgShop(cat) {
+  const token = bumpUiNav();
   curTgCat = cat;
   curTgPack = null;
+  curCat = '';
   document.getElementById('shopCats').style.display = 'none';
   document.getElementById('shopSubCats').style.display = 'none';
+  document.getElementById('shopPacks').style.display = 'none';
   document.getElementById('tgStarsSection').style.display = cat === 'stars' ? '' : 'none';
   document.getElementById('tgPremiumSection').style.display = cat === 'premium' ? '' : 'none';
   document.getElementById('starsPriceCalc').style.display = 'none';
@@ -2927,6 +3008,7 @@ async function showTgShop(cat) {
   showWithAnim(document.getElementById('shopTg'));
   try {
     const r = await api('/api/tg-config');
+    if (!canApplyShopNav(token, 'shopTg')) return;
     if (r.ok) {
       tgStarsRate = r.stars_rate || 0.81;
       tgStarsMin = r.stars_min || 50;
@@ -2943,6 +3025,7 @@ async function showTgShop(cat) {
       }
     }
   } catch(e) {}
+  if (!canApplyShopNav(token, 'shopTg')) return;
   if (!tgPremiumPacks.length) {
     tgPremiumPacks = [
       {id:'prem_3m',  label:'Telegram Premium 3 міс',  price: 530},
@@ -2986,6 +3069,7 @@ function updateStarsPrice() {
 }
 
 function goToTgPay() {
+  bumpUiNav();
   const tgTag = document.getElementById('tgTagInput').value.trim();
   if (!tgTag || tgTag.length < 3) { toast('Введіть ваш Telegram тег (@тег)', 'error'); return; }
   let packName, amount;
@@ -3011,6 +3095,7 @@ function goToTgPay() {
 }
 
 function backTgToCats() {
+  bumpUiNav();
   document.getElementById('shopTg').style.display = 'none';
   if (curGroup) {
     showWithAnim(document.getElementById('shopSubCats'));
@@ -3021,9 +3106,11 @@ function backTgToCats() {
 
 /* ── GIFTS ── */
 function showGifts() {
+  bumpUiNav();
   ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay','shopGiftPay'].forEach(id => {
     const el = document.getElementById(id); if (el) el.style.display = 'none';
   });
+  curCat = '';
   curGiftName = ''; curGiftImg = '';
   document.querySelectorAll('.gift-item-card').forEach(c => c.classList.remove('selected'));
   document.getElementById('giftSelected').style.display = 'none';
@@ -3032,6 +3119,7 @@ function showGifts() {
   showWithAnim(document.getElementById('shopGifts'));
 }
 function backGiftsToCats() {
+  bumpUiNav();
   document.getElementById('shopGifts').style.display = 'none';
   if (curGroup) {
     showWithAnim(document.getElementById('shopSubCats'));
@@ -3051,6 +3139,7 @@ function selectGift(name, imgFile, el) {
   document.getElementById('giftSelected').style.display = 'block';
 }
 function goToGiftPay() {
+  const token = bumpUiNav();
   const tag = document.getElementById('giftTgTagInput').value.trim();
   if (!curGiftName) { toast('Оберіть подарунок', 'error'); return; }
   if (!tag) { toast('Введіть ваш Telegram тег', 'error'); return; }
@@ -3063,9 +3152,13 @@ function goToGiftPay() {
   document.getElementById('shopGifts').style.display = 'none';
   showWithAnim(document.getElementById('shopGiftPay'));
   _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay');
-  loadPayCards().then(() => _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay'));
+  loadPayCards().then(() => {
+    if (!canApplyShopNav(token, 'shopGiftPay')) return;
+    _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay');
+  });
 }
 function backToGifts() {
+  bumpUiNav();
   document.getElementById('shopGiftPay').style.display = 'none';
   showWithAnim(document.getElementById('shopGifts'));
 }
@@ -3077,6 +3170,7 @@ function copyGiftCard() {
     .catch(() => {});
 }
 async function submitGiftOrder(btn) {
+  const token = currentUiNav();
   const tag = document.getElementById('giftPayTag').textContent.trim();
   if (!tag || !curGiftName) { toast('Помилка даних', 'error'); return; }
   if (!btn) btn = document.querySelector('#shopGiftPay .btn');
@@ -3088,6 +3182,10 @@ async function submitGiftOrder(btn) {
       user_id: uid, username: uname, pack: curGiftName, tg_tag: tag, amount: giftLivePrice(curGiftName) || 0, category: 'gift', payment_bank: _gBank
     });
     if (r.ok) {
+      if (!canApplyShopNav(token, 'shopGiftPay')) {
+        toast('Замовлення створено', 'success');
+        return;
+      }
       document.getElementById('shopGiftPay').style.display = 'none';
       document.getElementById('doneId').textContent = r.order_id || '';
       showWithAnim(document.getElementById('shopDone'));
@@ -3097,6 +3195,7 @@ async function submitGiftOrder(btn) {
 }
 
 function backToTgStep1() {
+  bumpUiNav();
   document.getElementById('shopTgPay').style.display = 'none';
   showWithAnim(document.getElementById('shopTg'));
 }
@@ -3109,6 +3208,7 @@ function copyTgCard() {
 }
 
 async function submitTgOrder() {
+  const token = currentUiNav();
   const tgTag = document.getElementById('tgPayTag').textContent.trim();
   const packName = document.getElementById('tgPayPackName').textContent;
   const amtStr = document.getElementById('tgPayAmt').textContent.replace(/\D/g, '');
@@ -3125,6 +3225,10 @@ async function submitTgOrder() {
   });
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
+    if (!canApplyShopNav(token, 'shopTgPay')) {
+      toast('Замовлення створено', 'success');
+      return;
+    }
     document.getElementById('shopTgPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
     showWithAnim(document.getElementById('shopDone'));
@@ -3172,6 +3276,7 @@ async function removeFromCart(id) {
 }
 
 function buyFromCart(pack) {
+  bumpUiNav();
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   const shopNav = document.querySelector('.nav-item[data-tab="shop"]');
@@ -3187,6 +3292,7 @@ function buyFromCart(pack) {
 }
 
 function switchOrdersTab(el, tab) {
+  bumpUiNav();
   document.querySelectorAll('#tab-orders .sub-tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
   document.getElementById('otab-orders').style.display = tab === 'orders' ? '' : 'none';
@@ -3314,6 +3420,7 @@ function solveUcBundleJs(target) {
 }
 
 async function loadSavedPlayers() {
+  const token = currentUiNav();
   const box = document.getElementById('savedPlayerChips');
   if (!uid) {
     savedPlayers = [];
@@ -3321,6 +3428,7 @@ async function loadSavedPlayers() {
     return;
   }
   const r = await api('/api/saved-players?user_id=' + uid);
+  if (!isUiNavCurrent(token)) return;
   savedPlayers = r.players || [];
   lastUcOrder = r.last_order || lastUcOrder;
   renderSavedPlayerChips();
@@ -3360,11 +3468,15 @@ async function deleteSavedPlayer(pid) {
   else toast(r.error || 'Помилка', 'error');
 }
 
-async function loadPriceAlerts() {
+async function loadPriceAlerts(force=false) {
+  const token = currentUiNav();
+  if (!force && priceAlertsFetchedAt && (Date.now() - priceAlertsFetchedAt) < PRICE_ALERTS_FRESH_MS) return;
   priceAlertPacks = new Set();
   newRpAlertOn = false;
   if (!uid) return;
   const r = await api('/api/price-alerts?user_id=' + uid);
+  if (!isUiNavCurrent(token)) return;
+  priceAlertsFetchedAt = Date.now();
   (r.alerts || []).forEach(a => {
     if (a.alert_type === 'price_drop' && a.pack_key) priceAlertPacks.add(a.pack_key);
     if (a.alert_type === 'new_rp') newRpAlertOn = true;
@@ -3375,18 +3487,23 @@ async function loadPriceAlerts() {
 
 async function togglePackPriceAlert(pack) {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const token = currentUiNav();
   const r = await api('/api/price-alerts/toggle', 'POST', { user_id: uid, alert_type: 'price_drop', pack_key: pack });
   if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
-  await loadPriceAlerts();
-  if (curCat) showPacks(curCat);
+  priceAlertsFetchedAt = 0;
+  await loadPriceAlerts(true);
+  if (isUiNavCurrent(token) && canRefreshShopPacks(curCat)) showPacks(curCat);
   toast(r.active ? 'Сповіщення про знижку увімкнено' : 'Сповіщення вимкнено', 'success');
 }
 
 async function toggleNewRpAlert() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const token = currentUiNav();
   const r = await api('/api/price-alerts/toggle', 'POST', { user_id: uid, alert_type: 'new_rp', pack_key: 'new_rp' });
   if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
-  await loadPriceAlerts();
+  priceAlertsFetchedAt = 0;
+  await loadPriceAlerts(true);
+  if (!isUiNavCurrent(token) || !canRefreshShopPacks(curCat)) return;
   toast(r.active ? 'Нагадаємо про новий Royal Pass' : 'Нагадування вимкнено', 'success');
 }
 
@@ -3412,10 +3529,12 @@ function renderRepeatOrderCard() {
 
 async function repeatLastOrder() {
   if (!lastUcOrder) return;
+  const token = currentUiNav();
   const pack = (lastUcOrder.items && lastUcOrder.items[0]) || lastUcOrder.pack;
   if (pack && prices[pack]) {
     await api('/api/cart/add-many', 'POST', { user_id: uid, packs: [pack] });
   }
+  if (!isUiNavCurrent(token) || !isTabActive('tab-shop') || !shopPacksAreVisible()) return;
   if (lastUcOrder.player_id) {
     const input = document.getElementById('gameIdInput');
     if (input) input.value = lastUcOrder.player_id;
@@ -3493,10 +3612,12 @@ function syncGiftPayPid() {
 }
 
 async function loadLiveFeed() {
+  const token = currentUiNav();
   const strip = document.getElementById('liveFeedStrip');
   const r = await api('/api/live-feed');
   liveFeedItems = (r && r.items) || [];
   if (!strip) return;
+  if (!isUiNavCurrent(token) || !shopPacksAreVisible()) return;
   if (!liveFeedItems.length) {
     strip.classList.remove('show');
     strip.style.display = 'none';
@@ -3518,14 +3639,18 @@ async function loadLiveFeed() {
 }
 
 async function refreshCatalogUx(isUcCat) {
+  const token = currentUiNav();
   const calc = document.getElementById('ucCalcCard');
   const rpBtn = document.getElementById('rpAlertBtn');
   if (calc) calc.style.display = isUcCat ? '' : 'none';
   if (rpBtn) rpBtn.style.display = isUcCat ? '' : 'none';
   await loadLiveFeed();
+  if (!isUiNavCurrent(token) || !shopPacksAreVisible()) return;
   if (uid) {
     await loadSavedPlayers();
+    if (!isUiNavCurrent(token) || !shopPacksAreVisible()) return;
     await loadPriceAlerts();
+    if (!isUiNavCurrent(token) || !shopPacksAreVisible()) return;
   }
   if (isUcCat) {
     renderRepeatOrderCard();
@@ -3860,24 +3985,29 @@ async function doFreeSpin() {
 
 function reqPaidSpin() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  bumpUiNav();
   document.getElementById('paidSpinOrderBtn').style.display = 'none';
   showWithAnim(document.getElementById('paidSpinPay'));
 }
 
 function cancelPaidSpinPay() {
+  bumpUiNav();
   document.getElementById('paidSpinPay').style.display = 'none';
   document.getElementById('paidSpinOrderBtn').style.display = '';
 }
 
 async function submitPaidSpin() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
+  const token = currentUiNav();
   const btn = document.getElementById('paidSpinConfirmBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
   const r = await api('/api/wheel/spin-paid', 'POST', { user_id: uid, username: uname });
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
-    document.getElementById('paidSpinPay').style.display = 'none';
-    document.getElementById('paidSpinOrderBtn').style.display = '';
+    if (isUiNavCurrent(token) && isScreenVisible('paidSpinPay')) {
+      document.getElementById('paidSpinPay').style.display = 'none';
+      document.getElementById('paidSpinOrderBtn').style.display = '';
+    }
     toast(r.message || 'Запит надіслано! Адмін скоро крутне колесо 🎰', 'success');
   } else toast(r.error || 'Помилка', 'error');
 }
@@ -4683,16 +4813,19 @@ async function doCheckin() {
 }
 
 async function preparePayPoints() {
+  const token = currentUiNav();
   const box = document.getElementById('payPointsBox');
   const chk = document.getElementById('payUsePoints');
   if (!box || !chk) return;
   chk.checked = false;
   _payPointsSpend = 0;
   const settingsR = await api('/api/growth-settings');
+  if (!canApplyShopNav(token, 'shopPay')) return;
   _growthSettings = settingsR.settings || {};
   const cap = document.getElementById('payPointsCap');
   if (cap) cap.textContent = String(_growthSettings.points_discount_cap_pct ?? 15);
   const ptsR = uid ? await api('/api/points?user_id=' + uid) : { points: 0 };
+  if (!canApplyShopNav(token, 'shopPay')) return;
   const pts = ptsR.points || 0;
   if (pts > 0) {
     box.style.display = '';
@@ -5080,6 +5213,7 @@ function approveWheel(spinId) {
 }
 
 function switchWheelTab(el, tab) {
+  bumpUiNav();
   document.querySelectorAll('#atab-awheel .sub-tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
   document.querySelectorAll('#atab-awheel [id^="wtab-"]').forEach(t => t.style.display = 'none');
@@ -5287,11 +5421,13 @@ function filterAdminTickets(filter) {
 }
 
 async function openAdminTicketChat(id) {
+  const token = bumpUiNav();
   currentAdminTicketId = id;
   document.getElementById('aTicketsListView').style.display = 'none';
   document.getElementById('aTicketChatView').style.display = 'block';
   document.getElementById('aTicketMessages').innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/admin/ticket/messages?ticket_id=${id}`);
+  if (!isUiNavCurrent(token) || currentAdminTicketId !== id) return;
   if (!r.ok) { document.getElementById('aTicketMessages').innerHTML = `<div class="empty">${r.error||'Помилка'}</div>`; return; }
   const t = r.ticket || {};
   document.getElementById('aTicketChatTitle').textContent = `#${id} ${t.category||''} — ${t.user||''}`;
@@ -5312,6 +5448,7 @@ function renderAdminTicketMessages(msgs) {
 }
 
 function closeAdminTicketChat() {
+  bumpUiNav();
   currentAdminTicketId = null;
   document.getElementById('aTicketChatView').style.display = 'none';
   document.getElementById('aTicketsListView').style.display = 'block';
@@ -5391,6 +5528,7 @@ async function loadTickets() {
 let currentTicketId = null, selectedRating = 0, ratingForTicketId = null;
 
 function openTicketChat(id) {
+  bumpUiNav();
   currentTicketId = id;
   document.getElementById('ticketListView').style.display = 'none';
   document.getElementById('ticketChatView').style.display = 'block';
@@ -5398,15 +5536,18 @@ function openTicketChat(id) {
 }
 
 function closeTicketChat() {
+  bumpUiNav();
   currentTicketId = null;
   document.getElementById('ticketChatView').style.display = 'none';
   document.getElementById('ticketListView').style.display = 'block';
 }
 
 async function loadUserTicketMessages(id) {
+  const token = currentUiNav();
   const msgs = document.getElementById('ticketChatMessages');
   msgs.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/ticket/messages?user_id=${uid}&ticket_id=${id}`);
+  if (!isUiNavCurrent(token) || currentTicketId !== id) return;
   if (!r.ok) { msgs.innerHTML = `<div class="empty">${r.error||'Помилка'}</div>`; return; }
   const ticket = r.ticket || {};
   document.getElementById('ticketChatTitle').textContent = `#${id} ${ticket.category||''}`;

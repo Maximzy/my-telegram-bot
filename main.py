@@ -1,4 +1,4 @@
-import sqlite3, uuid, logging, threading, os, re, json, math, sys, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod
+import sqlite3, uuid, logging, threading, os, re, json, math, sys, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod, copy
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, KeyboardButton, LabeledPrice
@@ -63,12 +63,17 @@ PREMIUM_PACKS_BASE = [
 SETTINGS_CACHE_TTL_SEC = 60
 PRICES_CACHE_TTL_SEC = 45
 SSE_SNAPSHOT_TTL_SEC = 18
+GLOBAL_READ_CACHE_TTL_SEC = 45
+USER_READ_CACHE_TTL_SEC = 20
 WHEEL_NOTIFY_DELAY_SEC = 6.5
 
 _settings_lock = threading.Lock()
 _settings_cache = {}
 _settings_cache_loaded_at = 0.0
 _settings_cache_ready = False
+_read_cache_lock = threading.Lock()
+_global_read_cache = {}
+_user_read_cache = {}
 
 _PRICE_SETTING_KEYS = {
     "active_sale",
@@ -128,6 +133,84 @@ def get_setting(key: str, default: str = "") -> str:
             return default if val is None else val
         return default
 
+def _clone_cached_payload(payload):
+    return copy.deepcopy(payload)
+
+
+def get_global_read_cache(key, ttl=GLOBAL_READ_CACHE_TTL_SEC):
+    now = time.time()
+    with _read_cache_lock:
+        entry = _global_read_cache.get(key)
+        if entry and (now - float(entry.get("at") or 0)) < ttl:
+            return _clone_cached_payload(entry.get("payload"))
+    return None
+
+
+def set_global_read_cache(key, payload):
+    with _read_cache_lock:
+        _global_read_cache[key] = {"at": time.time(), "payload": _clone_cached_payload(payload)}
+
+
+def get_user_read_cache(user_id, key, ttl=USER_READ_CACHE_TTL_SEC):
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return None
+    now = time.time()
+    with _read_cache_lock:
+        entry = _user_read_cache.get((uid, key))
+        if entry and (now - float(entry.get("at") or 0)) < ttl:
+            return _clone_cached_payload(entry.get("payload"))
+    return None
+
+
+def set_user_read_cache(user_id, key, payload):
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return
+    with _read_cache_lock:
+        _user_read_cache[(uid, key)] = {"at": time.time(), "payload": _clone_cached_payload(payload)}
+
+
+def invalidate_global_read_cache(*keys):
+    with _read_cache_lock:
+        if not keys:
+            _global_read_cache.clear()
+        else:
+            for key in keys:
+                _global_read_cache.pop(key, None)
+
+
+def invalidate_user_read_cache(user_id=None, *keys):
+    uid = int(user_id or 0) if user_id is not None else 0
+    with _read_cache_lock:
+        if user_id is None:
+            _user_read_cache.clear()
+            return
+        if not keys:
+            stale = [cache_key for cache_key in _user_read_cache if cache_key[0] == uid]
+            for cache_key in stale:
+                _user_read_cache.pop(cache_key, None)
+            return
+        for key in keys:
+            _user_read_cache.pop((uid, key), None)
+
+
+def invalidate_all_read_caches(user_id=None):
+    invalidate_global_read_cache()
+    if user_id is None:
+        invalidate_user_read_cache()
+    else:
+        invalidate_user_read_cache(user_id)
+    try:
+        growth_features.invalidate_public_settings_cache()
+    except Exception:
+        pass
+    try:
+        shop_plus.invalidate_settings_derived_caches()
+    except Exception:
+        pass
+
+
 def set_setting(key: str, value: str):
     db_exec("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?,?,?)",
             (key, value, created_at_now()))
@@ -135,6 +218,15 @@ def set_setting(key: str, value: str):
         if not _settings_cache_ready:
             _load_settings_cache_locked(force=True)
         _settings_cache[str(key)] = "" if value is None else str(value)
+    invalidate_global_read_cache()
+    try:
+        growth_features.invalidate_public_settings_cache()
+    except Exception:
+        pass
+    try:
+        shop_plus.invalidate_settings_derived_caches()
+    except Exception:
+        pass
     if key in _PRICE_SETTING_KEYS:
         invalidate_prices_cache()
 
@@ -1819,6 +1911,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
+            cached_profile = get_user_read_cache(user_id, "profile")
+            if cached_profile is not None:
+                _json_response(self, cached_profile); return
             update_user_profile(user_id, username=_username_from_webapp_request(self, data=None) or None)
             profile = db_query_one("SELECT first_seen, last_seen, consecutive_days FROM user_profile WHERE user_id=?", (user_id,))
             done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (user_id,))
@@ -1834,7 +1929,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             points = get_points(user_id)
             ach_count = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE user_id=?", (user_id,))[0]
             badge = get_spend_badge(total_spent)
-            _json_response(self, {
+            payload = {
                 "ok": True, "user_id": user_id,
                 "first_seen": (profile[0] if profile else "")[:10],
                 "consecutive_days": (profile[2] if profile else 0),
@@ -1848,7 +1943,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "vip_intro": shop_plus.vip_program_intro(),
                 "vip_terms": shop_plus.vip_program_terms(),
                 "leaderboard": shop_plus.monthly_leaderboard(user_id),
-            }); return
+            }
+            set_user_read_cache(user_id, "profile", payload)
+            _json_response(self, payload); return
 
         if path == "/api/points":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -1964,7 +2061,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             uid, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            _json_response(self, growth_features.get_referral_stats(uid)); return
+            cached_stats = get_user_read_cache(uid, "referral-stats")
+            if cached_stats is not None:
+                _json_response(self, cached_stats); return
+            payload = growth_features.get_referral_stats(uid)
+            set_user_read_cache(uid, "referral-stats", payload)
+            _json_response(self, payload); return
 
         if path == "/api/admin/referral-summary":
             pwd = _admin_token_from_request(self)
@@ -2162,11 +2264,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
+            cached_cart = get_user_read_cache(user_id, "cart")
+            if cached_cart is not None:
+                _json_response(self, cached_cart); return
             rows = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (user_id,))
             items = [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in rows]
             progress = growth_features.cart_progress_for_user(user_id)
             clan = shop_plus.clan_discount_quote(len(items), progress.get("cart_total") or 0)
-            _json_response(self, {"ok": True, "items": items, "progress": progress, "clan": clan}); return
+            payload = {"ok": True, "items": items, "progress": progress, "clan": clan}
+            set_user_read_cache(user_id, "cart", payload)
+            _json_response(self, payload); return
 
         if path == "/api/admin/carts":
             pwd = _admin_token_from_request(self)
@@ -2250,9 +2357,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }}); return
 
         if path == "/api/growth-settings":
+            cached_settings = get_global_read_cache("growth-settings")
+            if cached_settings is not None:
+                _json_response(self, cached_settings); return
             settings = growth_features.growth_public_settings()
             settings.update(shop_plus.public_settings())
-            _json_response(self, {"ok": True, "settings": settings}); return
+            payload = {"ok": True, "settings": settings}
+            set_global_read_cache("growth-settings", payload)
+            _json_response(self, payload); return
 
         if path == "/api/shop-plus":
             payload = shop_plus.public_settings()
@@ -2263,7 +2375,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _optional_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            _json_response(self, shop_plus.monthly_leaderboard(user_id)); return
+            cache_key = f"leaderboard:{int(user_id or 0)}"
+            cached_board = get_global_read_cache(cache_key)
+            if cached_board is not None:
+                _json_response(self, cached_board); return
+            payload = shop_plus.monthly_leaderboard(user_id)
+            set_global_read_cache(cache_key, payload)
+            _json_response(self, payload); return
 
         if path == "/api/channel-sub":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -2347,13 +2465,23 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            _json_response(self, growth_features.list_saved_players(user_id)); return
+            cached_players = get_user_read_cache(user_id, "saved-players")
+            if cached_players is not None:
+                _json_response(self, cached_players); return
+            payload = growth_features.list_saved_players(user_id)
+            set_user_read_cache(user_id, "saved-players", payload)
+            _json_response(self, payload); return
 
         if path == "/api/price-alerts":
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            _json_response(self, growth_features.list_price_alerts(user_id)); return
+            cached_alerts = get_user_read_cache(user_id, "price-alerts")
+            if cached_alerts is not None:
+                _json_response(self, cached_alerts); return
+            payload = growth_features.list_price_alerts(user_id)
+            set_user_read_cache(user_id, "price-alerts", payload)
+            _json_response(self, payload); return
 
         if path == "/api/admin/price-alerts":
             pwd = _admin_token_from_request(self)
@@ -2518,6 +2646,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             update_user_profile(user_id, username=username or None)
             if flash_order:
                 grant_achievement(user_id, "flash")
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "order_id": order_id, "final_price": final_price,
                                   "discount": disc_pct, "points_used": points_quote.get("points_used", 0),
                                   "points_discount_uah": points_quote.get("discount_uah", 0)}); return
@@ -2560,6 +2689,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 logging.warning(f"TG order admin notify error: {e}")
             update_user_profile(user_id, username=username or None)
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount}); return
 
         if path == "/api/cart/add":
@@ -2580,6 +2710,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if existing:
                 _json_response(self, {"ok": False, "error": "Вже є в кошику"}); return
             db_exec("INSERT INTO cart (user_id, pack, added_at) VALUES (?,?,?)", (user_id, pack, created_at_now()))
+            invalidate_user_read_cache(user_id, "cart", "profile")
             _json_response(self, {"ok": True, "message": "Додано до кошика"}); return
 
         if path == "/api/cart/add-many":
@@ -2604,6 +2735,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     continue
                 db_exec("INSERT INTO cart (user_id, pack, added_at) VALUES (?,?,?)", (user_id, pack, created_at_now()))
                 added += 1
+            invalidate_user_read_cache(user_id, "cart", "profile")
             _json_response(self, {"ok": True, "added": added, "skipped": skipped, "message": "Додано до кошика"}); return
 
         if path == "/api/cart/remove":
@@ -2612,6 +2744,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             db_exec("DELETE FROM cart WHERE id=? AND user_id=?", (item_id, user_id))
+            invalidate_user_read_cache(user_id, "cart", "profile")
             _json_response(self, {"ok": True}); return
 
         if path == "/api/ticket":
@@ -2798,6 +2931,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 bonus_name = f"🪙 {pts} балів"
             else:
                 bonus_name = BONUS_TYPES.get(bonus_type, bonus_type)
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": f"Бонус активовано: {bonus_name}"}); return
 
         if path == "/api/submit-review":
@@ -2839,6 +2973,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment) VALUES (?,?,?,?,?,?,?,?,?)",
                     (oid, username, f"⭐ {stars_count} Stars (бонус)", "pending", user_id, tg_tag, created_at_now(), 0, "bonus"))
             _send_tg_message(MY_ID, f"⭐ STARS БОНУС!\n🆔 {oid}\n👤 {'@'+username if username else str(user_id)}\n📲 Telegram: @{tg_tag}\n🌟 {stars_count} Stars\n\n⚡ Переведіть зірки вручну акаунту @{tg_tag}")
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {stars_count} ⭐ Stars буде нараховано адміном."}); return
 
         if path == "/api/claim-free-uc":
@@ -2864,6 +2999,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     (oid, username, f"🎁 {uc_count} UC Free (бонус)", "pending", user_id, player_id, created_at_now(), 0, "bonus", player_nick or None))
             nick_line = f"\n🪪 Нік: {player_nick}" if player_nick else ""
             _send_tg_message(MY_ID, f"🎁 БЕЗКОШТОВНІ UC!\n🆔 {oid}\n👤 {'@'+username if username else str(user_id)}\n🎮 ID: {player_id}{nick_line}\n💵 {uc_count} UC (безкоштовно)")
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {uc_count} UC буде нараховано."}); return
 
         if path == "/api/points/spend":
@@ -2890,6 +3026,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             else:
                 db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,0,?)",
                         (user_id, item["bonus_type"], 1, created_at_now()))
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": f"✅ {item['name']} додано! Залишок балів: {pts - actual_cost}"}); return
 
         if path == "/api/wheel/spin-free":
@@ -2928,6 +3065,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             messages = deliver_wheel_prize(user_id, username, prize, notify=False)
             schedule_wheel_notifications(user_id, messages)
             threading.Thread(target=check_achievements, args=(user_id,), daemon=True).start()
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "prize": prize}); return
 
         if path == "/api/wheel/spin-paid":
@@ -2958,6 +3096,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 logging.warning(f"wheel notify failed: {e}")
             check_achievements(user_id)
+            invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": "Заявку надіслано! Адмін підтвердить і крутне колесо."}); return
 
         if path == "/api/admin/auth":
@@ -3507,7 +3646,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
-            _json_response(self, growth_features.perform_checkin(user_id)); return
+            result = growth_features.perform_checkin(user_id)
+            invalidate_user_read_cache(user_id, "profile")
+            _json_response(self, result); return
 
         if path == "/api/referral-withdraw":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -3521,6 +3662,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 amount_uah=data.get("amount_uah"),
                 username=str(data.get("username") or ""),
             )
+            if result.get("ok"):
+                invalidate_user_read_cache(user_id, "referral-stats", "profile")
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/points-quote":
@@ -3581,6 +3724,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             plus = shop_plus.save_settings(data if isinstance(data, dict) else {})
             if result.get("ok") and plus.get("ok"):
                 invalidate_prices_cache()
+                invalidate_all_read_caches()
                 result["settings"] = {**(result.get("settings") or {}), **(plus.get("settings") or {})}
             elif not plus.get("ok"):
                 result = plus
@@ -3610,6 +3754,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 result = shop_plus.revoke_vip(target)
             else:
                 result = shop_plus.grant_vip(target, (data or {}).get("tier"), (data or {}).get("days"), source="admin")
+            if result.get("ok") and target:
+                invalidate_user_read_cache(target)
+                invalidate_global_read_cache()
+                shop_plus.invalidate_settings_derived_caches()
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/leaderboard-rewards":
@@ -3690,6 +3838,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             result = growth_features.save_player_id(user_id, data.get("player_id"), data.get("label"))
+            if result.get("ok"):
+                invalidate_user_read_cache(user_id, "saved-players")
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path in ("/api/saved-players/delete", "/api/saved-players/remove"):
@@ -3697,6 +3847,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             result = growth_features.delete_saved_player(user_id, data.get("player_id"), data.get("id"))
+            if result.get("ok"):
+                invalidate_user_read_cache(user_id, "saved-players")
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/price-alerts/toggle":
@@ -3704,6 +3856,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             result = growth_features.toggle_price_alert(user_id, data.get("alert_type"), data.get("pack_key"))
+            if result.get("ok"):
+                invalidate_user_read_cache(user_id, "price-alerts")
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/notify-new-rp":
@@ -4038,6 +4192,12 @@ def invalidate_prices_cache():
         _base_prices_cache["at"] = 0.0
         _prices_payload_cache["payload"] = None
         _prices_payload_cache["at"] = 0.0
+    invalidate_global_read_cache()
+    invalidate_user_read_cache()
+    try:
+        shop_plus.invalidate_settings_derived_caches()
+    except Exception:
+        pass
 
 
 def compute_base_pack_prices():
@@ -6473,6 +6633,7 @@ def _configure_growth_features():
         pubg_packs=PUBG_PACKS,
         get_effective_price=get_effective_price,
         invalidate_prices_cache=invalidate_prices_cache,
+        invalidate_read_caches=invalidate_all_read_caches,
         shop_tag=SHOP_TAG,
         growth_settings=growth_features.growth_public_settings,
     )
