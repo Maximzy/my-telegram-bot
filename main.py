@@ -6,6 +6,15 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 
 # ── Database compatibility layer (SQLite + PostgreSQL) ──
 from db_compat import get_connection, get_table_columns, table_exists, USE_POSTGRES, _adapt_sql
+from auth_security import (
+    INIT_DATA_HEADER,
+    ADMIN_TOKEN_HEADER,
+    admin_password_configured,
+    admin_password_matches,
+    claimed_user_id,
+    user_id_matches_init_data,
+    validate_telegram_init_data,
+)
 
 # ── Payment service: Monobank verification + FazerCards auto-delivery ──
 import payment_service
@@ -26,11 +35,9 @@ if TOKEN.upper().startswith("TELEGRAM_BOT_TOKEN"):
     TOKEN = TOKEN[len("TELEGRAM_BOT_TOKEN"):].strip()
 if not TOKEN:
     raise RuntimeError("TELEGRAM_BOT_TOKEN environment variable is not set!")
-_env_admin_pwd = os.environ.get("ADMIN_PASSWORD", "").strip()
-if not _env_admin_pwd:
-    logging.warning("⚠️  ADMIN_PASSWORD не задан в env — використовується значення за замовчуванням. Встановіть секрет ADMIN_PASSWORD!")
-    _env_admin_pwd = "NezukoAdmin"
-ADMIN_PASSWORD = _env_admin_pwd
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+if not admin_password_configured(ADMIN_PASSWORD):
+    logging.warning("⚠️  ADMIN_PASSWORD не задан в env — вхід в адмін-панель за паролем вимкнено. Встановіть секрет ADMIN_PASSWORD!")
 PAYMENT_CARD = os.environ.get("PAYMENT_CARD", "4874070020367247")
 MY_ID = int(os.environ.get("OWNER_ID", "1440236609"))
 SHOP_TAG = os.environ.get("SHOP_TAG", "@NezukoUCShop")
@@ -489,7 +496,9 @@ def _tg_admin_check(uid: int, password: str) -> tuple:
             return False, f"🚫 Забагато спроб. Заблоковано на {wait_min} хв."
         fails = _tg_admin_fails[uid]
         fails[:] = [t for t in fails if now - t < 3600]
-    ok = _hmac_mod.compare_digest(str(password), ADMIN_PASSWORD)
+    if not admin_password_configured(ADMIN_PASSWORD):
+        return False, "❌ ADMIN_PASSWORD не налаштовано."
+    ok = admin_password_matches(password, ADMIN_PASSWORD)
     with _rl_lock:
         if ok:
             _tg_admin_fails[uid] = []
@@ -518,17 +527,73 @@ def _rl_allow(key: str, max_calls: int, window_sec: int) -> bool:
         bucket.append(now)
         return True
 
+def _admin_token_from_request(handler) -> str:
+    token = (handler.headers.get(ADMIN_TOKEN_HEADER) or "").strip()
+    if token:
+        return token
+    auth = (handler.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def _init_data_from_request(handler, data=None) -> str:
+    header = (handler.headers.get(INIT_DATA_HEADER) or "").strip()
+    if header:
+        return header
+    auth = (handler.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("tma "):
+        return auth[4:].strip()
+    if isinstance(data, dict):
+        body_val = str(data.get("init_data") or data.get("initData") or "").strip()
+        if body_val:
+            return body_val
+    return ""
+
+
+def _require_webapp_user(handler, params=None, data=None):
+    init_data = _init_data_from_request(handler, data)
+    result = validate_telegram_init_data(init_data, TOKEN)
+    if not result.get("ok"):
+        return 0, result.get("error") or "unauthorized"
+    user_id = int(result["user_id"])
+    claimed = claimed_user_id(params, data)
+    if not user_id_matches_init_data(user_id, claimed):
+        return 0, "user_id mismatch"
+    return user_id, None
+
+
+def _optional_webapp_user(handler, params=None, data=None):
+    init_data = _init_data_from_request(handler, data)
+    if not init_data:
+        claimed = claimed_user_id(params, data)
+        if claimed:
+            return 0, "missing initData"
+        return 0, None
+    return _require_webapp_user(handler, params=params, data=data)
+
+
+def _reject_user_auth(handler, error: str):
+    _json_response(handler, {"ok": False, "error": error or "Unauthorized"}, 401)
+
+
+def _issue_admin_session(user_id: int = 0) -> str:
+    token = secrets.token_hex(24)
+    _admin_sessions[token] = (int(user_id or 0), time.time() + ADMIN_INITDATA_SESSION_TTL)
+    return token
+
+
 def _rl_admin_check(ip: str, password: str) -> tuple:
-    pwd = str(password)
-    if _hmac_mod.compare_digest(pwd, ADMIN_PASSWORD):
-        return True, ""
-    session = _admin_sessions.get(pwd)
+    cred = str(password or "")
+    if not cred:
+        logging.warning(f"[SECURITY] Failed admin login from {ip}")
+        return False, "Невірний пароль."
+    session = _admin_sessions.get(cred)
     if session:
         s_uid, s_exp = session
         if time.time() < s_exp:
             return True, ""
-        else:
-            del _admin_sessions[pwd]
+        del _admin_sessions[cred]
     logging.warning(f"[SECURITY] Failed admin login from {ip}")
     return False, "Невірний пароль."
 
@@ -911,7 +976,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Admin-Token")
         self.send_header("Vary", "Origin")
         self.end_headers()
 
@@ -981,6 +1046,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False}, 403); return
             if not _rl_allow(f"heartbeat:{ip}", 30, 60):
                 _json_response(self, {"ok": False}, 429); return
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             global admin_last_seen
             admin_last_seen = time.time()
             _json_response(self, {"ok": True}); return
@@ -1023,7 +1092,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/admin/user-full":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1066,7 +1135,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/admin/cards":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1081,9 +1150,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "cards": result_cards}); return
 
         if path == "/api/orders":
-            user_id = int(params.get("user_id", 0))
-            if not user_id:
-                _json_response(self, {"orders": []}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             rows = db_query(
                 "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY rowid DESC LIMIT 20",
                 (user_id,)
@@ -1093,9 +1162,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"orders": orders}); return
 
         if path == "/api/all-orders":
-            user_id = int(params.get("user_id", 0))
-            if not user_id:
-                _json_response(self, {"orders": []}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             rows = db_query(
                 "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY rowid DESC",
                 (user_id,)
@@ -1105,7 +1174,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"orders": orders}); return
 
         if path == "/api/bonuses":
-            user_id = int(params.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             bonuses_raw = db_query("SELECT bonus_type, bonus_value, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND used=0", (user_id,))
             ref_disc = db_query("SELECT id FROM ref_discounts WHERE user_id=?", (user_id,))
             result = []
@@ -1137,7 +1208,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"top": top}); return
 
         if path == "/api/achievements":
-            user_id = int(params.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             earned_rows = db_query("SELECT achievement_id, granted_at FROM user_achievements WHERE user_id=?", (user_id,))
             earned = {r[0]: r[1] for r in earned_rows}
             result = []
@@ -1155,9 +1228,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"achievements": result}); return
 
         if path == "/api/profile":
-            user_id = int(params.get("user_id", 0))
-            if not user_id:
-                _json_response(self, {"ok": False}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             update_user_profile(user_id)
             profile = db_query_one("SELECT first_seen, last_seen, consecutive_days FROM user_profile WHERE user_id=?", (user_id,))
             done_orders = db_query("SELECT pack, amount FROM orders WHERE chat_id=? AND status='done'", (user_id,))
@@ -1183,7 +1256,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/points":
-            user_id = int(params.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             pts = get_points(user_id)
             _json_response(self, {"ok": True, "points": pts}); return
 
@@ -1199,7 +1274,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "mood": get_nezuko_mood()}); return
 
         if path == "/api/sse":
-            user_id = int(params.get("user_id", 0) or 0)
+            user_id, _auth_err = _optional_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -1235,7 +1312,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/wheel/status":
-            user_id = int(params.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             wheel = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
             can_spin = True
             seconds_left = 0
@@ -1294,7 +1373,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "reviews": reviews}); return
 
         if path == "/api/referral-stats":
-            uid = int(params.get("user_id", 0))
+            uid, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             refs = db_query("SELECT COUNT(*) FROM referrals WHERE referrer_id=?", (uid,))
             discounts = db_query("SELECT COUNT(*) FROM ref_discounts WHERE user_id=?", (uid,))
             invited = refs[0][0] if refs else 0
@@ -1302,7 +1383,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "invited": invited, "discounts": disc_count}); return
 
         if path == "/api/admin/orders":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1312,7 +1393,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "orders": orders}); return
 
         if path == "/api/admin/search-orders":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1352,7 +1433,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "orders": result, "total": len(result)}); return
 
         if path == "/api/admin/stats":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1368,7 +1449,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                   "open_tickets": open_tickets}); return
 
         if path == "/api/admin/action-log":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1377,7 +1458,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "logs": logs}); return
 
         if path == "/api/admin/donations":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1387,7 +1468,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "donations": donations}); return
 
         if path == "/api/admin/admins":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1396,7 +1477,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "admins": admins, "owner_id": MY_ID}); return
 
         if path == "/api/admin/promos":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1407,7 +1488,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "promos": promos, "bonus_types": BONUS_TYPES}); return
 
         if path == "/api/admin/prices":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1418,7 +1499,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "prices": result}); return
 
         if path == "/api/admin/tg-prices":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1435,7 +1516,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }); return
 
         if path == "/api/admin/reviews":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1444,7 +1525,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "reviews": reviews}); return
 
         if path == "/api/admin/find":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1470,7 +1551,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "order": result, "orders": orders, "count": len(orders)}); return
 
         if path == "/api/admin/pending-wheels":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1481,7 +1562,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "spins": spins, "prizes": PAID_WHEEL_PRIZES}); return
 
         if path == "/api/admin/wheel-history":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1495,15 +1576,15 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "history": history}); return
 
         if path == "/api/cart":
-            user_id = int(params.get("user_id", 0))
-            if not user_id:
-                _json_response(self, {"ok": False, "error": "user_id required"}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             rows = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (user_id,))
             items = [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in rows]
             _json_response(self, {"ok": True, "items": items}); return
 
         if path == "/api/admin/carts":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1512,9 +1593,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "items": items}); return
 
         if path == "/api/notifications":
-            user_id = int(params.get("user_id", 0) or 0)
-            if not user_id:
-                _json_response(self, {"notifications": []}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             rows = db_query("SELECT id, type, message, created_at FROM notifications WHERE user_id=? AND read=0 ORDER BY id ASC LIMIT 20", (user_id,))
             notifs = [{"id": r[0], "type": r[1], "message": r[2], "created_at": r[3]} for r in rows]
             if notifs:
@@ -1524,17 +1605,19 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"notifications": notifs}); return
 
         if path == "/api/ticket":
-            user_id = int(params.get("user_id", 0) or 0)
-            if not user_id:
-                _json_response(self, {"tickets": []}); return
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             rows = db_query("SELECT id, category, message, status, admin_reply, created_at, rating FROM tickets WHERE user_id=? ORDER BY created_at DESC LIMIT 20", (user_id,))
             tickets = [{"id": r[0], "category": r[1], "message": r[2], "status": r[3], "admin_reply": r[4], "created_at": r[5], "rating": r[6]} for r in rows]
             _json_response(self, {"tickets": tickets}); return
 
         if path == "/api/ticket/messages":
             ticket_id = int(params.get("ticket_id", 0) or 0)
-            user_id = int(params.get("user_id", 0) or 0)
-            if not ticket_id or not user_id:
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            if not ticket_id:
                 _json_response(self, {"ok": False, "messages": []}); return
             t = db_query_one("SELECT user_id, category, status, rating FROM tickets WHERE id=?", (ticket_id,))
             if not t or t[0] != user_id:
@@ -1546,7 +1629,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             }}); return
 
         if path == "/api/admin/tickets":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1562,7 +1645,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "tickets": tickets}); return
 
         if path == "/api/admin/ticket/messages":
-            pwd = params.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1610,53 +1693,36 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте."}, 429); return
 
         if path == "/api/check-admin":
-            init_data = str(data.get("init_data", ""))
-            if not init_data:
-                _json_response(self, {"ok": False, "is_admin": False, "error": "no init_data"}); return
-            try:
-                parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-                received_hash = parsed.pop("hash", "")
-                data_check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-                secret = _hmac_mod.new(b"WebAppData", TOKEN.encode(), _hashlib_mod.sha256).digest()
-                computed = _hmac_mod.new(secret, data_check.encode(), _hashlib_mod.sha256).hexdigest()
-                if not _hmac_mod.compare_digest(computed, received_hash):
-                    _json_response(self, {"ok": False, "is_admin": False, "error": "invalid hash"}); return
-                user_str = parsed.get("user", "")
-                user_obj = json.loads(user_str) if user_str else {}
-                user_id = int(user_obj.get("id", 0))
-                if not user_id:
-                    _json_response(self, {"ok": False, "is_admin": False, "error": "no user"}); return
-                admin_row = db_query_one("SELECT id FROM admins WHERE id=?", (user_id,))
-                _json_response(self, {"ok": True, "is_admin": bool(admin_row), "user_id": user_id}); return
-            except Exception as e:
-                _json_response(self, {"ok": False, "is_admin": False, "error": str(e)}); return
+            init_data = _init_data_from_request(self, data)
+            result = validate_telegram_init_data(init_data, TOKEN)
+            if not result.get("ok"):
+                _json_response(self, {"ok": False, "is_admin": False, "error": result.get("error") or "invalid initData"}); return
+            user_id = int(result["user_id"])
+            claimed = claimed_user_id(data=data)
+            if not user_id_matches_init_data(user_id, claimed):
+                _json_response(self, {"ok": False, "is_admin": False, "error": "user_id mismatch"}); return
+            admin_row = db_query_one("SELECT id FROM admins WHERE id=?", (user_id,))
+            _json_response(self, {"ok": True, "is_admin": bool(admin_row) or is_admin(user_id), "user_id": user_id}); return
 
         if path == "/api/resolve-user":
-            init_data = str(data.get("init_data", ""))
-            if not init_data:
-                _json_response(self, {"ok": False, "error": "no init_data"}); return
-            try:
-                parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-                received_hash = parsed.pop("hash", "")
-                data_check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-                secret = _hmac_mod.new(b"WebAppData", TOKEN.encode(), _hashlib_mod.sha256).digest()
-                computed = _hmac_mod.new(secret, data_check.encode(), _hashlib_mod.sha256).hexdigest()
-                if not _hmac_mod.compare_digest(computed, received_hash):
-                    _ip_violation(ip, path, "invalid initData hash")
-                    _json_response(self, {"ok": False, "error": "invalid hash"}); return
-                user_str = parsed.get("user", "")
-                user_obj = json.loads(user_str) if user_str else {}
-                user_id = int(user_obj.get("id", 0))
-                uname_val = user_obj.get("username") or user_obj.get("first_name") or ""
-                if not user_id:
-                    _json_response(self, {"ok": False, "error": "no user"}); return
-                update_user_profile(user_id)
-                _json_response(self, {"ok": True, "user_id": user_id, "username": uname_val}); return
-            except Exception as e:
-                _json_response(self, {"ok": False, "error": str(e)}); return
+            init_data = _init_data_from_request(self, data)
+            result = validate_telegram_init_data(init_data, TOKEN)
+            if not result.get("ok"):
+                _ip_violation(ip, path, result.get("error") or "invalid initData")
+                _json_response(self, {"ok": False, "error": result.get("error") or "invalid initData"}); return
+            user_id = int(result["user_id"])
+            claimed = claimed_user_id(data=data)
+            if not user_id_matches_init_data(user_id, claimed):
+                _json_response(self, {"ok": False, "error": "user_id mismatch"}); return
+            user_obj = result.get("user") or {}
+            uname_val = user_obj.get("username") or user_obj.get("first_name") or ""
+            update_user_profile(user_id)
+            _json_response(self, {"ok": True, "user_id": user_id, "username": uname_val}); return
 
         if path == "/api/track-visit":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id:
                 if _rl_allow(f"visit:{user_id}", 5, 60):
                     update_user_profile(user_id)
@@ -1664,7 +1730,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/submit-order":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"order:{user_id}", 5, 60):
                 _json_response(self, {"ok": False, "error": "Забагато замовлень. Зачекайте хвилину."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -1724,7 +1792,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                   "discount": disc_pct}); return
 
         if path == "/api/submit-tg-order":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"tgorder:{user_id}", 5, 60):
                 _json_response(self, {"ok": False, "error": "Забагато замовлень. Зачекайте хвилину."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -1758,7 +1828,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "order_id": order_id}); return
 
         if path == "/api/cart/add":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"cart:{user_id}", 20, 60):
                 _json_response(self, {"ok": False, "error": "Забагато дій з кошиком."}, 429); return
             pack = str(data.get("pack", ""))
@@ -1777,12 +1849,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
 
         if path == "/api/cart/remove":
             item_id = int(data.get("id", 0))
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             db_exec("DELETE FROM cart WHERE id=? AND user_id=?", (item_id, user_id))
             _json_response(self, {"ok": True}); return
 
         if path == "/api/ticket":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"ticket:{user_id}", 3, 300):
                 _json_response(self, {"ok": False, "error": "Забагато тікетів. Зачекайте 5 хвилин."}, 429); return
             category = str(data.get("category", "")).strip()[:64]
@@ -1804,7 +1880,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "ticket_id": tid}); return
 
         if path == "/api/ticket/reply":
-            pwd = data.get("password", "")
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}); return
@@ -1828,7 +1904,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/admin/ticket/status":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1846,7 +1922,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/admin/ticket/message":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -1871,7 +1947,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/ticket/close":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             ticket_id = int(data.get("ticket_id", 0))
             rating = int(data.get("rating", 0) or 0)
             if not user_id or not ticket_id:
@@ -1886,7 +1964,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/ticket/message":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"tktmsg:{user_id}", 5, 60):
                 _json_response(self, {"ok": False, "error": "Забагато повідомлень. Зачекайте хвилину."}, 429); return
             ticket_id = int(data.get("ticket_id", 0))
@@ -1916,7 +1996,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/promo":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"promo:{user_id}", 5, 300):
                 _ip_violation(ip, path, f"promo brute-force uid={user_id}")
                 _json_response(self, {"ok": False, "error": "Забагато спроб. Зачекайте 5 хвилин."}, 429); return
@@ -1960,7 +2042,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Бонус активовано: {bonus_name}"}); return
 
         if path == "/api/submit-review":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"review:{user_id}", 3, 3600):
                 _json_response(self, {"ok": False, "error": "Забагато відгуків. Зачекайте годину."}, 429); return
             username = str(data.get("username", "")).strip()[:64]
@@ -1974,7 +2058,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Відгук збережено!"}); return
 
         if path == "/api/claim-stars":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"claimstars:{user_id}", 2, 3600):
                 _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте годину."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -1997,7 +2083,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {stars_count} ⭐ Stars буде нараховано адміном."}); return
 
         if path == "/api/claim-free-uc":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"freeuc:{user_id}", 2, 3600):
                 _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте годину."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -2020,7 +2108,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {uc_count} UC буде нараховано."}); return
 
         if path == "/api/points/spend":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"pts:{user_id}", 10, 60):
                 _json_response(self, {"ok": False, "error": "Забагато запитів. Зачекайте."}, 429); return
             item_id = str(data.get("item_id", ""))
@@ -2044,7 +2134,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"✅ {item['name']} додано! Залишок балів: {pts - actual_cost}"}); return
 
         if path == "/api/wheel/spin-free":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"wheelf:{user_id}", 3, 60):
                 _json_response(self, {"ok": False, "error": "Забагато спроб крутити колесо."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -2076,7 +2168,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "prize": prize}); return
 
         if path == "/api/wheel/spin-paid":
-            user_id = int(data.get("user_id", 0))
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"wheelp:{user_id}", 5, 300):
                 _json_response(self, {"ok": False, "error": "Забагато запитів на платне колесо."}, 429); return
             username = _sanitize(str(data.get("username", "")), 64)
@@ -2104,34 +2198,27 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Заявку надіслано! Адмін підтвердить і крутне колесо."}); return
 
         if path == "/api/admin/auth":
-            init_data = str(data.get("init_data", ""))
+            init_data = _init_data_from_request(self, data)
             if init_data:
-                try:
-                    parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-                    received_hash = parsed.pop("hash", "")
-                    data_check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-                    secret = _hmac_mod.new(b"WebAppData", TOKEN.encode(), _hashlib_mod.sha256).digest()
-                    computed = _hmac_mod.new(secret, data_check.encode(), _hashlib_mod.sha256).hexdigest()
-                    if not _hmac_mod.compare_digest(computed, received_hash):
-                        _json_response(self, {"ok": False, "error": "invalid hash"}); return
-                    user_str = parsed.get("user", "")
-                    user_obj = json.loads(user_str) if user_str else {}
-                    user_id = int(user_obj.get("id", 0))
-                    if not user_id or not is_admin(user_id):
-                        _json_response(self, {"ok": False, "error": "not admin"}); return
-                    token = secrets.token_hex(24)
-                    _admin_sessions[token] = (user_id, time.time() + ADMIN_INITDATA_SESSION_TTL)
-                    _json_response(self, {"ok": True, "token": token}); return
-                except Exception as e:
-                    _json_response(self, {"ok": False, "error": str(e)}); return
+                result = validate_telegram_init_data(init_data, TOKEN)
+                if not result.get("ok"):
+                    _json_response(self, {"ok": False, "error": result.get("error") or "invalid initData"}); return
+                user_id = int(result["user_id"])
+                if not user_id or not is_admin(user_id):
+                    _json_response(self, {"ok": False, "error": "not admin"}); return
+                token = _issue_admin_session(user_id)
+                _json_response(self, {"ok": True, "token": token}); return
             pwd = str(data.get("password", ""))
-            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
-            if _ok_adm:
-                _json_response(self, {"ok": True}); return
-            _json_response(self, {"ok": False, "error": _err_adm}); return
+            if not admin_password_configured(ADMIN_PASSWORD):
+                _json_response(self, {"ok": False, "error": "ADMIN_PASSWORD is not configured"}, 403); return
+            if not admin_password_matches(pwd, ADMIN_PASSWORD):
+                logging.warning(f"[SECURITY] Failed admin login from {ip}")
+                _json_response(self, {"ok": False, "error": "Невірний пароль."}, 403); return
+            token = _issue_admin_session(0)
+            _json_response(self, {"ok": True, "token": token}); return
 
         if path == "/api/admin/verify-session":
-            token = str(data.get("token", ""))
+            token = _admin_token_from_request(self) or str(data.get("token", ""))
             if not token:
                 _json_response(self, {"ok": False}); return
             session = _admin_sessions.get(token)
@@ -2144,7 +2231,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False}); return
 
         if path == "/api/admin/action":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2177,7 +2264,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Невідома дія"}); return
 
         if path == "/api/admin/approve-wheel":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2194,7 +2281,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Колесо крутнуто! Приз: {prize['name']}", "prize": prize}); return
 
         if path == "/api/admin/toggle-admin":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2213,7 +2300,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Невідома дія"}); return
 
         if path == "/api/admin/create-promo":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2249,7 +2336,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Промокод {code} створено"}); return
 
         if path == "/api/admin/delete-promo":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2261,7 +2348,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Промокод {code} видалено"}); return
 
         if path == "/api/admin/delete-review":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2272,7 +2359,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Відгук видалено"}); return
 
         if path == "/api/admin/update-price":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2287,7 +2374,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Ціна оновлена: {pack_name} → {price} грн"}); return
 
         if path == "/api/admin/reset-price":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2296,7 +2383,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Ціна скинута до базової"}); return
 
         if path == "/api/admin/points-shop-prices":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2317,7 +2404,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "items": result}); return
 
         if path == "/api/admin/update-points-price":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2332,7 +2419,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Ціну оновлено: {item_id} → {cost} балів"}); return
 
         if path == "/api/admin/reset-points-price":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2341,7 +2428,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Ціну скинуто до базової"}); return
 
         if path == "/api/admin/add_points_item":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2362,7 +2449,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Приз «{name}» додано!"}); return
 
         if path == "/api/admin/delete_points_item":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2373,7 +2460,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Приз видалено"}); return
 
         if          path == "/api/admin/update-tg-prices":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2406,7 +2493,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Оновлено: " + ", ".join(updated)}); return
 
         if path == "/api/admin/reset-tg-prices":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2421,7 +2508,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Скинуто до базового"}); return
 
         if path == "/api/admin/grant-achievement":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2435,7 +2522,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Досягнення вже є"}); return
 
         if path == "/api/admin/revoke-achievement":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2447,7 +2534,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Досягнення {ach_id} відкликано"}); return
 
         if path == "/api/admin/set_policy":
-            pwd = data.get("password", "")
+            pwd = _admin_token_from_request(self)
             ok_adm, err_adm = is_trusted_admin_post(ip, pwd)
             if not ok_adm:
                 _json_response(self, {"ok": False, "error": err_adm}, 403); return
@@ -2458,7 +2545,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/admin/ban-user":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2475,7 +2562,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": True, "message": f"🚫 Користувача {target_uid} заблоковано"}); return
 
         if path == "/api/admin/delete-bonus":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2486,7 +2573,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Бонус видалено"}); return
 
         if path == "/api/admin/adjust-points":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2502,7 +2589,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             new_pts = get_points(target_uid2)
             _json_response(self, {"ok": True, "message": f"Баланс оновлено: {'+' if delta2>=0 else ''}{delta2} → {new_pts} балів", "new_points": new_pts}); return
         if path == "/api/admin/add-card":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2516,7 +2603,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Картку {bank_name} додано"}); return
 
         if path == "/api/admin/delete-card":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2527,7 +2614,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Картку видалено"}); return
 
         if path == "/api/admin/toggle-card":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2536,7 +2623,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/admin/toggle-points-item":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2552,7 +2639,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": True, "hidden": True, "message": "Товар прихований з магазину"}); return
 
         if path == "/api/admin/create-sale":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2573,7 +2660,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"✅ Акція «{name}» -{pct}% активована!"}); return
 
         if path == "/api/admin/cancel-sale":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2581,7 +2668,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Акцію скасовано"}); return
 
         if path == "/api/admin/user-by-username":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2594,7 +2681,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "user_id": row[0], "username": username_q}); return
 
         if path == "/api/admin/broadcast":
-            pwd = str(data.get("password", ""))
+            pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
@@ -2893,15 +2980,12 @@ def is_admin(uid):
     return bool(db_query_one("SELECT id FROM admins WHERE id=?", (uid,)))
 
 def is_trusted_admin(user_id, password):
-    if _hmac_mod.compare_digest(str(password), ADMIN_PASSWORD):
-        return True
-    session = _admin_sessions.get(str(password))
+    session = _admin_sessions.get(str(password or ""))
     if session:
         s_uid, s_exp = session
         if time.time() < s_exp:
             return True
-        else:
-            del _admin_sessions[str(password)]
+        del _admin_sessions[str(password)]
     return False
 
 def is_trusted_admin_post(ip: str, password: str) -> tuple:
