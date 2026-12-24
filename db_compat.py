@@ -305,34 +305,53 @@ def get_connection():
         return sqlite_conn, 'sqlite'
 
 
+def _connection_uses_postgres(connection):
+    """True when this process or connection is talking to PostgreSQL."""
+    if USE_POSTGRES:
+        return True
+    return isinstance(connection, PgConnectionWrapper)
+
+
 def get_table_columns(connection, table_name):
     """
     Get list of column names for a table.
     Works with both SQLite (PRAGMA) and PostgreSQL (information_schema).
+    Uses '?' placeholders so PgCursorWrapper can adapt them to '%s'.
     """
-    if USE_POSTGRES:
-        cur = connection.cursor()
-        cur.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = %s ORDER BY ordinal_position",
-            (table_name,)
-        )
-        return [r[0] for r in cur.fetchall()]
-    else:
-        cur = connection.cursor()
+    cur = connection.cursor()
+    try:
+        if _connection_uses_postgres(connection):
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
+                (table_name,)
+            )
+            return [r[0] for r in cur.fetchall()]
         cur.execute(f"PRAGMA table_info({table_name})")
         return [r[1] for r in cur.fetchall()]
+    except Exception:
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        raise
 
 
 def table_exists(connection, table_name):
     """Check if a table exists."""
-    if USE_POSTGRES:
-        cur = connection.cursor()
-        cur.execute(
-            "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = %s)",
-            (table_name,)
-        )
-        return cur.fetchone()[0]
-    else:
-        cur = connection.cursor()
-        cur.execute(f"SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,))
+    cur = connection.cursor()
+    try:
+        if _connection_uses_postgres(connection):
+            cur.execute(
+                "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = ?)",
+                (table_name,)
+            )
+            row = cur.fetchone()
+            return bool(row[0]) if row else False
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,))
         return cur.fetchone() is not None
+    except Exception:
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        raise

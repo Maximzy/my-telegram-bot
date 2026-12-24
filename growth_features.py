@@ -212,9 +212,19 @@ def _ensure_column(table, column, decl):
             logging.warning(f"growth schema: could not add {table}.{column}: {exc}")
 
 
+def _growth_id_type():
+    """Telegram IDs need BIGINT on PostgreSQL; SQLite stays INTEGER."""
+    try:
+        from db_compat import USE_POSTGRES
+        return "BIGINT" if USE_POSTGRES else "INTEGER"
+    except Exception:
+        return "INTEGER"
+
+
 def ensure_schema():
+    id_type = _growth_id_type()
     statements = [
-        """CREATE TABLE IF NOT EXISTS push_broadcasts (
+        f"""CREATE TABLE IF NOT EXISTS push_broadcasts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             preset TEXT,
             message TEXT,
@@ -226,7 +236,7 @@ def ensure_schema():
             status TEXT,
             created_at TEXT,
             finished_at TEXT,
-            admin_id INTEGER
+            admin_id {id_type}
         )""",
         """CREATE TABLE IF NOT EXISTS pack_usd_costs (
             pack_name TEXT PRIMARY KEY,
@@ -235,21 +245,21 @@ def ensure_schema():
             markup_uah REAL DEFAULT 0,
             region TEXT DEFAULT 'UA'
         )""",
-        """CREATE TABLE IF NOT EXISTS cart_reminders (
-            user_id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS cart_reminders (
+            user_id {id_type} PRIMARY KEY,
             last_reminded_at TEXT,
             last_cart_at TEXT
         )""",
-        """CREATE TABLE IF NOT EXISTS checkin_streaks (
-            user_id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS checkin_streaks (
+            user_id {id_type} PRIMARY KEY,
             streak INTEGER DEFAULT 0,
             last_checkin_date TEXT,
             last_reward_at TEXT,
             last_reward_streak INTEGER DEFAULT 0
         )""",
-        """CREATE TABLE IF NOT EXISTS referral_rewards (
-            referred_id INTEGER PRIMARY KEY,
-            referrer_id INTEGER,
+        f"""CREATE TABLE IF NOT EXISTS referral_rewards (
+            referred_id {id_type} PRIMARY KEY,
+            referrer_id {id_type},
             rewarded_at TEXT
         )""",
         """CREATE TABLE IF NOT EXISTS order_growth_rewards (
@@ -258,35 +268,35 @@ def ensure_schema():
             referral_awarded INTEGER DEFAULT 0,
             processed_at TEXT
         )""",
-        """CREATE TABLE IF NOT EXISTS order_delay_notices (
+        f"""CREATE TABLE IF NOT EXISTS order_delay_notices (
             order_id TEXT PRIMARY KEY,
-            user_id INTEGER,
+            user_id {id_type},
             sent_at TEXT
         )""",
-        """CREATE TABLE IF NOT EXISTS refund_awaiting (
-            user_id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS refund_awaiting (
+            user_id {id_type} PRIMARY KEY,
             order_id TEXT,
             created_at TEXT
         )""",
-        """CREATE TABLE IF NOT EXISTS refund_requests (
+        f"""CREATE TABLE IF NOT EXISTS refund_requests (
             order_id TEXT PRIMARY KEY,
-            user_id INTEGER,
+            user_id {id_type},
             username TEXT,
             card_number TEXT,
             status TEXT,
             created_at TEXT,
             resolved_at TEXT,
-            resolved_by INTEGER
+            resolved_by {id_type}
         )""",
-        """CREATE TABLE IF NOT EXISTS review_reminders (
+        f"""CREATE TABLE IF NOT EXISTS review_reminders (
             order_id TEXT PRIMARY KEY,
-            user_id INTEGER,
+            user_id {id_type},
             reminders_sent INTEGER DEFAULT 0,
             last_sent_at TEXT,
             dismissed INTEGER DEFAULT 0
         )""",
-        """CREATE TABLE IF NOT EXISTS review_pending (
-            user_id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS review_pending (
+            user_id {id_type} PRIMARY KEY,
             order_id TEXT,
             rating INTEGER,
             created_at TEXT
@@ -300,7 +310,7 @@ def ensure_schema():
     _ensure_column("user_bonuses", "min_amount", "INTEGER DEFAULT 0")
     _ensure_column("reviews", "order_id", "TEXT")
     _ensure_column("reviews", "rating", "INTEGER")
-    _ensure_column("reviews", "user_id", "INTEGER")
+    _ensure_column("reviews", "user_id", id_type)
     seed_default_usd_costs()
 
 

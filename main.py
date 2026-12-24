@@ -161,82 +161,104 @@ def db_query_one(sql, params=()):
             raise
 
 # --- ІНІЦІАЛІЗАЦІЯ ТАБЛИЦЬ ---
+def _migration_id_type():
+    """Telegram user/chat/admin IDs exceed 32-bit INTEGER on modern accounts."""
+    return "BIGINT" if USE_POSTGRES else "INTEGER"
+
+
+def _migration_execute(connection, sql, optional=False):
+    """Run one DDL statement and keep the transaction usable after errors."""
+    try:
+        cur = connection.cursor()
+        cur.execute(sql)
+        connection.commit()
+        return True
+    except Exception as exc:
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        if optional:
+            logging.warning("migration skipped: %s (%s)", sql.split("(")[0].strip()[:120], exc)
+            return False
+        raise
+
+
+def _migration_columns(connection, table):
+    try:
+        return [str(c).lower() for c in get_table_columns(connection, table)]
+    except Exception as exc:
+        logging.warning("migration column lookup failed for %s: %s", table, exc)
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        return []
+
+
+def _migration_add_column(connection, table, column, decl):
+    cols = _migration_columns(connection, table)
+    if column.lower() in cols:
+        return
+    _migration_execute(
+        connection,
+        f"ALTER TABLE {table} ADD COLUMN {column} {decl}",
+        optional=True,
+    )
+
+
 def run_migrations(connection):
-    c = connection.cursor()
-    c.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT, user TEXT, pack TEXT, status TEXT, chat_id INTEGER, player_id TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY)")
-    c.execute("CREATE TABLE IF NOT EXISTS reviews (user TEXT, text TEXT)")
-    c.execute("PRAGMA table_info(orders)")
-    _oc = [r[1] for r in c.fetchall()]
+    id_type = _migration_id_type()
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS orders (id TEXT, user TEXT, pack TEXT, status TEXT, chat_id {id_type}, player_id TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS admins (id {id_type} PRIMARY KEY)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS reviews (user TEXT, text TEXT)")
     for _col in ["created_at", "completed_at", "amount", "payment", "player_nick"]:
-        if _col not in _oc:
-            c.execute(f"ALTER TABLE orders ADD COLUMN {_col} TEXT")
-    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_id ON orders(id)")
-    c.execute("DROP INDEX IF EXISTS idx_reviews_unique")
-    c.execute("DROP INDEX IF EXISTS idx_reviews_user")
-    c.execute("CREATE TABLE IF NOT EXISTS referrals (referrer_id INTEGER, referred_id INTEGER PRIMARY KEY, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS ref_discounts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS promo_codes (code TEXT PRIMARY KEY, bonus_type TEXT, bonus_value INTEGER, uses_left INTEGER DEFAULT -1, total_uses INTEGER DEFAULT -1, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS user_bonuses (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, bonus_type TEXT, bonus_value INTEGER, used INTEGER DEFAULT 0, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS used_promo_codes (user_id INTEGER, code TEXT, PRIMARY KEY (user_id, code))")
-    c.execute("PRAGMA table_info(promo_codes)")
-    _pc_cols = [r[1] for r in c.fetchall()]
+        _migration_add_column(connection, "orders", _col, "TEXT")
+    _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_id ON orders(id)", optional=True)
+    _migration_execute(connection, "DROP INDEX IF EXISTS idx_reviews_unique", optional=True)
+    _migration_execute(connection, "DROP INDEX IF EXISTS idx_reviews_user", optional=True)
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referrals (referrer_id {id_type}, referred_id {id_type} PRIMARY KEY, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS ref_discounts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, created_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS promo_codes (code TEXT PRIMARY KEY, bonus_type TEXT, bonus_value INTEGER, uses_left INTEGER DEFAULT -1, total_uses INTEGER DEFAULT -1, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_bonuses (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, bonus_type TEXT, bonus_value INTEGER, used INTEGER DEFAULT 0, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS used_promo_codes (user_id {id_type}, code TEXT, PRIMARY KEY (user_id, code))")
     for _col, _def in [("uses_left","INTEGER DEFAULT -1"),("total_uses","INTEGER DEFAULT -1"),("secret","INTEGER DEFAULT 0"),("min_uc","INTEGER DEFAULT 0"),("max_uc","INTEGER DEFAULT 0")]:
-        if _col not in _pc_cols:
-            c.execute(f"ALTER TABLE promo_codes ADD COLUMN {_col} {_def}")
-    c.execute("PRAGMA table_info(user_bonuses)")
-    _ub_cols = [r[1] for r in c.fetchall()]
+        _migration_add_column(connection, "promo_codes", _col, _def)
     for _col, _def in [("min_uc","INTEGER DEFAULT 0"),("max_uc","INTEGER DEFAULT 0")]:
-        if _col not in _ub_cols:
-            c.execute(f"ALTER TABLE user_bonuses ADD COLUMN {_col} {_def}")
-    c.execute("CREATE TABLE IF NOT EXISTS user_achievements (user_id INTEGER, achievement_id TEXT, granted_at TEXT, PRIMARY KEY (user_id, achievement_id))")
-    c.execute("CREATE TABLE IF NOT EXISTS user_points (user_id INTEGER PRIMARY KEY, points INTEGER DEFAULT 0)")
-    c.execute("CREATE TABLE IF NOT EXISTS user_points_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, delta INTEGER, reason TEXT, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS wheel_data (user_id INTEGER PRIMARY KEY, last_free_spin TEXT, consecutive_losses INTEGER DEFAULT 0, paid_spin_count INTEGER DEFAULT 0)")
-    c.execute("CREATE TABLE IF NOT EXISTS pending_wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, created_at TEXT, status TEXT DEFAULT 'pending', prize_id TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS user_profile (user_id INTEGER PRIMARY KEY, first_seen TEXT, last_seen TEXT, consecutive_days INTEGER DEFAULT 0, last_login_date TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS price_overrides (pack_name TEXT PRIMARY KEY, price INTEGER, updated_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS points_price_overrides (item_id TEXT PRIMARY KEY, cost INTEGER, updated_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS custom_points_items (id TEXT PRIMARY KEY, name TEXT, cost INTEGER, bonus_type TEXT, created_at TEXT)")
-    c.execute("PRAGMA table_info(orders)")
-    _ord_cols = [r[1] for r in c.fetchall()]
-    if "notified_admin" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN notified_admin INTEGER DEFAULT 0")
-    if "payment_bank" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN payment_bank TEXT")
-    if "monobank_tx_id" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN monobank_tx_id TEXT")
-    if "fazercards_order_id" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN fazercards_order_id TEXT")
-    if "fazercards_status" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN fazercards_status TEXT")
-    if "payment_verified" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN payment_verified INTEGER DEFAULT 0")
-    if "auto_delivered" not in _ord_cols:
-        c.execute("ALTER TABLE orders ADD COLUMN auto_delivered INTEGER DEFAULT 0")
-    c.execute("CREATE TABLE IF NOT EXISTS banned_users (user_id INTEGER PRIMARY KEY, reason TEXT, banned_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS cart (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, pack TEXT, added_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, username TEXT, category TEXT, message TEXT, status TEXT DEFAULT 'open', admin_reply TEXT, created_at TEXT, replied_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS ticket_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER, sender TEXT, message TEXT, created_at TEXT)")
-    c.execute("PRAGMA table_info(tickets)")
-    _tkt_cols = [r[1] for r in c.fetchall()]
-    if "rating" not in _tkt_cols:
-        c.execute("ALTER TABLE tickets ADD COLUMN rating INTEGER")
-    c.execute("CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, type TEXT, message TEXT, read INTEGER DEFAULT 0, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS ai_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, message TEXT, topic TEXT, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS security_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, ip TEXT, path TEXT, event TEXT, detail TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS admin_action_log (id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER, action TEXT, detail TEXT, ts TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS fake_pay_log (user_id INTEGER PRIMARY KEY, count INTEGER DEFAULT 0, last_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS donations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, amount INTEGER, method TEXT, status TEXT DEFAULT 'pending', created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS payment_cards (id INTEGER PRIMARY KEY AUTOINCREMENT, bank_name TEXT, card_number TEXT, is_active INTEGER DEFAULT 1, added_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
+        _migration_add_column(connection, "user_bonuses", _col, _def)
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_achievements (user_id {id_type}, achievement_id TEXT, granted_at TEXT, PRIMARY KEY (user_id, achievement_id))")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_points (user_id {id_type} PRIMARY KEY, points INTEGER DEFAULT 0)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_points_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, delta INTEGER, reason TEXT, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS wheel_data (user_id {id_type} PRIMARY KEY, last_free_spin TEXT, consecutive_losses INTEGER DEFAULT 0, paid_spin_count INTEGER DEFAULT 0)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS pending_wheel_spins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, username TEXT, created_at TEXT, status TEXT DEFAULT 'pending', prize_id TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_profile (user_id {id_type} PRIMARY KEY, first_seen TEXT, last_seen TEXT, consecutive_days INTEGER DEFAULT 0, last_login_date TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS price_overrides (pack_name TEXT PRIMARY KEY, price INTEGER, updated_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS points_price_overrides (item_id TEXT PRIMARY KEY, cost INTEGER, updated_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS custom_points_items (id TEXT PRIMARY KEY, name TEXT, cost INTEGER, bonus_type TEXT, created_at TEXT)")
+    _migration_add_column(connection, "orders", "notified_admin", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "payment_bank", "TEXT")
+    _migration_add_column(connection, "orders", "monobank_tx_id", "TEXT")
+    _migration_add_column(connection, "orders", "fazercards_order_id", "TEXT")
+    _migration_add_column(connection, "orders", "fazercards_status", "TEXT")
+    _migration_add_column(connection, "orders", "payment_verified", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "auto_delivered", "INTEGER DEFAULT 0")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS banned_users (user_id {id_type} PRIMARY KEY, reason TEXT, banned_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS cart (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, pack TEXT, added_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, chat_id {id_type}, username TEXT, category TEXT, message TEXT, status TEXT DEFAULT 'open', admin_reply TEXT, created_at TEXT, replied_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS ticket_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER, sender TEXT, message TEXT, created_at TEXT)")
+    _migration_add_column(connection, "tickets", "rating", "INTEGER")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, type TEXT, message TEXT, read INTEGER DEFAULT 0, created_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS ai_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, message TEXT, topic TEXT, created_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS security_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, ip TEXT, path TEXT, event TEXT, detail TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS admin_action_log (id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id {id_type}, action TEXT, detail TEXT, ts TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS fake_pay_log (user_id {id_type} PRIMARY KEY, count INTEGER DEFAULT 0, last_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS donations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, username TEXT, amount INTEGER, method TEXT, status TEXT DEFAULT 'pending', created_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS payment_cards (id INTEGER PRIMARY KEY AUTOINCREMENT, bank_name TEXT, card_number TEXT, is_active INTEGER DEFAULT 1, added_at TEXT)")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
     connection.commit()
 
-if DB_TYPE == 'sqlite':
-    run_migrations(conn)
-else:
-    logging.info("db_compat: skip run_migrations() — схема уже создана миграцией")
+run_migrations(conn)
 
 def _ensure_reviews_id_column():
     """PostgreSQL has no SQLite rowid; give reviews a stable integer id."""
@@ -244,8 +266,12 @@ def _ensure_reviews_id_column():
         cols = [str(c).lower() for c in get_table_columns(conn, "reviews")]
     except Exception as exc:
         logging.warning(f"reviews schema check failed: {exc}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         return
-    if "id" in cols:
+    if not cols or "id" in cols:
         return
     if DB_TYPE != "postgres":
         return
