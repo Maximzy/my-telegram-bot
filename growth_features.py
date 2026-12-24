@@ -809,6 +809,35 @@ def auto_price_for_pack(pack):
     return int(calc["price"])
 
 
+def auto_prices_map():
+    """Compute auto-prices for every pack that has a USD cost, using one SELECT."""
+    if not auto_pricing_enabled():
+        return {}
+    info = effective_usd_uah_rate()
+    if not info.get("ok"):
+        return {}
+    rate = float(info["rate"])
+    step = _parse_int(_get_setting("auto_pricing_round_step", "5"), 5) or 5
+    try:
+        rows = _db_query(
+            "SELECT pack_name, usd_cost, markup_pct, markup_uah, region FROM pack_usd_costs"
+        )
+    except Exception:
+        return {}
+    result = {}
+    for row in rows or []:
+        pack = row[0]
+        usd_cost = _parse_float(row[1], None)
+        if not pack or usd_cost is None or usd_cost <= 0:
+            continue
+        markup_pct = _parse_float(row[2], 0) or 0
+        markup_uah = _parse_float(row[3], 0) or 0
+        cost_uah = usd_cost * rate
+        raw = cost_uah * (1.0 + markup_pct / 100.0) + markup_uah
+        result[pack] = max(1, round_up_to_step(raw, step))
+    return result
+
+
 def get_auto_pricing_config():
     rate_info = effective_usd_uah_rate()
     packs = _ctx.get("all_packs") or {}
@@ -882,6 +911,12 @@ def save_auto_pricing_config(data):
         check_and_notify_price_drops()
     except Exception as exc:
         logging.warning(f"price drop check after auto-pricing failed: {exc}")
+    invalidate = _ctx.get("invalidate_prices_cache")
+    if invalidate:
+        try:
+            invalidate()
+        except Exception as exc:
+            logging.warning(f"prices cache invalidation after auto-pricing failed: {exc}")
     return get_auto_pricing_config()
 
 
@@ -1009,6 +1044,13 @@ def cart_progress_for_user(user_id):
     threshold = settings["cart_upsell_threshold"]
     bonus = settings["cart_upsell_bonus_points"]
     price_fn = _ctx.get("get_effective_price")
+    bulk_fn = _ctx.get("get_all_effective_prices")
+    price_map = None
+    if bulk_fn:
+        try:
+            price_map = bulk_fn() or {}
+        except Exception:
+            price_map = None
     total = 0
     try:
         rows = _db_query("SELECT pack FROM cart WHERE user_id=?", (user_id,))
@@ -1016,7 +1058,9 @@ def cart_progress_for_user(user_id):
         rows = []
     for row in rows:
         pack = row[0]
-        if price_fn:
+        if price_map is not None and pack in price_map:
+            total += int(price_map.get(pack) or 0)
+        elif price_fn:
             total += int(price_fn(pack) or 0)
         else:
             total += 0
