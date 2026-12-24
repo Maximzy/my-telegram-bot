@@ -1584,7 +1584,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 _json_response(self, {"ok": False, "error": "Доступ заборонено."}, 403); return
             self.send_response(403); self.end_headers(); return
-        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg","/rp.png","/rp_plus.png","/bonus_pass.png","/bonus_pass_plus.png"}
+        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg","/rp.png","/rp_plus.png","/bonus_pass.png","/bonus_pass_plus.png","/vip_squad.png","/vip_conqueror.png","/vip_emperor.png"}
         if path not in _STATIC_IMG_SET:
             if not _rl_allow(f"ip-get:{ip}", 200, 60):
                 if path.startswith("/api/"):
@@ -1601,6 +1601,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             "gift_easter.png","gift_april.png","gift_patrick.png","gift_march8.png",
             "gift_valentine.png","gift_loveu.png","gift_xmas_bear.png","gift_xmas_tree.png",
             "price_uc_banner.jpg","rp.png","rp_plus.png","bonus_pass.png","bonus_pass_plus.png",
+            "vip_squad.png","vip_conqueror.png","vip_emperor.png",
         }
         if path in ("/nezuko.png", "/nezuko_bg.png", "/uc_icon.png", "/prime_crown.png", "/points_coin.png", "/nezuko_love.png", "/crate_icon.png") or path.lstrip("/") in _STATIC_IMAGES:
             fname = path.lstrip("/")
@@ -1844,6 +1845,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "growth": growth_features.growth_public_settings(),
                 "vip": shop_plus.get_user_vip(user_id),
                 "vip_catalog": shop_plus.vip_public_catalog(),
+                "vip_intro": shop_plus.vip_program_intro(),
+                "vip_terms": shop_plus.vip_program_terms(),
                 "leaderboard": shop_plus.monthly_leaderboard(user_id),
             }); return
 

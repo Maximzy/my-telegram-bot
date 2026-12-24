@@ -26,16 +26,21 @@ BONUS_PASS_PACKS = {
     "🎁 Бонус Пасс Плюс - 199 грн": 199,
 }
 VIP_PACKS = {
-    "⭐ VIP I (30 днів) - 99 грн": 99,
-    "👑 VIP II (30 днів) - 199 грн": 199,
-    "💎 VIP III (30 днів) - 349 грн": 349,
+    "VIP Сквад (30 днів) - 99 грн": 99,
+    "VIP Завойовник (30 днів) - 199 грн": 199,
+    "VIP Імператор (30 днів) - 349 грн": 349,
 }
 PASS_PACKS = {**RP_PACKS, **BONUS_PASS_PACKS}
 
 VIP_TIER_BY_PACK = {
-    "⭐ VIP I (30 днів) - 99 грн": 1,
-    "👑 VIP II (30 днів) - 199 грн": 2,
-    "💎 VIP III (30 днів) - 349 грн": 3,
+    "VIP Сквад (30 днів) - 99 грн": 1,
+    "VIP Завойовник (30 днів) - 199 грн": 2,
+    "VIP Імператор (30 днів) - 349 грн": 3,
+}
+VIP_ICON_BY_TIER = {
+    1: "/vip_squad.png",
+    2: "/vip_conqueror.png",
+    3: "/vip_emperor.png",
 }
 VIP_PACK_BY_TIER = {tier: pack for pack, tier in VIP_TIER_BY_PACK.items()}
 
@@ -213,6 +218,13 @@ def ensure_schema():
             tier INTEGER,
             activated_at TEXT
         )""",
+        f"""CREATE TABLE IF NOT EXISTS vip_emperor_gifts (
+            user_id {id_type},
+            month_key TEXT,
+            coupon_code TEXT,
+            issued_at TEXT,
+            PRIMARY KEY (user_id, month_key)
+        )""",
     ]
     for sql in statements:
         try:
@@ -225,7 +237,10 @@ def ensure_schema():
 
 
 def is_vip_pack(pack):
-    return str(pack or "") in VIP_PACKS or str(pack or "") in VIP_TIER_BY_PACK
+    name = str(pack or "")
+    if name in VIP_PACKS or name in VIP_TIER_BY_PACK:
+        return True
+    return any(token in name for token in ("VIP Сквад", "VIP Завойовник", "VIP Імператор", "VIP I", "VIP II", "VIP III"))
 
 
 def is_pass_pack(pack):
@@ -250,11 +265,11 @@ def vip_tier_for_pack(pack):
     name = str(pack or "")
     if name in VIP_TIER_BY_PACK:
         return VIP_TIER_BY_PACK[name]
-    if "VIP III" in name:
+    if "Імператор" in name or "VIP III" in name:
         return 3
-    if "VIP II" in name:
+    if "Завойовник" in name or "VIP II" in name:
         return 2
-    if "VIP I" in name:
+    if "Сквад" in name or "VIP I" in name:
         return 1
     return 0
 
@@ -263,7 +278,8 @@ def vip_defaults():
     return {
         1: {
             "tier": 1,
-            "name": "⭐ VIP I",
+            "name": "VIP Сквад",
+            "title": "Рівень 1 — VIP Сквад",
             "price": 99,
             "days": 30,
             "discount_pct": 0,
@@ -272,30 +288,41 @@ def vip_defaults():
             "referral_extra_pct": 0,
             "priority": 1,
             "support_priority": 0,
+            "monthly_gift": 0,
+            "icon": "/vip_squad.png",
+            "summary": "Офіційний вступний VIP-статус Nezuko UC Shop.",
         },
         2: {
             "tier": 2,
-            "name": "👑 VIP II",
+            "name": "VIP Завойовник",
+            "title": "Рівень 2 — VIP Завойовник",
             "price": 199,
             "days": 30,
             "discount_pct": 2,
             "points_pct": 2,
-            "weekly_spins": 1,
-            "referral_extra_pct": 1,
+            "weekly_spins": 2,
+            "referral_extra_pct": 2,
             "priority": 2,
             "support_priority": 0,
+            "monthly_gift": 0,
+            "icon": "/vip_conqueror.png",
+            "summary": "Розширений преміальний статус для активних гравців.",
         },
         3: {
             "tier": 3,
-            "name": "💎 VIP III",
+            "name": "VIP Імператор",
+            "title": "Рівень 3 — VIP Імператор",
             "price": 349,
             "days": 30,
             "discount_pct": 3,
             "points_pct": 3,
-            "weekly_spins": 2,
-            "referral_extra_pct": 1,
+            "weekly_spins": 3,
+            "referral_extra_pct": 2,
             "priority": 3,
             "support_priority": 1,
+            "monthly_gift": 1,
+            "icon": "/vip_emperor.png",
+            "summary": "Найвищий елітний статус програми лояльності Nezuko UC Shop.",
         },
     }
 
@@ -580,6 +607,7 @@ def get_user_vip(user_id, now=None):
         "days_left": days_left,
         "granted_at": str(row[2] or "")[:16],
         "source": str(row[3] or ""),
+        "icon": cfg.get("icon") or VIP_ICON_BY_TIER.get(tier, ""),
     }
 
 
@@ -636,6 +664,7 @@ def grant_vip(user_id, tier, days=None, source="admin", order_id=""):
         (uid, tier, expires, _now(), str(source or "admin"), str(order_id or "")),
     )
     maybe_grant_vip_weekly_spin(uid)
+    maybe_issue_emperor_gift(uid)
     return {"ok": True, "vip": get_user_vip(uid)}
 
 
@@ -676,8 +705,61 @@ def activate_vip_for_completed_order(order_id, user_id=None, pack=None):
         except Exception:
             pass
         _send_plain(uid, f"✅ {cfg.get('name') or 'VIP'} активовано до {result['vip'].get('expires_at')}. Дякуємо 🌸")
+        maybe_issue_emperor_gift(uid)
         return True
     return False
+
+
+def maybe_issue_emperor_gift(user_id, now=None):
+    info = get_user_vip(user_id)
+    cfg = vip_tier_config(info.get("tier") or 0) or {}
+    if not info.get("active") or not cfg.get("monthly_gift"):
+        return None
+    now = now or datetime.now()
+    month_key = now.strftime("%Y-%m")
+    try:
+        existing = _db_query_one(
+            "SELECT coupon_code FROM vip_emperor_gifts WHERE user_id=? AND month_key=?",
+            (user_id, month_key),
+        )
+        if existing:
+            return existing[0]
+    except Exception:
+        return None
+    code = f"EMP{month_key.replace('-', '')}{int(user_id) % 100000}"
+    try:
+        _db_exec(
+            "INSERT OR IGNORE INTO promo_codes (code, bonus_type, bonus_value, uses_left, total_uses, created_at) VALUES (?,?,?,?,?,?)",
+            (code, "discount_custom_5", 5, 1, 1, _now()),
+        )
+        _db_exec(
+            "INSERT OR IGNORE INTO vip_emperor_gifts (user_id, month_key, coupon_code, issued_at) VALUES (?,?,?,?)",
+            (user_id, month_key, code, _now()),
+        )
+    except Exception as exc:
+        logging.warning(f"emperor gift issue failed: {exc}")
+        return None
+    _send_plain(
+        user_id,
+        f"👑 VIP Імператор: ваш щомісячний подарунковий промокод −5% для друга: {code}",
+    )
+    return code
+
+
+def scan_emperor_gifts():
+    try:
+        rows = _db_query("SELECT user_id, tier, expires_at FROM user_vip WHERE tier=3")
+    except Exception:
+        return 0
+    issued = 0
+    now = datetime.now()
+    for uid, _tier, expires in rows or []:
+        exp = _parse_dt(expires)
+        if not exp or now >= exp:
+            continue
+        if maybe_issue_emperor_gift(uid, now=now):
+            issued += 1
+    return issued
 
 
 def maybe_grant_vip_weekly_spin(user_id):
@@ -735,24 +817,82 @@ def vip_public_catalog():
             "points_pct": cfg.get("points_pct"),
             "weekly_spins": cfg.get("weekly_spins"),
             "referral_extra_pct": cfg.get("referral_extra_pct"),
+            "icon": cfg.get("icon") or VIP_ICON_BY_TIER.get(tier),
+            "title": cfg.get("title") or cfg.get("name"),
+            "summary": cfg.get("summary") or "",
+            "presentation": vip_tier_presentation(cfg),
             "perks": vip_perk_lines(cfg),
         })
     return items
 
 
+def vip_program_intro():
+    return (
+        "VIP-програма Nezuko UC Shop — офіційна система лояльності для постійних клієнтів. "
+        "Статус оформлюється як звичайне замовлення, активується після підтвердження оплати "
+        "та діє протягом обраного строку. Усі знижки застосовуються автоматично в кошику."
+    )
+
+
+def vip_program_terms():
+    return [
+        "Строк дії статусу становить 30 календарних днів з моменту підтвердження оплати адміністратором або автоматичною видачею.",
+        "Персональна знижка VIP застосовується автоматично в кошику та під час оформлення замовлення на паки UC і PUBG-послуги.",
+        "Перехід на вищий рівень можливий у будь-який момент: після підтвердження оплати нового тарифу активується вищий статус на повний строк.",
+        "Кешбек нараховується балами в межах чинного ліміту програми балів і не є грошовою виплатою.",
+        "З питань активації, продовження або зміни рівня звертайтеся до підтримки @Manager_Nezuko.",
+    ]
+
+
+def vip_tier_presentation(cfg):
+    cfg = cfg or {}
+    tier = int(cfg.get("tier") or 0)
+    days = int(cfg.get("days") or 30)
+    price = int(cfg.get("price") or 0)
+    if tier == 1:
+        return (
+            f"{cfg.get('summary')} Вартість — {price} грн, строк дії — {days} днів. "
+            "Привілеї рівня: іменний статус-бейдж у профілі та таблиці лідерів; "
+            "пріоритетна черга обробки замовлень; підвищений кешбек "
+            f"+{cfg.get('points_pct')}% балами з кожної оплаченої покупки; "
+            f"+{cfg.get('weekly_spins')} додатковий безкоштовний спін рулетки щотижня."
+        )
+    if tier == 2:
+        return (
+            f"{cfg.get('summary')} Вартість — {price} грн, строк дії — {days} днів. "
+            "Включає всі переваги «VIP Сквад», а також постійну персональну знижку "
+            f"−{cfg.get('discount_pct')}% на всі паки UC та PUBG-послуги, високий пріоритет виконання замовлень, "
+            f"+{cfg.get('points_pct')}% кешбеку балами, підвищену реферальну винагороду "
+            f"(+{cfg.get('referral_extra_pct')}% до частки з маржі друзів) та "
+            f"+{cfg.get('weekly_spins')} безкоштовні спіни щотижня."
+        )
+    return (
+        f"{cfg.get('summary')} Вартість — {price} грн, строк дії — {days} днів. "
+        "Включає максимальний пріоритет видачі замовлень та обробки звернень у підтримці, "
+        f"постійну персональну знижку −{cfg.get('discount_pct')}% на всі паки UC та PUBG-послуги, "
+        f"+{cfg.get('points_pct')}% кешбеку балами, +{cfg.get('weekly_spins')} безкоштовні спіни щотижня "
+        "та 1 персональний подарунковий промокод −5% для друга раз на місяць."
+    )
+
+
 def vip_perk_lines(cfg):
     cfg = cfg or {}
-    lines = [f"Бейдж {cfg.get('name')}", "Пріоритет у черзі замовлень"]
+    lines = [
+        f"Іменний статус-бейдж «{cfg.get('name')}» у профілі та таблиці лідерів",
+        "Пріоритетна черга обробки замовлень",
+    ]
     if cfg.get("discount_pct"):
-        lines.append(f"Знижка {cfg['discount_pct']}% на PUBG-паки")
+        lines.append(f"Постійна персональна знижка −{cfg['discount_pct']}% на всі паки UC та PUBG-послуги")
     if cfg.get("points_pct"):
-        lines.append(f"+{cfg['points_pct']}% бонусних балів")
+        lines.append(f"Підвищений кешбек +{cfg['points_pct']}% балами з кожної оплаченої покупки")
     if cfg.get("weekly_spins"):
-        lines.append(f"+{cfg['weekly_spins']} безкоштовний спін щотижня")
+        lines.append(f"+{cfg['weekly_spins']} безкоштовн{'ий спін' if int(cfg['weekly_spins']) == 1 else 'і спіни'} рулетки щотижня")
     if cfg.get("referral_extra_pct"):
-        lines.append(f"+{cfg['referral_extra_pct']}% до реферальної маржі")
+        lines.append(f"Підвищена реферальна винагорода (+{cfg['referral_extra_pct']}% до частки з маржі друзів)")
     if cfg.get("support_priority"):
-        lines.append("Пріоритетна підтримка")
+        lines.append("Максимальний пріоритет обробки звернень у підтримці")
+    if cfg.get("monthly_gift"):
+        lines.append("1 персональний подарунковий промокод −5% для друга раз на місяць")
     return lines
 
 
@@ -997,13 +1137,17 @@ def monthly_leaderboard(viewer_id=None, month_key=None):
     viewer_spent = 0
     viewer_orders = 0
     vid = _parse_int(viewer_id, 0) or 0
+    vip_map = load_vip_map([row[0] for row in (rows or [])[:5]])
     for idx, row in enumerate(rows or [], start=1):
         uid = _parse_int(row[0], 0) or 0
+        vip = vip_map.get(uid) or {}
         item = {
             "rank": idx,
             "name": _mask_buyer(row[1], uid),
             "orders": int(row[2] or 0),
             "spent": int(row[3] or 0),
+            "vip_badge": vip.get("name") or "",
+            "vip_icon": VIP_ICON_BY_TIER.get(int(vip.get("tier") or 0), ""),
         }
         if idx <= 5:
             ranked.append(item)
@@ -1488,11 +1632,16 @@ def catalog_public_payload():
         "bonus_pass_packs": list(BONUS_PASS_PACKS.keys()),
         "vip_packs": list(VIP_PACKS.keys()),
         "vip_tiers": vip_public_catalog(),
+        "vip_intro": vip_program_intro(),
+        "vip_terms": vip_program_terms(),
         "icons": {
             "rp": "/rp.png",
             "rp_plus": "/rp_plus.png",
             "bonus_pass": "/bonus_pass.png",
             "bonus_pass_plus": "/bonus_pass_plus.png",
+            "vip_squad": "/vip_squad.png",
+            "vip_conqueror": "/vip_conqueror.png",
+            "vip_emperor": "/vip_emperor.png",
         },
     }
 
@@ -1532,6 +1681,10 @@ def _worker_loop():
         except Exception as exc:
             logging.warning(f"shop_plus completion worker: {exc}")
         try:
+            scan_emperor_gifts()
+        except Exception as exc:
+            logging.warning(f"emperor gift worker: {exc}")
+        try:
             hh = get_happy_hour()
             if not hh.get("active") and _get_setting("happy_hour", ""):
                 stop_happy_hour()
@@ -1554,5 +1707,6 @@ async def job_queue_tick(context=None):
     try:
         send_prime_renewal_reminders()
         scan_completed_shop_plus()
+        scan_emperor_gifts()
     except Exception as exc:
         logging.warning(f"shop_plus job tick: {exc}")

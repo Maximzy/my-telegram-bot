@@ -34,7 +34,7 @@ CLAN_USER = 881009
 RP_PACK = "👑 Royal Pass (RP) - 220 грн"
 RP_PLUS = "👑 Royal Pass Plus (RP+) - 420 грн"
 BONUS_PASS = "🎁 Бонус Пасс (Bonus Pass) - 99 грн"
-VIP1 = "⭐ VIP I (30 днів) - 99 грн"
+VIP1 = "VIP Сквад (30 днів) - 99 грн"
 UC_PACK = "60 UC - 40 грн"
 
 
@@ -283,6 +283,13 @@ class ShopPlusTests(unittest.TestCase):
         self.assertEqual(status, 200, profile)
         self.assertTrue(profile["vip"]["active"])
         self.assertTrue(profile.get("vip_catalog"))
+        self.assertEqual(profile["vip"]["name"], "VIP Сквад")
+        self.assertEqual(profile["vip_catalog"][0]["name"], "VIP Сквад")
+        self.assertEqual(profile["vip_catalog"][1]["name"], "VIP Завойовник")
+        self.assertEqual(profile["vip_catalog"][2]["name"], "VIP Імператор")
+        self.assertTrue(profile.get("vip_terms"))
+        for fname in ("vip_squad.png", "vip_conqueror.png", "vip_emperor.png"):
+            self.assertTrue((ROOT / "attached_assets" / fname).exists(), fname)
         status, granted = self._admin("/api/admin/vip", method="POST", body={"user_id": VIP_USER, "tier": 2, "action": "grant"})
         self.assertEqual(status, 200, granted)
         self.assertEqual(self.plus.get_user_vip(VIP_USER)["tier"], 2)
@@ -373,7 +380,9 @@ class ShopPlusTests(unittest.TestCase):
         self.assertIn("Поділитися з кланом", plus_src)
         self.assertIn("Щасливі години", html)
         self.assertIn("Джерела трафіку (UTM)", html)
-        self.assertIn("Купити VIP", html)
+        self.assertIn("VIP Сквад", html)
+        self.assertIn("Умови та правила VIP-програми", html)
+        self.assertIn("/vip_squad.png", html)
 
     def test_postgres_sql_adaptation_for_new_tables(self):
         sql = "INSERT OR IGNORE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)"

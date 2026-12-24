@@ -1107,11 +1107,23 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <span id="pBadge" style="font-size:22px"></span>
       <span id="pBadgeName" style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px;align-self:center"></span>
     </div>
+    <div id="pVipBadgeRow" style="display:none;justify-content:center;align-items:center;gap:8px;margin:0 0 10px">
+      <img id="pVipIcon" src="/vip_squad.png" alt="VIP" style="width:42px;height:42px;object-fit:contain">
+      <div>
+        <div id="pVipName" style="font-size:13px;font-weight:800;color:#ffd166"></div>
+        <div id="pVipUntil" style="font-size:11px;color:var(--muted)"></div>
+      </div>
+    </div>
 
     <div class="card" id="vipCard" style="margin-bottom:12px">
-      <div style="font-size:13px;font-weight:800;margin-bottom:6px">👑 VIP доступ</div>
-      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Обери тариф і купи VIP на 30 днів</div>
+      <div style="font-size:14px;font-weight:800;margin-bottom:6px">VIP-програма Nezuko UC Shop</div>
+      <div id="vipIntroText" style="font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:8px">Офіційна програма лояльності для постійних клієнтів магазину.</div>
+      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Оберіть рівень і оформіть VIP через стандартну оплату замовлення.</div>
       <div id="vipTiers"></div>
+      <details id="vipTermsBox" style="margin-top:10px">
+        <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#ffd166">Умови та правила VIP-програми</summary>
+        <div id="vipTermsBody" style="font-size:12px;color:var(--muted);line-height:1.55;margin-top:8px"></div>
+      </details>
     </div>
 
     <div class="card" id="leaderboardCard" style="margin-bottom:12px">
@@ -1573,7 +1585,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="gVipEditors"></div>
           <label style="font-size:12px;color:var(--muted);margin-top:8px">Видати / зняти VIP (ID користувача)</label>
           <input type="text" id="gVipUser" placeholder="Telegram ID">
-          <select id="gVipTier"><option value="1">VIP I</option><option value="2">VIP II</option><option value="3">VIP III</option></select>
+          <select id="gVipTier"><option value="1">VIP Сквад</option><option value="2">VIP Завойовник</option><option value="3">VIP Імператор</option></select>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button class="btn btn-sm" onclick="adminGrantVip()">Видати VIP</button>
             <button class="btn-ghost btn btn-sm" onclick="adminRevokeVip()">Зняти VIP</button>
@@ -1823,7 +1835,7 @@ async function loadUserBonuses(force=false) {
 let _userVip = null;
 function vipDiscountForPack(packName) {
   if (!_userVip || !_userVip.active) return 0;
-  if (String(packName || '').includes('VIP I') || String(packName || '').includes('VIP II') || String(packName || '').includes('VIP III')) return 0;
+  if (/VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''))) return 0;
   if (String(packName || '').includes('Пасхальний') || String(packName || '').includes('Валентина')) return 0;
   return Number(_userVip.discount_pct || 0);
 }
@@ -2375,7 +2387,7 @@ const CAT_FILTER = {
   rpplus: k => k.includes('Royal Pass Plus') || k.includes('RP+'),
   bonuspass: k => k.includes('Бонус Пасс') && !k.includes('Плюс'),
   bonuspassplus: k => k.includes('Бонус Пасс Плюс'),
-  vip: k => k.includes('VIP I') || k.includes('VIP II') || k.includes('VIP III')
+  vip: k => k.includes('VIP Сквад') || k.includes('VIP Завойовник') || k.includes('VIP Імператор') || k.includes('VIP I') || k.includes('VIP II') || k.includes('VIP III')
 };
 const CAT_LABEL = {
   uc: '<img src="/uc_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> UC Паки',
@@ -4054,7 +4066,8 @@ async function loadProfile() {
       }
       renderCheckin(r.checkin);
       _userVip = r.vip || null;
-      renderVipCard(r.vip, r.vip_catalog);
+      renderProfileVipBadge(r.vip);
+      renderVipCard(r.vip, r.vip_catalog, r.vip_intro, r.vip_terms);
       renderLeaderboard(r.leaderboard);
     }
     renderAchievements(achR);
@@ -4350,7 +4363,7 @@ async function loadAPrices() {
     { key: 'rise',     label: '⭐️ Набори Підйом',  match: p => p.includes('Набір') || p.includes('Підйом') },
     { key: 'rp',       label: '👑 Royal Pass',      match: p => p.includes('Royal Pass') },
     { key: 'bonuspass',label: '🎁 Бонус Пасс',      match: p => p.includes('Бонус Пасс') },
-    { key: 'vip',      label: '👑 VIP',             match: p => p.includes('VIP I') || p.includes('VIP II') || p.includes('VIP III') },
+    { key: 'vip',      label: '👑 VIP',             match: p => p.includes('VIP Сквад') || p.includes('VIP Завойовник') || p.includes('VIP Імператор') || p.includes('VIP I') || p.includes('VIP II') || p.includes('VIP III') },
     { key: 'gifts',    label: '🎁 Telegram Gifts', match: p => !p.includes('UC') && !p.includes('Prime') && !p.includes('Набір') && !p.includes('Підйом') && !p.includes('Royal Pass') && !p.includes('Бонус Пасс') && !p.includes('VIP') },
   ];
 
@@ -5968,22 +5981,50 @@ function applyFulfillmentBadge(info) {
   }
 }
 
-function renderVipCard(vip, catalog) {
+function renderProfileVipBadge(vip) {
+  const row = document.getElementById('pVipBadgeRow');
+  if (!row) return;
+  if (!vip || !vip.active) { row.style.display = 'none'; return; }
+  row.style.display = 'flex';
+  const icon = document.getElementById('pVipIcon');
+  if (icon) icon.src = vip.icon || '/vip_squad.png';
+  const name = document.getElementById('pVipName');
+  if (name) name.textContent = vip.name || 'VIP';
+  const until = document.getElementById('pVipUntil');
+  if (until) until.textContent = vip.expires_at ? `Діє до ${vip.expires_at}` : '';
+}
+
+function renderVipCard(vip, catalog, intro, terms) {
   const status = document.getElementById('vipStatusText');
   const box = document.getElementById('vipTiers');
+  const introEl = document.getElementById('vipIntroText');
+  const termsEl = document.getElementById('vipTermsBody');
   if (!box) return;
+  if (introEl && intro) introEl.textContent = intro;
   if (vip && vip.active) {
-    status.textContent = `${vip.name} активний до ${vip.expires_at} · знижка ${vip.discount_pct}%`;
+    status.textContent = `${vip.name} активний до ${vip.expires_at}. Персональні привілеї вже застосовуються автоматично.`;
   } else {
-    status.textContent = 'Обери тариф і купи VIP через звичайну оплату';
+    status.textContent = 'Оберіть рівень і оформіть VIP через стандартну оплату замовлення.';
   }
   const tiers = catalog || [];
   box.innerHTML = tiers.map(t => `
-    <div class="card" style="margin:8px 0;padding:10px">
-      <div style="font-weight:800">${esc(t.name)} · ${t.price} грн / ${t.days} дн</div>
-      <div style="font-size:11px;color:var(--muted);margin:4px 0 8px">${(t.perks || []).map(esc).join(' · ')}</div>
-      <button class="btn btn-sm" onclick="buyVipPack(${JSON.stringify(t.pack).replace(/"/g, '&quot;')})">Купити VIP</button>
+    <div class="card" style="margin:8px 0;padding:12px">
+      <div style="display:flex;gap:10px;align-items:flex-start">
+        <img src="${esc(t.icon || '/vip_squad.png')}" alt="${esc(t.name)}" style="width:64px;height:64px;object-fit:contain;flex-shrink:0">
+        <div style="flex:1">
+          <div style="font-weight:800">${esc(t.title || t.name)}</div>
+          <div style="font-size:12px;color:#ffd166;margin:3px 0 6px">${t.price} грн / ${t.days} днів</div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.55">${esc(t.presentation || t.summary || '')}</div>
+          <ul style="margin:8px 0 10px 16px;padding:0;font-size:12px;color:var(--text);line-height:1.5">
+            ${(t.perks || []).map(p => `<li>${esc(p)}</li>`).join('')}
+          </ul>
+          <button class="btn btn-sm" onclick="buyVipPack(${JSON.stringify(t.pack).replace(/"/g, '&quot;')})">Оформити ${esc(t.name)}</button>
+        </div>
+      </div>
     </div>`).join('');
+  if (termsEl) {
+    termsEl.innerHTML = (terms || []).map(line => `<div style="margin-bottom:6px">• ${esc(line)}</div>`).join('');
+  }
 }
 
 function renderLeaderboard(board) {
@@ -5991,7 +6032,7 @@ function renderLeaderboard(board) {
   if (!el) return;
   const top = (board && board.top) || [];
   if (!top.length) { el.textContent = 'Поки немає даних за цей місяць'; return; }
-  const rows = top.map(item => `<div>${item.rank}. ${esc(item.name)} · ${item.spent} грн · ${item.orders} зам.</div>`).join('');
+  const rows = top.map(item => `<div style="display:flex;align-items:center;gap:6px">${item.vip_icon ? `<img src="${esc(item.vip_icon)}" alt="" style="width:18px;height:18px;object-fit:contain">` : ''}<span>${item.rank}. ${esc(item.name)}${item.vip_badge ? ` · ${esc(item.vip_badge)}` : ''} · ${item.spent} грн · ${item.orders} зам.</span></div>`).join('');
   const me = board.viewer && board.viewer.rank ? `<div style="margin-top:6px">Твоє місце: #${board.viewer.rank}</div>` : '';
   el.innerHTML = rows + me + `<div style="margin-top:6px">${esc(board.reward_text || '')}</div>`;
 }
@@ -6067,6 +6108,10 @@ function renderVipEditors(tiers) {
       <input type="number" id="vipDisc${t.tier}" min="0" max="5" value="${t.discount_pct}">
       <label style="font-size:11px;color:var(--muted)">Бонус балів %</label>
       <input type="number" id="vipPts${t.tier}" min="0" max="5" value="${t.points_pct}">
+      <label style="font-size:11px;color:var(--muted)">Спіни щотижня</label>
+      <input type="number" id="vipSpins${t.tier}" min="0" max="7" value="${t.weekly_spins}">
+      <label style="font-size:11px;color:var(--muted)">Реферальна маржа %</label>
+      <input type="number" id="vipRef${t.tier}" min="0" max="5" step="0.1" value="${t.referral_extra_pct}">
     </div>`).join('');
 }
 
@@ -6077,6 +6122,8 @@ function collectVipEditors() {
     days: parseInt(document.getElementById('vipDays' + tier)?.value || '30', 10),
     discount_pct: parseInt(document.getElementById('vipDisc' + tier)?.value || '0', 10),
     points_pct: parseInt(document.getElementById('vipPts' + tier)?.value || '0', 10),
+    weekly_spins: parseInt(document.getElementById('vipSpins' + tier)?.value || '0', 10),
+    referral_extra_pct: parseFloat(document.getElementById('vipRef' + tier)?.value || '0'),
   })).filter(item => item.price > 0);
 }
 

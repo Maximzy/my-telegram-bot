@@ -39,6 +39,7 @@ _INSERT_OR_REPLACE_PKS = {
     'order_share_notices': 'order_id',
     'vip_weekly_spins': 'user_id',
     'vip_order_activations': 'order_id',
+    'vip_emperor_gifts': None,
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -83,6 +84,7 @@ _INSERT_OR_IGNORE_PKS = {
     'order_share_notices': 'order_id',
     'vip_weekly_spins': 'user_id',
     'vip_order_activations': 'order_id',
+    'vip_emperor_gifts': None,
 }
 
 
