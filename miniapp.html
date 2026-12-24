@@ -237,10 +237,6 @@ button{cursor:pointer;border:none;border-radius:12px;font-size:14px;font-weight:
 .order-acts{display:flex;gap:8px;margin-top:10px}
 .promo-form{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 
-/* ── HIDDEN ─────────────────────────────── */
-.hl{color:var(--acc);font-size:15px;font-family:monospace;font-weight:900;user-select:none;display:inline-block;text-shadow:0 0 8px var(--acc),0 0 20px rgba(236,72,153,.5);animation:hlpulse 2.6s ease-in-out infinite;cursor:default;letter-spacing:.05em}
-@keyframes hlpulse{0%,100%{opacity:.6;transform:scale(1) rotate(0deg)}50%{opacity:1;transform:scale(1.18) rotate(2deg)}}
-
 /* ── SAKURA ─────────────────────────────── */
 .sakura{position:fixed;top:-10px;pointer-events:none;z-index:500;animation:sfade linear forwards}
 @keyframes sfade{to{transform:translateY(110vh) rotate(540deg);opacity:0}}
@@ -533,7 +529,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
     <!-- Step 1b – Sub-categories -->
     <div id="shopSubCats" style="display:none">
-      <div class="back-btn" onclick="backToGroups()">← Назад</div>
+      <div class="back-btn" onclick="backFromSubCats()">← Назад</div>
       <div id="subCatsList"></div>
     </div>
 
@@ -789,7 +785,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="btn-ghost btn btn-sm" onclick="loadOrders()">↻ Оновити</button>
       </div>
       <div id="ordersList"><div class="empty"><div class="spinner"></div></div></div>
-      <div style="margin-top:10px;padding-left:2px"><span class="hl" style="font-size:13px;transform:rotate(-10deg)">E</span></div>
     </div>
     <div id="otab-cart" style="display:none">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -822,7 +817,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="section-title">Активувати промокод</div>
       <div style="display:flex;gap:8px;align-items:center">
         <input type="text" id="promoCode" placeholder="Введіть промокод" style="text-transform:uppercase;flex:1" oninput="this.value=this.value.toUpperCase()">
-        <span class="hl" style="font-size:11px;transform:rotate(-5deg);flex-shrink:0">Z</span>
         <button class="btn btn-sm" onclick="activatePromo()">→</button>
       </div>
       <div class="section-title">Активні бонуси</div>
@@ -844,7 +838,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card mt-12" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як це працює?</div>
         <div style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. Коли він зробить покупку — ти отримаєш знижку 1% на наступне замовлення!</div>
-        <span class="hl" style="position:absolute;bottom:8px;right:10px;font-size:12px;transform:rotate(-6deg)">K</span>
       </div>
     </div>
 
@@ -863,9 +856,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <button class="spin-btn" id="freeSpinBtn" onclick="doFreeSpin()">🎰 Крутити (безкоштовно)</button>
       <div class="cooldown-text" id="freeCooldown"></div>
 
-      <div class="divider" style="margin:20px 0;position:relative">
-        <span class="hl" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-3deg);font-size:16px;background:var(--card)">O</span>
-      </div>
+      <div class="divider" style="margin:20px 0"></div>
 
       <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платна рулетка</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
@@ -904,7 +895,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="svc" id="svc-top" style="display:none">
       <div class="section-title">🏆 Топ-10 Донатерів</div>
       <div id="topList"><div class="empty"><div class="spinner"></div></div></div>
-      <div style="text-align:center;margin-top:8px"><span class="hl" style="font-size:14px;transform:rotate(4deg)">U</span></div>
     </div>
 
     <!-- Reviews -->
@@ -913,7 +903,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <textarea id="reviewTxt" rows="3" placeholder="Напишіть відгук..." style="resize:none"></textarea>
       <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
         <button class="btn" style="flex:1" onclick="sendReview()">Надіслати</button>
-        <span class="hl" style="font-size:13px;transform:rotate(12deg)">O</span>
       </div>
       <div class="section-title">Останні відгуки</div>
       <div id="reviewsList"><div class="empty"><div class="spinner"></div></div></div>
@@ -1024,7 +1013,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:5px">🏅 Досягнення</div>
         <div style="font-size:12px;color:var(--muted)">Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!</div>
-        <span class="hl" style="position:absolute;bottom:8px;right:12px;font-size:13px;transform:rotate(6deg)">P</span>
       </div>
     </div>
   </div>
@@ -1034,7 +1022,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="tab-profile" class="tab">
   <div class="page" style="padding-top:12px">
     <div class="profile-banner" style="position:relative">
-      <span class="hl" style="position:absolute;top:10px;left:12px;font-size:13px;transform:rotate(-8deg)">T</span>
       <div class="profile-avatar">🌸</div>
       <div class="profile-name" id="pName">Гравець</div>
       <div class="profile-mini" id="pId">ID: —</div>
@@ -1083,7 +1070,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <div id="adminPanel" style="display:none">
     <div class="page" style="padding-top:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 6px">
-        <div style="font-size:13px;font-weight:700">⚙️ Панель <span class="hl">K</span></div>
+        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
         <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
       </div>
 
@@ -1612,11 +1599,19 @@ async function api(path, method = 'GET', body = null) {
   if (body) opts.body = JSON.stringify(body);
   try {
     const r = await fetch(BASE + path, opts);
-    try {
-      return await r.json();
-    } catch (je) {
+    const text = await r.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (je) { data = null; }
+    }
+    if (!data || typeof data !== 'object') {
       return { ok: false, error: `Помилка сервера (${r.status})` };
     }
+    if (!r.ok && data.ok !== false) {
+      data.ok = false;
+      if (!data.error) data.error = `Помилка сервера (${r.status})`;
+    }
+    return data;
   } catch (e) { return { ok: false, error: 'Помилка мережі. Перевірте з\'єднання.' }; }
 }
 
@@ -1892,6 +1887,7 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
     else if (tab === 'atickets') loadATickets();
     else if (tab === 'apolicy') loadAPolicy();
     else if (tab === 'asales') loadASales();
+    else if (tab === 'acart') loadAdminCarts();
   });
 });
 
@@ -1993,9 +1989,11 @@ async function showPacks(cat) {
 }
 
 let curGroup = '';
+let shopSubView = 'group';
 
 function showGroup(group) {
   curGroup = group;
+  shopSubView = 'group';
   const list = document.getElementById('subCatsList');
   if (group === 'pubg') {
     list.innerHTML = `
@@ -2041,6 +2039,7 @@ function showGroup(group) {
 }
 
 function showUCSizes() {
+  shopSubView = 'uc_sizes';
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
     <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
@@ -2065,9 +2064,18 @@ function showUCSizes() {
   showWithAnim(document.getElementById('shopSubCats'));
 }
 
+function backFromSubCats() {
+  if (shopSubView === 'uc_sizes') {
+    showGroup('pubg');
+    return;
+  }
+  backToGroups();
+}
+
 function backToGroups() {
   document.getElementById('shopSubCats').style.display = 'none';
   curGroup = '';
+  shopSubView = 'group';
   showWithAnim(document.getElementById('shopCats'));
 }
 
@@ -3257,7 +3265,7 @@ async function loadPolicy() {
   if (!el) return;
   const r = await api('/api/policy');
   if (r.ok) {
-    const text = r.policy || '';
+    const text = (r.policy || '').replace(/\\_/g, '_');
     const html = text
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
       .replace(/\*\*(.*?)\*\*/g,'<b>$1</b>')
@@ -3273,8 +3281,9 @@ async function loadPolicy() {
 async function loadAPolicy() {
   const r = await api('/api/policy');
   if (r.ok) {
-    document.getElementById('aPolicyCurrentWrap').textContent = r.policy || '';
-    document.getElementById('aPolicyInput').value = r.policy || '';
+    const policyText = (r.policy || '').replace(/\\_/g, '_');
+    document.getElementById('aPolicyCurrentWrap').textContent = policyText;
+    document.getElementById('aPolicyInput').value = policyText;
   }
 }
 
@@ -4058,6 +4067,8 @@ async function loadUserFull() {
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
   const r = await api(`/api/admin/user-full?query=${encodeURIComponent(q)}`);
   if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
+  const orders = Array.isArray(r.orders) ? r.orders : [];
+  const bonuses = Array.isArray(r.bonuses) ? r.bonuses : [];
   const banBadge = r.is_banned ? `<span style="background:#e55;color:#fff;font-size:10px;border-radius:4px;padding:2px 7px;margin-left:8px">ЗАБЛОК.</span>` : '';
   const prof = r.profile || {};
   el.innerHTML = `
@@ -4065,7 +4076,7 @@ async function loadUserFull() {
       <div style="font-size:15px;font-weight:700">👤 ${r.username ? '@'+esc(r.username) : 'Без тегу'}${banBadge}</div>
       <div style="font-size:11px;color:var(--muted);margin-top:2px">ID: ${r.user_id}</div>
       <div style="font-size:11px;color:var(--muted)">Реєстрація: ${prof.first_seen ? prof.first_seen.substring(0,10) : '—'} · Останній: ${prof.last_seen ? prof.last_seen.substring(0,10) : '—'}</div>
-      <div style="font-size:12px;margin-top:6px">💰 Витрачено: <b>${r.total_spent} грн</b> · 📦 Замовлень: <b>${r.orders.length}</b> · 🪙 Балів: <b>${r.points}</b></div>
+      <div style="font-size:12px;margin-top:6px">💰 Витрачено: <b>${r.total_spent || 0} грн</b> · 📦 Замовлень: <b>${orders.length}</b> · 🪙 Балів: <b>${r.points || 0}</b></div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         ${r.is_banned
           ? `<button class="btn-ghost btn btn-sm" style="color:#6de06d;border-color:#6de06d" onclick="adminBanUser(${r.user_id},'unban')">✅ Розблокувати</button>`
@@ -4073,16 +4084,16 @@ async function loadUserFull() {
         <button class="btn-ghost btn btn-sm" onclick="adminAdjPoints(${r.user_id})">🪙 Змінити бали</button>
       </div>
     </div>
-    ${r.orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${r.orders.length}):</div>
+    ${orders.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">📦 Замовлення (${orders.length}):</div>
     <div style="max-height:200px;overflow-y:auto;margin-bottom:12px">
-      ${r.orders.map(o => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px">
+      ${orders.map(o => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px">
         <span style="color:${o.status==='done'?'#6de06d':o.status==='canceled'?'#e55':'var(--acc)'}">${o.status==='done'?'✅':o.status==='canceled'?'❌':'⏳'}</span>
         <b>#${o.id}</b> ${esc(o.pack)} · ${o.amount} грн · ID: ${esc(o.player_id||'—')} · ${esc(o.created_at)}
       </div>`).join('')}
     </div>` : ''}
-    ${r.bonuses.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">🎁 Бонуси (${r.bonuses.length}):</div>
+    ${bonuses.length ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">🎁 Бонуси (${bonuses.length}):</div>
     <div style="max-height:160px;overflow-y:auto;margin-bottom:12px">
-      ${r.bonuses.map(b => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px;display:flex;justify-content:space-between;align-items:center">
+      ${bonuses.map(b => `<div class="card" style="padding:8px 12px;margin-bottom:5px;font-size:12px;display:flex;justify-content:space-between;align-items:center">
         <span>${b.used?'<span style="color:var(--muted)">[використано]</span> ':''}${esc(b.bonus_type)} · <b>${esc(String(b.value))}</b> · ${esc(b.created_at)}</span>
         ${!b.used?`<button onclick="adminDeleteBonus(${b.id})" style="background:none;border:none;color:#e55;font-size:13px;cursor:pointer" title="Видалити">🗑</button>`:''}
       </div>`).join('')}
@@ -4114,8 +4125,8 @@ async function adminDeleteBonus(bonusId) {
 
 async function adminAdjPoints(uid) {
   showInputModal('Зміна балів (напр. 50 або -20):', '', async (val) => {
-    const delta = parseInt(val || '0');
-    if (!delta) { toast('Введіть ненульове число', 'error'); return; }
+    const delta = parseInt(val || '0', 10);
+    if (!delta) { toast('Введіть ненульове число', 'error'); return false; }
     const r = await api('/api/admin/adjust-points', 'POST', { user_id: uid, delta });
     if (r.ok) { toast(r.message, 'success'); loadUserFull(); } else toast(r.error || 'Помилка', 'error');
   });
