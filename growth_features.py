@@ -1514,9 +1514,9 @@ def request_referral_withdraw(user_id, card_number, amount_uah=None, username=""
     uid = _parse_int(user_id, 0) or 0
     if uid <= 0:
         return {"ok": False, "error": "Невірний user_id"}
-    ok, digits = validate_card_number(card_number)
+    ok, digits, error = validate_card_number(card_number)
     if not ok:
-        return {"ok": False, "error": "Номер картки має містити 16 цифр"}
+        return {"ok": False, "error": error}
     settings = growth_public_settings()
     min_withdraw = float(settings["referral_min_withdraw_uah"])
     with _referral_lock:
@@ -1586,15 +1586,15 @@ def submit_referral_withdraw_card(user_id, card_text, username=""):
     uid = _parse_int(user_id, 0) or 0
     if not get_referral_withdraw_awaiting(uid):
         return {"ok": False, "error": "Немає активного запиту на вивід"}
-    ok, _digits = validate_card_number(card_text)
+    ok, _digits, error = validate_card_number(card_text)
     if not ok:
         send_telegram_message(
             uid,
-            "❌ Потрібен лише 16-значний номер картки. Можна з пробілами або дефісами.\n"
+            f"❌ {error}\n"
             "Спробуй ще раз або натисни «❌ Скасувати».",
             reply_markup=referral_withdraw_cancel_markup(),
         )
-        return {"ok": False, "error": "invalid_card", "retry": True}
+        return {"ok": False, "error": error, "retry": True}
     return request_referral_withdraw(uid, card_text, username=username)
 
 
@@ -1952,13 +1952,41 @@ def refund_admin_markup(order_id, user_id=None):
     return {"inline_keyboard": rows}
 
 
+CARD_DIGITS_ERROR = "Номер картки має містити 16 цифр"
+CARD_INVALID_ERROR = "Невірний номер картки — перевірте цифри"
+_ASCII_DIGITS = frozenset("0123456789")
+
+
 def normalize_card_number(raw):
     return "".join(ch for ch in str(raw or "") if ch.isdigit())
 
 
+def _strip_card_separators(raw):
+    return str(raw or "").replace(" ", "").replace("-", "")
+
+
+def _luhn_valid(digits):
+    text = str(digits or "")
+    if len(text) != 16 or any(ch not in _ASCII_DIGITS for ch in text):
+        return False
+    total = 0
+    for index, ch in enumerate(reversed(text)):
+        value = ord(ch) - 48
+        if index % 2 == 1:
+            value *= 2
+            if value > 9:
+                value -= 9
+        total += value
+    return total % 10 == 0
+
+
 def validate_card_number(raw):
-    digits = normalize_card_number(raw)
-    return len(digits) == 16, digits
+    cleaned = _strip_card_separators(raw)
+    if len(cleaned) != 16 or any(ch not in _ASCII_DIGITS for ch in cleaned):
+        return False, cleaned, CARD_DIGITS_ERROR
+    if len(set(cleaned)) == 1 or not _luhn_valid(cleaned):
+        return False, cleaned, CARD_INVALID_ERROR
+    return True, cleaned, ""
 
 
 def format_card_number(digits):
@@ -2036,15 +2064,15 @@ def submit_refund_card(user_id, card_text, username=""):
     order_id = get_refund_awaiting(uid)
     if not order_id:
         return {"ok": False, "error": "Немає активного запиту на повернення"}
-    ok, digits = validate_card_number(card_text)
+    ok, digits, error = validate_card_number(card_text)
     if not ok:
         send_telegram_message(
             uid,
-            "❌ Потрібен лише 16-значний номер картки. Можна з пробілами або дефісами.\n"
+            f"❌ {error}\n"
             "Спробуй ще раз або натисни «❌ Скасувати».",
             reply_markup=refund_cancel_markup(),
         )
-        return {"ok": False, "error": "invalid_card", "retry": True}
+        return {"ok": False, "error": error, "retry": True}
     row = _order_row(order_id)
     if not row or row[3] != "pending" or int(row[1] or 0) != uid:
         _db_exec("DELETE FROM refund_awaiting WHERE user_id=?", (uid,))
