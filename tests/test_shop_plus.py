@@ -187,10 +187,21 @@ class ShopPlusTests(unittest.TestCase):
             path = ROOT / "attached_assets" / fname
             self.assertTrue(path.exists(), fname)
             self.assertGreater(path.stat().st_size, 50)
+        banner = ROOT / "attached_assets" / "uc_packs_banner.jpg"
+        self.assertTrue(banner.exists())
+        self.assertGreater(banner.stat().st_size, 1000)
+        from PIL import Image
+        for fname in ("rp.png", "rp_plus.png", "bonus_pass.png"):
+            im = Image.open(ROOT / "attached_assets" / fname)
+            self.assertEqual(im.mode, "RGBA")
+            self.assertEqual(im.getchannel("A").getextrema()[0], 0)
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn("Royal Pass (RP)", html)
         self.assertIn("Бонус Пасс", html)
         self.assertIn("/rp.png", html)
+        self.assertIn("/uc_packs_banner.jpg", html)
+        self.assertIn("uc_small", html)
+        self.assertIn("object-fit:contain", html.replace(" ", ""))
 
     def test_pass_pack_manual_price_and_order_flow(self):
         status, payload = self._admin(

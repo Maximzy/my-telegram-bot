@@ -124,6 +124,9 @@ input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .glow-blue-card{animation:glowBlue 3s ease-in-out infinite}
 .subcat-card{padding:28px 12px!important}
 .subcat-card .category-icon,.subcat-icon{font-size:56px;margin-bottom:10px;display:block}
+.pass-icon{width:72px;height:72px;object-fit:contain;background:transparent;display:block;margin:0 auto}
+.uc-packs-banner{display:none;margin-bottom:12px;border-radius:16px;overflow:hidden;background:#12080c}
+.uc-packs-banner img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;object-position:center;display:block;border-radius:16px}
 .subcat-card .category-label,.subcat-label{font-size:15px;font-weight:800;color:var(--text)}
 .pack-item{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;transition:border-color .15s,background .15s,transform .15s;margin-bottom:8px}
 .pack-item:active{border-color:var(--acc);background:var(--card2);transform:scale(.98)}
@@ -573,8 +576,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="btn" id="ucCalcAddBtn" style="display:none" onclick="addUcBundleToCart()">🛒 Додати набір у кошик</button>
       </div>
       <button type="button" class="btn-ghost btn" id="rpAlertBtn" style="display:none;width:100%;margin-bottom:10px" onclick="toggleNewRpAlert()">🔔 Нагадати про новий Royal Pass</button>
-      <div id="ucPriceBanner" style="display:none;margin-bottom:12px;border-radius:16px;overflow:hidden">
-        <img src="/price_uc_banner.jpg" style="width:100%;display:block;border-radius:16px;object-fit:cover" draggable="false" loading="lazy">
+      <div id="ucPriceBanner" class="uc-packs-banner">
+        <img src="/uc_packs_banner.jpg" alt="PRICE UC — NEZUKO UC SHOP" draggable="false" loading="lazy">
       </div>
       <div class="section-title" id="packTitle">UC Паки</div>
       <div id="packList"></div>
@@ -2397,10 +2400,10 @@ const CAT_LABEL = {
   prime: '<img src="/prime_crown.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Prime Паки',
   primeplus: '<img src="/prime_crown.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Prime Plus Паки',
   rise: '<img src="/crate_icon.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Набори Підйом',
-  rp: '<img src="/rp.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Royal Pass (RP)',
-  rpplus: '<img src="/rp_plus.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Royal Pass Plus (RP+)',
-  bonuspass: '<img src="/bonus_pass.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Бонус Пасс',
-  bonuspassplus: '<img src="/bonus_pass_plus.png" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Бонус Пасс Плюс',
+  rp: '<img src="/rp.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Royal Pass (RP)',
+  rpplus: '<img src="/rp_plus.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Royal Pass Plus (RP+)',
+  bonuspass: '<img src="/bonus_pass.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс',
+  bonuspassplus: '<img src="/bonus_pass_plus.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс Плюс',
   vip: '👑 VIP доступ'
 };
 
@@ -2438,7 +2441,7 @@ function renderPackList(cat) {
   }).join('');
   staggerShow([...packListEl.querySelectorAll('.pack-item')]);
   _initRipple('.pack-item');
-  document.getElementById('ucPriceBanner').style.display = cat === 'uc' ? 'block' : 'none';
+  document.getElementById('ucPriceBanner').style.display = String(cat || '').startsWith('uc') ? 'block' : 'none';
   document.getElementById('shopCats').style.display = 'none';
   document.getElementById('shopSubCats').style.display = 'none';
   showWithAnim(document.getElementById('shopPacks'));
@@ -2487,15 +2490,15 @@ function showGroup(group) {
           <div class="subcat-label" style="color:#ffd166">Набори Підйом</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('rp')">
-          <div class="subcat-icon"><img src="/rp.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-icon"><img src="/rp.png" class="pass-icon" draggable="false"></div>
           <div class="subcat-label">Royal Pass (RP)</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('rpplus')">
-          <div class="subcat-icon"><img src="/rp_plus.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-icon"><img src="/rp_plus.png" class="pass-icon" draggable="false"></div>
           <div class="subcat-label">Royal Pass Plus (RP+)</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('bonuspass')">
-          <div class="subcat-icon"><img src="/bonus_pass.png" style="width:64px;height:64px;object-fit:contain" draggable="false"></div>
+          <div class="subcat-icon"><img src="/bonus_pass.png" class="pass-icon" draggable="false"></div>
           <div class="subcat-label">Бонус Пасс</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('bonuspassplus')">
@@ -2530,6 +2533,9 @@ function showUCSizes() {
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
     <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
+    <div class="uc-packs-banner" style="display:block">
+      <img src="/uc_packs_banner.jpg" alt="PRICE UC — NEZUKO UC SHOP" draggable="false" loading="lazy">
+    </div>
     <div class="category-grid" style="margin-bottom:10px">
       <div class="category-card subcat-card" onclick="showPacks('uc_small')" style="background:linear-gradient(135deg,#0d1a0d,#152015);border-color:rgba(80,200,80,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 12px rgba(80,200,80,.6))">🟢</div>
