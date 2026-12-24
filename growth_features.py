@@ -1752,6 +1752,127 @@ def reject_referral_withdraw(admin_id, withdraw_id):
     return {"ok": True, "already": False, "message": f"❌ Вивід #{wid} відхилено, кошти повернуто", "id": wid}
 
 
+def _round_uah(value):
+    return round(_parse_float(value, 0.0) or 0.0, 2)
+
+
+def _lookup_referral_user_identity(user_id):
+    """Best-effort username/display name from tables that already store them."""
+    uid = _parse_int(user_id, 0) or 0
+    lookups = (
+        "SELECT user FROM orders WHERE chat_id=? AND user IS NOT NULL AND user!='' LIMIT 1",
+        "SELECT username FROM tickets WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+        "SELECT username FROM pending_wheel_spins WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+        "SELECT username FROM donations WHERE user_id=? AND username IS NOT NULL AND username!='' LIMIT 1",
+    )
+    for sql in lookups:
+        try:
+            row = _db_query_one(sql, (uid,))
+        except Exception:
+            continue
+        if row and row[0]:
+            name = str(row[0]).strip().lstrip("@")
+            if name:
+                return {"username": name, "display_name": name}
+    return {"username": "", "display_name": ""}
+
+
+def _collect_referral_admin_user_ids():
+    user_ids = set()
+    queries = (
+        "SELECT DISTINCT referrer_id FROM referrals WHERE referrer_id IS NOT NULL",
+        "SELECT user_id FROM referral_balances WHERE COALESCE(balance_uah, 0) > 0 OR COALESCE(total_earned_uah, 0) > 0 OR COALESCE(total_withdrawn_uah, 0) > 0",
+    )
+    for sql in queries:
+        try:
+            rows = _db_query(sql)
+        except Exception:
+            rows = []
+        for row in rows or []:
+            uid = _parse_int(row[0], 0) or 0
+            if uid:
+                user_ids.add(uid)
+    return user_ids
+
+
+def _referral_referred_count(user_id):
+    try:
+        row = _db_query_one("SELECT COUNT(*) FROM referrals WHERE referrer_id=?", (user_id,))
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _referral_paid_count(user_id):
+    try:
+        row = _db_query_one(
+            "SELECT COUNT(DISTINCT referred_id) FROM referral_earnings WHERE referrer_id=? AND COALESCE(reward_uah, 0) > 0",
+            (user_id,),
+        )
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def list_referral_admin_referrers(min_withdraw_uah=None):
+    """Users with referrals or any referral money, sorted for the admin reserve view."""
+    settings = growth_public_settings()
+    min_withdraw = _parse_float(min_withdraw_uah, None)
+    if min_withdraw is None:
+        min_withdraw = float(settings["referral_min_withdraw_uah"])
+    referrers = []
+    for uid in _collect_referral_admin_user_ids():
+        balance = get_referral_balance(uid)
+        identity = _lookup_referral_user_identity(uid)
+        referred_count = _referral_referred_count(uid)
+        paid_count = _referral_paid_count(uid)
+        balance_uah = _round_uah(balance["balance_uah"])
+        referrers.append({
+            "user_id": uid,
+            "username": identity["username"],
+            "display_name": identity["display_name"],
+            "referred_count": referred_count,
+            "paid_referrals_count": paid_count,
+            "balance_uah": balance_uah,
+            "total_earned_uah": _round_uah(balance["total_earned_uah"]),
+            "total_withdrawn_uah": _round_uah(balance["total_withdrawn_uah"]),
+            "ready_to_withdraw": balance_uah + 1e-9 >= float(min_withdraw),
+        })
+    referrers.sort(key=lambda item: (-item["balance_uah"], -item["referred_count"], item["user_id"]))
+    return referrers
+
+
+def get_referral_reserve_totals(min_withdraw_uah=None):
+    settings = growth_public_settings()
+    min_withdraw = _parse_float(min_withdraw_uah, None)
+    if min_withdraw is None:
+        min_withdraw = float(settings["referral_min_withdraw_uah"])
+    total_balance = 0.0
+    ready_sum = 0.0
+    ready_count = 0
+    try:
+        row = _db_query_one("SELECT COALESCE(SUM(balance_uah), 0) FROM referral_balances")
+        total_balance = _round_uah(row[0] if row else 0.0)
+    except Exception:
+        total_balance = 0.0
+    try:
+        rows = _db_query("SELECT balance_uah FROM referral_balances")
+        for item in rows or []:
+            balance_uah = _round_uah(item[0])
+            if balance_uah + 1e-9 >= float(min_withdraw):
+                ready_sum += balance_uah
+                ready_count += 1
+    except Exception:
+        ready_sum = 0.0
+        ready_count = 0
+    return {
+        "total_balance_uah": total_balance,
+        "ready_to_withdraw_uah": round(ready_sum, 2),
+        "ready_to_withdraw_count": ready_count,
+        "min_withdraw_uah": round(float(min_withdraw), 2),
+    }
+
+
 def get_referral_admin_summary():
     owner_net = 0.0
     referrer_paid = 0.0
@@ -1786,14 +1907,24 @@ def get_referral_admin_summary():
         withdrawn = round(_parse_float(row[0], 0.0) or 0.0, 2) if row else 0.0
     except Exception:
         withdrawn = 0.0
+    settings = growth_public_settings()
+    min_withdraw = float(settings["referral_min_withdraw_uah"])
+    reserve = get_referral_reserve_totals(min_withdraw)
+    referrers = list_referral_admin_referrers(min_withdraw)
     return {
         "ok": True,
         "owner_net_uah": owner_net,
         "referrer_reward_uah": referrer_paid,
         "total_withdrawn_uah": withdrawn,
         "pending_withdraw_uah": round(pending_total, 2),
+        "pending_count": len(pending),
         "pending": pending,
-        "settings": growth_public_settings(),
+        "total_balance_uah": reserve["total_balance_uah"],
+        "ready_to_withdraw_uah": reserve["ready_to_withdraw_uah"],
+        "ready_to_withdraw_count": reserve["ready_to_withdraw_count"],
+        "min_withdraw_uah": reserve["min_withdraw_uah"],
+        "referrers": referrers,
+        "settings": settings,
     }
 
 
