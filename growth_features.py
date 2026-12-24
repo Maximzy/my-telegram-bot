@@ -1013,7 +1013,31 @@ def save_auto_pricing_config(data):
 
 # ── Points cap / cart upsell ────────────────────────────────────────────────
 
+_growth_settings_lock = threading.Lock()
+_growth_settings_cache = {"at": 0.0, "payload": None}
+GROWTH_SETTINGS_TTL_SEC = 45
+
+
+def invalidate_public_settings_cache():
+    with _growth_settings_lock:
+        _growth_settings_cache["payload"] = None
+        _growth_settings_cache["at"] = 0.0
+
+
 def growth_public_settings():
+    now = time.time()
+    with _growth_settings_lock:
+        cached = _growth_settings_cache.get("payload")
+        if cached is not None and (now - float(_growth_settings_cache.get("at") or 0)) < GROWTH_SETTINGS_TTL_SEC:
+            return dict(cached)
+    payload = _build_growth_public_settings()
+    with _growth_settings_lock:
+        _growth_settings_cache["payload"] = dict(payload)
+        _growth_settings_cache["at"] = time.time()
+    return dict(payload)
+
+
+def _build_growth_public_settings():
     return {
         "cart_upsell_threshold": _parse_int(_get_setting("cart_upsell_threshold", "200"), 200) or 200,
         "cart_upsell_bonus_points": _parse_int(_get_setting("cart_upsell_bonus_points", "15"), 15) or 15,
@@ -1095,6 +1119,7 @@ def save_growth_settings(data):
         if len(text) > 1000:
             return {"ok": False, "error": "Текст повідомлення про затримку задовгий"}
         _set_setting("order_delay_notice_text", text)
+    invalidate_public_settings_cache()
     return {"ok": True, "settings": growth_public_settings()}
 
 

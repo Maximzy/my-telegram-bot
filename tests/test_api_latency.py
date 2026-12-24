@@ -141,6 +141,7 @@ class ApiLatencyTests(unittest.TestCase):
         self.sent.clear()
         self.main.invalidate_settings_cache()
         self.main.invalidate_prices_cache()
+        self.main.invalidate_all_read_caches()
         self.main._sse_snapshot["mood"] = None
         self.main._sse_snapshot["at"] = 0.0
         self.main._reviews_id_col_cache = None
@@ -335,6 +336,141 @@ class ApiLatencyTests(unittest.TestCase):
         finally:
             self.main.spin_wheel_random = orig_spin
             self.main.WHEEL_NOTIFY_DELAY_SEC = orig_delay
+
+    def test_growth_settings_and_profile_http_caches_invalidate_on_write(self):
+        cache_user = 880301
+        self.main.invalidate_all_read_caches()
+        status, first = _http_json(f"{self.base}/api/growth-settings")
+        self.assertEqual(status, 200, first)
+        with _QueryCounter(self.main, self.growth) as counter:
+            status, cached = _http_json(f"{self.base}/api/growth-settings")
+        self.assertEqual(status, 200, cached)
+        self.assertEqual(cached["settings"]["points_per_uah"], first["settings"]["points_per_uah"])
+        self.assertEqual(counter.sql, [])
+
+        original_rate = int(first["settings"]["points_per_uah"])
+        new_rate = 11 if original_rate != 11 else 12
+        saved = self.growth.save_growth_settings({"points_per_uah": new_rate})
+        self.assertTrue(saved.get("ok"), saved)
+        status, updated = _http_json(f"{self.base}/api/growth-settings")
+        self.assertEqual(status, 200, updated)
+        self.assertEqual(updated["settings"]["points_per_uah"], new_rate)
+        self.growth.save_growth_settings({"points_per_uah": original_rate})
+
+        status, profile = self._user(f"/api/profile?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, profile)
+        self.assertIsNotNone(self.main.get_user_read_cache(cache_user, "profile"))
+        status, cached_profile = self._user(f"/api/profile?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cached_profile)
+        self.assertEqual(cached_profile["user_id"], cache_user)
+        self.assertEqual(cached_profile["points"], profile["points"])
+
+        self.main.db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,?)", (cache_user, 0))
+        self.main.db_exec("UPDATE user_points SET points=? WHERE user_id=?", (77, cache_user))
+        self.main.invalidate_user_read_cache(cache_user, "profile")
+        status, fresh_profile = self._user(f"/api/profile?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, fresh_profile)
+        self.assertEqual(fresh_profile["points"], 77)
+
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("PRICE_ALERTS_FRESH_MS", html)
+        self.assertIn("loadPriceAlerts(force=false)", html)
+        self.assertIn("loadPriceAlerts(true)", html)
+
+    def test_user_read_caches_invalidate_after_cart_alerts_and_saved_players(self):
+        cache_user = 880302
+        pack = "60 UC - 40 грн"
+        self.main.db_exec("DELETE FROM cart WHERE user_id=?", (cache_user,))
+        self.main.db_exec("DELETE FROM price_alerts WHERE user_id=?", (cache_user,))
+        self.main.db_exec("DELETE FROM saved_player_ids WHERE user_id=?", (cache_user,))
+        self.main.invalidate_user_read_cache(cache_user)
+
+        status, cart = self._user(f"/api/cart?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cart)
+        self.assertIsNotNone(self.main.get_user_read_cache(cache_user, "cart"))
+        status, cached_cart = self._user(f"/api/cart?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cached_cart)
+        self.assertEqual(cached_cart.get("items"), cart.get("items"))
+
+        status, added = self._user(
+            "/api/cart/add",
+            cache_user,
+            method="POST",
+            body={"user_id": cache_user, "pack": pack},
+        )
+        self.assertEqual(status, 200, added)
+        self.assertTrue(added.get("ok"), added)
+        status, cart_after = self._user(f"/api/cart?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cart_after)
+        self.assertTrue(any(item.get("pack") == pack for item in cart_after.get("items") or []))
+
+        status, alerts = self._user(f"/api/price-alerts?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, alerts)
+        self.assertIsNotNone(self.main.get_user_read_cache(cache_user, "price-alerts"))
+        status, cached_alerts = self._user(f"/api/price-alerts?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cached_alerts)
+        self.assertEqual(cached_alerts.get("alerts"), alerts.get("alerts"))
+        status, toggled = self._user(
+            "/api/price-alerts/toggle",
+            cache_user,
+            method="POST",
+            body={"user_id": cache_user, "alert_type": "price_drop", "pack_key": pack},
+        )
+        self.assertEqual(status, 200, toggled)
+        self.assertTrue(toggled.get("ok"), toggled)
+        status, alerts_after = self._user(f"/api/price-alerts?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, alerts_after)
+        keys = {row.get("pack_key") for row in alerts_after.get("alerts") or []}
+        self.assertIn(pack, keys)
+
+        status, saved = self._user(
+            "/api/saved-players",
+            cache_user,
+            method="POST",
+            body={"user_id": cache_user, "player_id": "51238801", "label": "Cache"},
+        )
+        self.assertEqual(status, 200, saved)
+        status, players = self._user(f"/api/saved-players?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, players)
+        ids = {row.get("player_id") for row in players.get("players") or []}
+        self.assertIn("51238801", ids)
+        self.assertIsNotNone(self.main.get_user_read_cache(cache_user, "saved-players"))
+        status, cached_players = self._user(f"/api/saved-players?user_id={cache_user}", cache_user)
+        self.assertEqual(status, 200, cached_players)
+        self.assertEqual(cached_players.get("players"), players.get("players"))
+        status, deleted = self._user(
+            "/api/saved-players/delete",
+            cache_user,
+            method="POST",
+            body={"user_id": cache_user, "player_id": "51238801"},
+        )
+        self.assertEqual(status, 200, deleted)
+        status, players_after = self._user(f"/api/saved-players?user_id={cache_user}", cache_user)
+        ids_after = {row.get("player_id") for row in players_after.get("players") or []}
+        self.assertNotIn("51238801", ids_after)
+
+        self.main.db_exec("DELETE FROM cart WHERE user_id=?", (cache_user,))
+        self.main.db_exec("DELETE FROM price_alerts WHERE user_id=?", (cache_user,))
+        self.main.invalidate_user_read_cache(cache_user)
+
+    def test_leaderboard_viewer_reuses_cached_rows(self):
+        board_user = 880303
+        self.main.invalidate_all_read_caches()
+        status, first = self._user(f"/api/leaderboard?user_id={board_user}", board_user)
+        self.assertEqual(status, 200, first)
+        self.assertIsNotNone(self.main.get_global_read_cache(f"leaderboard:{board_user}"))
+        status, second = self._user(f"/api/leaderboard?user_id={board_user}", board_user)
+        self.assertEqual(status, 200, second)
+        self.assertEqual(second.get("month"), first.get("month"))
+        self.assertEqual(second.get("top"), first.get("top"))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("CACHELB1", "cachelb", "60 UC - 40 грн", "done", board_user, "51238803", "2026-12-24 12:00:00", "40", "2026-12-24 12:03:00"),
+        )
+        self.main.invalidate_all_read_caches(board_user)
+        status, fresh = self._user(f"/api/leaderboard?user_id={board_user}", board_user)
+        self.assertEqual(status, 200, fresh)
+        self.assertGreaterEqual((fresh.get("viewer") or {}).get("spent") or 0, 40)
 
     def test_cart_progress_uses_bulk_prices(self):
         pack = "60 UC - 40 грн"

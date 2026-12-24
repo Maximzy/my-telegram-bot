@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 import threading
 import unittest
@@ -46,6 +48,16 @@ def _signed_init_data(user_id: int) -> str:
         "user": user,
     }
     return build_telegram_init_data(fields, BOT_TOKEN)
+
+
+def _extract_js_block(src: str, start_pat: str) -> str:
+    start = src.find(start_pat)
+    if start < 0:
+        raise AssertionError(f"missing JS block: {start_pat}")
+    rest = src[start + 1 :]
+    match = re.search(r"\n(?:async )?function |\n(?:let|const|var) ", rest)
+    end = start + 1 + match.start() if match else len(src)
+    return src[start:end]
 
 
 def _http_json(url, method="GET", body=None, headers=None):
@@ -148,9 +160,10 @@ class ShopPlusTests(unittest.TestCase):
         self.plus.stop_happy_hour()
         self.plus.save_settings({"channel_gate_enabled": False, "clan_discount_enabled": True})
         self.main.invalidate_prices_cache()
+        self.main.invalidate_all_read_caches()
         self.plus._channel_member_cache.clear()
         self.plus._fulfillment_cache["payload"] = None
-        self.plus._leaderboard_cache["payload"] = None
+        self.plus.invalidate_settings_derived_caches()
 
     def _admin(self, path, method="GET", body=None):
         return _http_json(
@@ -172,21 +185,33 @@ class ShopPlusTests(unittest.TestCase):
         for pack in (RP_PACK, RP_PLUS, BONUS_PASS, VIP1):
             self.assertIn(pack, self.main.ALL_PACKS)
         self.assertIn(RP_PACK, self.main.PUBG_PACKS)
+        self.assertIn(RP_PLUS, self.main.PUBG_PACKS)
         self.assertIn(BONUS_PASS, self.main.PUBG_PACKS)
         self.assertNotIn(VIP1, self.main.PUBG_PACKS)
+        self.assertEqual(list(self.plus.BONUS_PASS_PACKS), [BONUS_PASS])
+        self.assertNotIn("🎁 Бонус Пасс Плюс - 199 грн", self.main.ALL_PACKS)
         status, payload = _http_json(f"{self.base}/api/prices")
         self.assertEqual(status, 200, payload)
         self.assertIn(RP_PACK, payload["prices"])
         self.assertIn(RP_PLUS, payload["prices"])
         self.assertIn(BONUS_PASS, payload["prices"])
         self.assertIn(VIP1, payload["prices"])
+        self.assertNotIn("🎁 Бонус Пасс Плюс - 199 грн", payload["prices"])
         self.assertTrue(self.plus.is_auto_pricing_pack if hasattr(self.plus, "is_auto_pricing_pack") else True)
         self.assertTrue(self.main.growth_features.is_auto_pricing_pack(RP_PACK))
+        self.assertTrue(self.main.growth_features.is_auto_pricing_pack(RP_PLUS))
+        self.assertTrue(self.main.growth_features.is_auto_pricing_pack(BONUS_PASS))
+        self.assertFalse(self.main.growth_features.is_auto_pricing_pack("🎁 Бонус Пасс Плюс - 199 грн"))
         self.assertFalse(self.main.growth_features.is_auto_pricing_pack(VIP1))
-        for fname in ("rp.png", "rp_plus.png", "bonus_pass.png", "bonus_pass_plus.png"):
+        catalog = payload.get("catalog") or {}
+        self.assertEqual(catalog.get("bonus_pass_packs"), [BONUS_PASS])
+        self.assertEqual((catalog.get("icons") or {}).get("bonus_pass"), "/bonus_pass.png")
+        self.assertNotIn("bonus_pass_plus", catalog.get("icons") or {})
+        for fname in ("rp.png", "rp_plus.png", "bonus_pass.png"):
             path = ROOT / "attached_assets" / fname
             self.assertTrue(path.exists(), fname)
             self.assertGreater(path.stat().st_size, 50)
+        self.assertFalse((ROOT / "attached_assets" / "bonus_pass_plus.png").exists())
         banner = ROOT / "attached_assets" / "uc_packs_banner.jpg"
         self.assertTrue(banner.exists())
         self.assertGreater(banner.stat().st_size, 1000)
@@ -197,8 +222,14 @@ class ShopPlusTests(unittest.TestCase):
             self.assertEqual(im.getchannel("A").getextrema()[0], 0)
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn("Royal Pass (RP)", html)
+        self.assertIn("Royal Pass Plus (RP+)", html)
         self.assertIn("Бонус Пасс", html)
+        self.assertNotIn("Бонус Пасс Плюс", html)
+        self.assertNotIn("bonuspassplus", html)
+        self.assertNotIn("/bonus_pass_plus.png", html)
         self.assertIn("/rp.png", html)
+        self.assertIn("/rp_plus.png", html)
+        self.assertIn("/bonus_pass.png", html)
         self.assertIn("/uc_packs_banner.jpg", html)
         self.assertIn("uc_small", html)
         self.assertIn("object-fit:contain", html.replace(" ", ""))
@@ -399,6 +430,182 @@ class ShopPlusTests(unittest.TestCase):
         self.assertIn("VIP Сквад", html)
         self.assertIn("Умови та правила VIP-програми", html)
         self.assertIn("/vip_squad.png", html)
+
+    def test_shop_back_navigation_does_not_reopen_packs_after_async_refresh(self):
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        back_to_cats = _extract_js_block(html, "function backToCats(")
+        back_to_groups = _extract_js_block(html, "function backToGroups(")
+        show_packs = _extract_js_block(html, "async function showPacks(")
+        show_uc = _extract_js_block(html, "function showUCSizes(")
+        select_pack = _extract_js_block(html, "async function selectPack(")
+        toggle_alert = _extract_js_block(html, "async function togglePackPriceAlert(")
+        can_refresh = _extract_js_block(html, "function canRefreshShopPacks(")
+        visible = _extract_js_block(html, "function shopPacksAreVisible(")
+        render_packs = _extract_js_block(html, "function renderPackList(")
+        show_tg = _extract_js_block(html, "async function showTgShop(")
+        submit_order = _extract_js_block(html, "async function submitOrder(")
+        refresh_ux = _extract_js_block(html, "async function refreshCatalogUx(")
+
+        self.assertIn("let uiNavToken = 0;", html)
+        self.assertIn("function bumpUiNav(", html)
+        self.assertRegex(back_to_cats, r"curCat\s*=\s*['\"]{2}")
+        self.assertRegex(back_to_groups, r"curCat\s*=\s*['\"]{2}")
+        self.assertIn("bumpUiNav()", back_to_cats)
+        self.assertIn("bumpUiNav()", back_to_groups)
+        self.assertIn("shopPacks", back_to_cats)
+        self.assertIn("display = 'none'", back_to_cats)
+        self.assertIn("Promise.all(jobs).then", show_packs)
+        self.assertIn("isUiNavCurrent(token)", show_packs)
+        self.assertIn("canRefreshShopPacks(cat)", show_packs)
+        self.assertIn("curCat === cat", can_refresh)
+        self.assertIn("shopPacksAreVisible()", can_refresh)
+        self.assertIn("getElementById('shopPacks')?.style.display !== 'none'", visible)
+        self.assertIn("if (curCat !== cat) return;", render_packs)
+        self.assertIn("canRefreshShopPacks(curCat)", toggle_alert)
+        self.assertIn("isUiNavCurrent(token)", toggle_alert)
+        self.assertIn("canApplyShopNav(token)", select_pack)
+        self.assertIn("curCat = ''", show_uc)
+        self.assertIn("canApplyShopNav(token, 'shopTg')", show_tg)
+        self.assertIn("canApplyShopNav(token, 'shopPay')", submit_order)
+        self.assertIn("shopPacksAreVisible()", refresh_ux)
+        self.assertIn("bumpUiNav();", html.split("document.querySelectorAll('.nav-item')")[1][:800])
+        self.assertNotIn("if (curCat === cat) renderPackList(cat);", html)
+        self.assertNotIn("if (curCat) showPacks(curCat);", toggle_alert)
+        for marker in (
+            "function backToPacks(",
+            "function backToId(",
+            "function backMixToId(",
+            "function backTgToCats(",
+            "function backGiftsToCats(",
+            "function backToGifts(",
+            "function backToTgStep1(",
+            "function closeTicketChat(",
+            "function closeAdminTicketChat(",
+            "function cancelPaidSpinPay(",
+        ):
+            self.assertIn("bumpUiNav()", _extract_js_block(html, marker), marker)
+
+        helpers = "\n".join(
+            [
+                "let uiNavToken = 0;",
+                "let vipCheckoutActive = false;",
+                "function setVipPayExtrasVisible() {}",
+                _extract_js_block(html, "function bumpUiNav("),
+                _extract_js_block(html, "function currentUiNav("),
+                _extract_js_block(html, "function isUiNavCurrent("),
+                _extract_js_block(html, "function isScreenVisible("),
+                _extract_js_block(html, "function isTabActive("),
+                _extract_js_block(html, "function canApplyShopNav("),
+                _extract_js_block(html, "function shopPacksAreVisible("),
+                _extract_js_block(html, "function canRefreshShopPacks("),
+                show_packs,
+                back_to_groups,
+                back_to_cats,
+                toggle_alert,
+                select_pack,
+            ]
+        )
+        script = r"""
+const els = {
+  shopPacks: { style: { display: 'none' } },
+  shopSubCats: { style: { display: '' } },
+  shopCats: { style: { display: 'none' } },
+  shopId: { style: { display: 'none' } },
+  selPackName: { textContent: '' },
+  selPackPrice: { textContent: '', innerHTML: '' },
+  discInfo: { textContent: '', innerHTML: '' },
+  addToCartBtn: { style: { display: '' } },
+  'tab-shop': { classList: { contains: (name) => name === 'active' }, style: { display: '' } },
+};
+global.document = { getElementById: (id) => els[id] || { style: { display: 'none' }, classList: { contains: () => false } } };
+var uid = 1;
+var curCat = null;
+var curPack = null;
+var curGroup = 'pubg';
+var shopSubView = 'group';
+var bonusesFetchedAt = 0;
+var BONUSES_FRESH_MS = 30000;
+var userBonuses = [];
+var prices = { '60 UC - 40 грн': 40 };
+let renderCount = 0;
+function renderPackList(cat) {
+  renderCount += 1;
+  els.shopPacks.style.display = '';
+  els.shopSubCats.style.display = 'none';
+  els.shopCats.style.display = 'none';
+}
+function showWithAnim(el) { el.style.display = ''; }
+function loadUserBonuses() { return new Promise((resolve) => setTimeout(resolve, 40)); }
+function loadPriceAlerts() { return new Promise((resolve) => setTimeout(resolve, 40)); }
+function api() { return Promise.resolve({ ok: true, active: true }); }
+function toast() {}
+function stripPackPrice(name) { return String(name || ''); }
+function getPackDiscount() { return 0; }
+function discountedPrice(base) { return base; }
+function renderSavedPlayerChips() {}
+function loadSavedPlayers() {}
+""" + helpers + r"""
+(async () => {
+  async function assertNoSnapBack(cat) {
+    await showPacks(cat);
+    if (els.shopPacks.style.display === 'none') throw new Error(cat + ': showPacks should open pack list');
+    backToCats();
+    if (curCat !== '') throw new Error(cat + ': backToCats must clear curCat');
+    if (els.shopPacks.style.display !== 'none') throw new Error(cat + ': backToCats must hide shopPacks');
+    if (els.shopSubCats.style.display === 'none') throw new Error(cat + ': backToCats should restore subcategories');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    if (els.shopPacks.style.display !== 'none') throw new Error(cat + ': stale showPacks refresh reopened shopPacks');
+    if (els.shopSubCats.style.display === 'none') throw new Error(cat + ': stale refresh hid subcategories');
+    if (curCat) throw new Error(cat + ': stale refresh restored curCat');
+  }
+
+  await assertNoSnapBack('rp');
+  await assertNoSnapBack('rpplus');
+  await assertNoSnapBack('bonuspass');
+  await assertNoSnapBack('uc_small');
+  await assertNoSnapBack('uc_medium');
+  await assertNoSnapBack('uc_large');
+
+  await showPacks('bonuspass');
+  const rendersAfterOpen = renderCount;
+  const alertPromise = togglePackPriceAlert('🎁 Бонус Пасс (Bonus Pass) - 99 грн');
+  backToCats();
+  await alertPromise;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  if (els.shopPacks.style.display !== 'none') throw new Error('togglePackPriceAlert snapped user back into packs');
+  if (renderCount < rendersAfterOpen) throw new Error('unexpected render accounting');
+
+  await showPacks('uc_small');
+  const packPromise = selectPack('60 UC - 40 грн');
+  backToCats();
+  await packPromise;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  if (els.shopId.style.display !== 'none') throw new Error('selectPack snapped user into shopId after Back');
+  if (els.shopPacks.style.display !== 'none') throw new Error('selectPack reopened shopPacks after Back');
+  if (els.shopSubCats.style.display === 'none') throw new Error('selectPack hid subcategories after Back');
+
+  await showPacks('rp');
+  els['tab-shop'].classList.contains = () => false;
+  bumpUiNav();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  if (els.shopSubCats.style.display !== 'none' && els.shopPacks.style.display !== 'none') {
+    throw new Error('tab switch left both packs and subcats visible');
+  }
+  process.stdout.write('ok');
+})().catch((err) => {
+  console.error(err && err.stack ? err.stack : err);
+  process.exit(1);
+});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(result.stdout.strip(), "ok")
 
     def test_postgres_sql_adaptation_for_new_tables(self):
         sql = "INSERT OR IGNORE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)"

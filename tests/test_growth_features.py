@@ -123,6 +123,12 @@ class GrowthFeatureTests(unittest.TestCase):
             cls.server.shutdown()
             cls.server.server_close()
 
+    def setUp(self):
+        self.main.invalidate_settings_cache()
+        self.main.invalidate_prices_cache()
+        self.main.invalidate_all_read_caches()
+        self.growth.invalidate_public_settings_cache()
+
     def _admin(self, path, method="GET", body=None):
         return _http_json(
             f"{self.base}{path}",
