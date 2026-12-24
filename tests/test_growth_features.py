@@ -226,30 +226,185 @@ class GrowthFeatureTests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         self.assertTrue(payload.get("already"))
 
-    def test_referral_reward_only_after_paid_order(self):
-        self.main.db_exec("DELETE FROM referrals WHERE referred_id=?", (BUYER,))
-        self.main.db_exec("DELETE FROM referral_rewards WHERE referred_id=?", (BUYER,))
-        self.main.db_exec("DELETE FROM ref_discounts WHERE user_id=?", (REFERRER,))
-        self.main.db_exec("DELETE FROM orders WHERE chat_id=?", (BUYER,))
-        self.main.db_exec("DELETE FROM order_growth_rewards WHERE order_id=?", ("REFPAID1",))
+    def _reset_referral_pair(self, buyer=BUYER, referrer=REFERRER):
+        self.growth.init_growth_tables()
+        self.growth.save_growth_settings({
+            "referral_margin_pct": 10,
+            "referral_max_orders": 5,
+            "referral_max_uah": 50,
+            "referral_min_withdraw_uah": 50,
+            "referral_fallback_margin_pct": 20,
+        })
+        self.main.db_exec("DELETE FROM referrals WHERE referred_id=? OR referrer_id=?", (buyer, referrer))
+        self.main.db_exec("DELETE FROM referral_rewards WHERE referred_id=?", (buyer,))
+        self.main.db_exec("DELETE FROM ref_discounts WHERE user_id=?", (referrer,))
+        self.main.db_exec("DELETE FROM orders WHERE chat_id=?", (buyer,))
+        self.main.db_exec("DELETE FROM referral_earnings WHERE referred_id=? OR referrer_id=?", (buyer, referrer))
+        self.main.db_exec("DELETE FROM referral_balances WHERE user_id=?", (referrer,))
+        self.main.db_exec("DELETE FROM referral_withdrawals WHERE user_id=?", (referrer,))
+        self.main.db_exec("DELETE FROM referral_withdraw_awaiting WHERE user_id=?", (referrer,))
         self.main.db_exec(
             "INSERT OR IGNORE INTO referrals (referrer_id, referred_id, created_at) VALUES (?,?,?)",
-            (REFERRER, BUYER, "2026-12-24 10:00"),
+            (referrer, buyer, "2026-12-24 10:00"),
         )
+
+    def _insert_done_order(self, order_id, buyer, pack, amount, created_at="2026-12-24 12:00"):
+        self.main.db_exec("DELETE FROM orders WHERE id=?", (order_id,))
+        self.main.db_exec("DELETE FROM order_growth_rewards WHERE order_id=?", (order_id,))
+        self.main.db_exec("DELETE FROM referral_earnings WHERE order_id=?", (order_id,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            (order_id, "buyer", pack, "done", buyer, "51239999", created_at, str(amount)),
+        )
+
+    def test_referral_reward_only_after_paid_order(self):
+        self._reset_referral_pair()
         awarded = self.growth.award_referral_for_paid_order(BUYER)
         self.assertFalse(awarded)
         discounts = self.main.db_query("SELECT id FROM ref_discounts WHERE user_id=?", (REFERRER,))
         self.assertFalse(discounts)
-        self.main.db_exec(
-            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
-            ("REFPAID1", "buyer", "60 UC", "done", BUYER, "51239999", "2026-12-24 12:00", "40"),
-        )
+        self._insert_done_order("REFPAID1", BUYER, "Unknown Pack", 100)
         awarded = self.growth.award_referral_for_paid_order(BUYER, order_id="REFPAID1")
         self.assertTrue(awarded)
         discounts = self.main.db_query("SELECT id FROM ref_discounts WHERE user_id=?", (REFERRER,))
-        self.assertEqual(len(discounts), 1)
+        self.assertFalse(discounts)
+        balance = self.growth.get_referral_balance(REFERRER)
+        self.assertEqual(balance["balance_uah"], 2.0)
         again = self.growth.award_referral_for_paid_order(BUYER, order_id="REFPAID1")
         self.assertFalse(again)
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["balance_uah"], 2.0)
+
+    def test_referral_margin_from_pack_cost_and_fallback(self):
+        self._reset_referral_pair()
+        self.main.set_setting("usd_uah_use_manual", "1")
+        self.main.set_setting("usd_uah_manual", "42")
+        pack = "60 UC - 40 грн"
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO pack_usd_costs (pack_name, usd_cost, markup_pct, markup_uah, region) VALUES (?,?,?,?,?)",
+            (pack, 1.0, 20, 0, "UA"),
+        )
+        margin, source = self.growth.compute_order_margin_uah(55, pack)
+        self.assertEqual(source, "cost")
+        self.assertEqual(margin, 13.0)
+        fallback_margin, fallback_source = self.growth.compute_order_margin_uah(100, "Mystery Item")
+        self.assertEqual(fallback_source, "fallback")
+        self.assertEqual(fallback_margin, 20.0)
+        zero_margin, zero_source = self.growth.compute_order_margin_uah(0, pack)
+        self.assertEqual(zero_source, "zero")
+        self.assertEqual(zero_margin, 0.0)
+        self._insert_done_order("REFCOST1", BUYER, pack, 55)
+        awarded = self.growth.award_referral_for_paid_order(
+            BUYER, order_id="REFCOST1", order_amount=55, item_name=pack
+        )
+        self.assertTrue(awarded)
+        row = self.main.db_query_one(
+            "SELECT margin_uah, reward_uah, owner_net_uah FROM referral_earnings WHERE order_id=?",
+            ("REFCOST1",),
+        )
+        self.assertEqual(float(row[0]), 13.0)
+        self.assertEqual(float(row[1]), 1.3)
+        self.assertEqual(float(row[2]), 11.7)
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["balance_uah"], 1.3)
+
+    def test_referral_max_orders_and_uah_caps(self):
+        self._reset_referral_pair()
+        self.growth.save_growth_settings({
+            "referral_margin_pct": 100,
+            "referral_fallback_margin_pct": 20,
+            "referral_max_orders": 5,
+            "referral_max_uah": 50,
+        })
+        for idx in range(1, 7):
+            oid = f"REFCAP{idx}"
+            self._insert_done_order(oid, BUYER, "Mystery Item", 100, created_at=f"2026-12-24 12:0{idx}")
+            awarded = self.growth.award_referral_for_paid_order(BUYER, order_id=oid, order_amount=100, item_name="Mystery Item")
+            if idx <= 2:
+                self.assertTrue(awarded, idx)
+            elif idx == 3:
+                self.assertTrue(awarded)
+            else:
+                self.assertFalse(awarded, idx)
+        rows = self.main.db_query(
+            "SELECT reward_uah FROM referral_earnings WHERE referred_id=? ORDER BY created_at, order_id",
+            (BUYER,),
+        )
+        rewards = [round(float(r[0] or 0), 2) for r in rows]
+        self.assertEqual(len(rewards), 6)
+        self.assertEqual(rewards[:3], [20.0, 20.0, 10.0])
+        self.assertEqual(rewards[3:], [0.0, 0.0, 0.0])
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["total_earned_uah"], 50.0)
+
+        other_buyer = 880112
+        self._reset_referral_pair(buyer=other_buyer, referrer=REFERRER)
+        self.growth.save_growth_settings({"referral_margin_pct": 100, "referral_max_orders": 5, "referral_max_uah": 50})
+        for idx in range(1, 7):
+            oid = f"REFORD{idx}"
+            self._insert_done_order(oid, other_buyer, "Tiny Item", 10, created_at=f"2026-12-24 13:0{idx}")
+            awarded = self.growth.award_referral_for_paid_order(
+                other_buyer, order_id=oid, order_amount=10, item_name="Tiny Item"
+            )
+            self.assertEqual(bool(awarded), idx <= 5, idx)
+        sixth = self.main.db_query_one("SELECT reward_uah FROM referral_earnings WHERE order_id=?", ("REFORD6",))
+        self.assertEqual(float(sixth[0] or 0), 0.0)
+
+    def test_referral_withdraw_validation_and_admin_actions(self):
+        self._reset_referral_pair()
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO referral_balances (user_id, balance_uah, total_earned_uah, total_withdrawn_uah, updated_at) VALUES (?,?,?,?,?)",
+            (REFERRER, 40, 40, 0, "2026-12-24 12:00"),
+        )
+        low = self.growth.request_referral_withdraw(REFERRER, "1234567890123456")
+        self.assertFalse(low.get("ok"))
+        self.main.db_exec("UPDATE referral_balances SET balance_uah=?, total_earned_uah=? WHERE user_id=?", (80, 80, REFERRER))
+        bad_card = self.growth.request_referral_withdraw(REFERRER, "1234 5678")
+        self.assertFalse(bad_card.get("ok"))
+        status, payload = self._user(
+            "/api/referral-withdraw",
+            REFERRER,
+            method="POST",
+            body={"user_id": REFERRER, "card_number": "1234-5678-9012-3456"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(payload.get("amount_uah"), 80.0)
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["balance_uah"], 0.0)
+        withdraw_id = payload["id"]
+        row = self.main.db_query_one("SELECT status, card_number FROM referral_withdrawals WHERE id=?", (withdraw_id,))
+        self.assertEqual(row[0], "pending")
+        self.assertEqual(row[1], "1234567890123456")
+        admin_msgs = [item for item in self.sent if item["chat_id"] == OWNER_ID and f"#{withdraw_id}" in item["text"]]
+        self.assertTrue(admin_msgs, self.sent)
+        self.assertIn("<code>1234 5678 9012 3456</code>", admin_msgs[-1]["text"])
+        buttons = [btn.get("callback_data") for row_btn in (admin_msgs[-1].get("markup") or {}).get("inline_keyboard") or [] for btn in row_btn]
+        self.assertIn(f"ref_withdraw_paid_{withdraw_id}", buttons)
+        self.assertIn(f"ref_withdraw_reject_{withdraw_id}", buttons)
+        duplicate = self.growth.request_referral_withdraw(REFERRER, "1234567890123456")
+        self.assertFalse(duplicate.get("ok"))
+        forbidden = self.growth.complete_referral_withdraw(OTHER_USER, withdraw_id)
+        self.assertFalse(forbidden.get("ok"))
+        paid = self.growth.complete_referral_withdraw(OWNER_ID, withdraw_id)
+        self.assertTrue(paid.get("ok"), paid)
+        paid_row = self.main.db_query_one("SELECT status FROM referral_withdrawals WHERE id=?", (withdraw_id,))
+        self.assertEqual(paid_row[0], "paid")
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["total_withdrawn_uah"], 80.0)
+
+        self.main.db_exec("UPDATE referral_balances SET balance_uah=?, total_earned_uah=? WHERE user_id=?", (60, 140, REFERRER))
+        self.sent.clear()
+        second = self.growth.request_referral_withdraw(REFERRER, "1111222233334444")
+        self.assertTrue(second.get("ok"), second)
+        rejected = self.growth.reject_referral_withdraw(OWNER_ID, second["id"])
+        self.assertTrue(rejected.get("ok"), rejected)
+        self.assertEqual(self.growth.get_referral_balance(REFERRER)["balance_uah"], 60.0)
+        reject_row = self.main.db_query_one("SELECT status FROM referral_withdrawals WHERE id=?", (second["id"],))
+        self.assertEqual(reject_row[0], "rejected")
+        status, stats = self._user("/api/referral-stats?user_id=" + str(REFERRER), REFERRER)
+        self.assertEqual(status, 200, stats)
+        self.assertEqual(stats.get("invited_count"), 1)
+        self.assertEqual(stats.get("min_withdraw_uah"), 50)
+        self.assertTrue(stats.get("withdrawals"))
+        admin_status, summary = self._admin("/api/admin/referral-summary")
+        self.assertEqual(admin_status, 200, summary)
+        self.assertTrue(summary.get("ok"), summary)
 
     def test_order_delay_notice_sends_once_for_old_pending_orders(self):
         self.growth.ensure_schema()

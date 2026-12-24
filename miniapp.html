@@ -32,6 +32,8 @@ button{cursor:pointer;border:none;border-radius:12px;font-size:14px;font-weight:
 /* ── BUTTONS ────────────────────────────── */
 .btn{background:linear-gradient(135deg,var(--acc),#d4006a);color:#fff;width:100%;padding:14px;display:block;border-radius:14px;box-shadow:0 4px 18px rgba(255,45,120,.35);font-size:14px;font-weight:700}
 .btn:active{opacity:.85;transform:scale(.97)}
+.btn:disabled,button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
+input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .btn-ghost{background:var(--card2);color:var(--text);border:1px solid var(--border);box-shadow:none}
 .btn-ghost:active{opacity:.7;transform:scale(.97)}
 .btn-sm{padding:7px 14px;font-size:13px;width:auto;display:inline-block;box-shadow:none}
@@ -839,14 +841,23 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:11px;color:var(--muted);margin-bottom:5px">📋 Натисніть щоб скопіювати</div>
         <div id="refLinkEl" style="font-size:12px;word-break:break-all;color:var(--acc)">Завантаження...</div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
         <div class="stat-box"><div class="stat-val" id="refInv">—</div><div class="stat-lbl">Запрошено</div></div>
-        <div class="stat-box"><div class="stat-val" id="refDisc">—</div><div class="stat-lbl">Знижок</div></div>
+        <div class="stat-box"><div class="stat-val" id="refBal">—</div><div class="stat-lbl">Баланс (грн)</div></div>
+        <div class="stat-box"><div class="stat-val" id="refEarned">—</div><div class="stat-lbl">Зароблено всього (грн)</div></div>
       </div>
       <div class="card mt-12" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як це працює?</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. Знижка 1% нараховується лише після того, як друг оплатить і замовлення буде виконано. Просте запрошення винагороду не дає.</div>
+        <div id="refRules" style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. З перших оплачених замовлень друга ти отримуєш відсоток від маржі в гривнях. Вивід на картку після мінімального балансу.</div>
       </div>
+      <div class="card mt-12">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">💸 Вивести на карту</div>
+        <div id="refWithdrawHint" style="font-size:12px;color:var(--muted);margin-bottom:8px">Завантаження...</div>
+        <input type="text" id="refCardInput" inputmode="numeric" maxlength="23" placeholder="16 цифр картки" autocomplete="off">
+        <button class="btn" id="refWithdrawBtn" onclick="submitReferralWithdraw()" style="margin-top:10px" disabled>Вивести на карту</button>
+      </div>
+      <div class="section-title">Останні заявки на вивід</div>
+      <div id="refWithdrawList"><div class="empty">Поки немає заявок</div></div>
     </div>
 
     <!-- Wheel -->
@@ -1441,7 +1452,24 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <input type="number" id="gReviewInterval" min="5" max="180">
           <label style="font-size:12px;color:var(--muted)">Максимум нагадувань</label>
           <input type="number" id="gReviewMax" min="1" max="5">
+          <div class="divider"></div>
+          <div class="section-title">👥 Реферальні винагороди в гривнях</div>
+          <label style="font-size:12px;color:var(--muted)">Відсоток від маржі замовлення (%)</label>
+          <input type="number" id="gRefMarginPct" min="0" max="100" step="0.1">
+          <label style="font-size:12px;color:var(--muted)">Максимум оплачених замовлень друга</label>
+          <input type="number" id="gRefMaxOrders" min="1" max="100">
+          <label style="font-size:12px;color:var(--muted)">Максимум грн з одного друга</label>
+          <input type="number" id="gRefMaxUah" min="0" step="0.01">
+          <label style="font-size:12px;color:var(--muted)">Мінімальний вивід на картку (грн)</label>
+          <input type="number" id="gRefMinWithdraw" min="1" step="0.01">
+          <label style="font-size:12px;color:var(--muted)">Запасна маржа, якщо немає собівартості (%)</label>
+          <input type="number" id="gRefFallbackPct" min="0" max="100" step="0.1">
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
+          <div class="divider"></div>
+          <div class="section-title">📊 Реферальний підсумок</div>
+          <div id="refAdminSummary" class="card"><div class="empty">Завантаження...</div></div>
+          <div class="section-title">⏳ Заявки на вивід</div>
+          <div id="refAdminPending"><div class="empty">Немає заявок</div></div>
         </div>
       </div>
 
@@ -2883,14 +2911,88 @@ async function activatePromo() {
 }
 
 // ─── REFERRAL ────────────────────────────────────────────────────────────────
+function formatUah(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(2) : '—';
+}
+
+function referralStatusLabel(status) {
+  return { pending: 'Очікує виплати', paid: 'Виплачено', rejected: 'Відхилено' }[status] || status || '—';
+}
+
 async function loadReferral() {
   refreshUser();
   const botName = 'Nezuko_UCShopbot';
   const link = `https://t.me/${botName}?start=ref_${uid}`;
   document.getElementById('refLinkEl').textContent = link;
+  const settingsR = await api('/api/growth-settings');
+  const s = settingsR.settings || {};
   const r = await api('/api/referral-stats?user_id=' + uid);
-  document.getElementById('refInv').textContent = r.invited ?? '—';
-  document.getElementById('refDisc').textContent = r.discounts ?? '—';
+  const maxOrders = r.max_orders ?? s.referral_max_orders ?? 5;
+  const marginPct = r.margin_pct ?? s.referral_margin_pct ?? 10;
+  const maxUah = r.max_uah ?? s.referral_max_uah ?? 50;
+  const minWithdraw = r.min_withdraw_uah ?? s.referral_min_withdraw_uah ?? 50;
+  const rules = document.getElementById('refRules');
+  if (rules) {
+    rules.textContent = `Запроси друга за своїм посиланням. З перших ${maxOrders} оплачених замовлень друга ти отримуєш ${marginPct}% від маржі в гривнях (до ${maxUah} грн з одного друга). Вивід на картку від ${minWithdraw} грн.`;
+  }
+  if (!r.ok) {
+    document.getElementById('refInv').textContent = '—';
+    document.getElementById('refBal').textContent = '—';
+    document.getElementById('refEarned').textContent = '—';
+    const hint = document.getElementById('refWithdrawHint');
+    if (hint) hint.textContent = `Для виводу потрібно щонайменше ${minWithdraw} грн.`;
+    const btn = document.getElementById('refWithdrawBtn');
+    const input = document.getElementById('refCardInput');
+    if (btn) btn.disabled = true;
+    if (input) input.disabled = true;
+    return;
+  }
+  document.getElementById('refInv').textContent = r.invited_count ?? r.invited ?? '—';
+  document.getElementById('refBal').textContent = formatUah(r.balance_uah);
+  document.getElementById('refEarned').textContent = formatUah(r.total_earned_uah);
+  const balance = Number(r.balance_uah || 0);
+  const canWithdraw = !!r.can_withdraw;
+  const hint = document.getElementById('refWithdrawHint');
+  const btn = document.getElementById('refWithdrawBtn');
+  const input = document.getElementById('refCardInput');
+  if (hint) {
+    hint.textContent = canWithdraw
+      ? `Можна вивести ${formatUah(balance)} грн на картку.`
+      : `Для виводу потрібно щонайменше ${minWithdraw} грн. Зараз ${formatUah(balance)} грн.`;
+  }
+  if (btn) btn.disabled = !canWithdraw;
+  if (input) input.disabled = !canWithdraw;
+  const list = document.getElementById('refWithdrawList');
+  const items = r.withdrawals || [];
+  if (list) {
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">Поки немає заявок</div>';
+    } else {
+      list.innerHTML = items.map(item => (
+        `<div class="card" style="margin-bottom:8px">
+          <div style="display:flex;justify-content:space-between;gap:8px">
+            <b>#${item.id} · ${formatUah(item.amount_uah)} грн</b>
+            <span style="font-size:12px;color:var(--muted)">${referralStatusLabel(item.status)}</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">${item.card_number || ''} · ${item.created_at || ''}</div>
+        </div>`
+      )).join('');
+    }
+  }
+}
+
+async function submitReferralWithdraw() {
+  const input = document.getElementById('refCardInput');
+  const card = (input?.value || '').trim();
+  const r = await api('/api/referral-withdraw', 'POST', { user_id: uid, card_number: card, username: uname });
+  if (r.ok) {
+    toast(`Заявку #${r.id} на ${formatUah(r.amount_uah)} грн надіслано`, 'success');
+    if (input) input.value = '';
+    loadReferral();
+  } else {
+    toast(r.error || 'Не вдалося створити заявку', 'error');
+  }
 }
 
 function copyRef() {
@@ -4000,6 +4102,54 @@ async function loadGrowthSettings() {
   if (reviewEnabled) reviewEnabled.checked = !!Number(s.review_reminder_enabled);
   set('gReviewInterval', s.review_reminder_interval_min);
   set('gReviewMax', s.review_reminder_max_count);
+  set('gRefMarginPct', s.referral_margin_pct);
+  set('gRefMaxOrders', s.referral_max_orders);
+  set('gRefMaxUah', s.referral_max_uah);
+  set('gRefMinWithdraw', s.referral_min_withdraw_uah);
+  set('gRefFallbackPct', s.referral_fallback_margin_pct);
+  loadReferralAdminSummary();
+}
+
+async function loadReferralAdminSummary() {
+  const r = await api('/api/admin/referral-summary');
+  const box = document.getElementById('refAdminSummary');
+  const pendingBox = document.getElementById('refAdminPending');
+  if (box) {
+    if (!r.ok) {
+      box.innerHTML = `<div class="empty">${r.error || 'Не вдалося завантажити підсумок'}</div>`;
+    } else {
+      box.innerHTML = `
+        <div style="font-size:13px;line-height:1.7">
+          Чиста маржа власника: <b>${formatUah(r.owner_net_uah)} грн</b><br>
+          Нараховано рефералам: <b>${formatUah(r.referrer_reward_uah)} грн</b><br>
+          Виплачено на картки: <b>${formatUah(r.total_withdrawn_uah)} грн</b><br>
+          Очікує виплати: <b>${formatUah(r.pending_withdraw_uah)} грн</b>
+        </div>`;
+    }
+  }
+  if (pendingBox) {
+    const items = r.pending || [];
+    if (!items.length) {
+      pendingBox.innerHTML = '<div class="empty">Немає заявок</div>';
+    } else {
+      pendingBox.innerHTML = items.map(item => (
+        `<div class="card" style="margin-bottom:8px">
+          <div style="font-size:13px"><b>#${item.id}</b> · ${formatUah(item.amount_uah)} грн · ID ${item.user_id}</div>
+          <div style="font-size:12px;color:var(--muted);margin:4px 0 8px">${item.card_number || ''} · ${item.created_at || ''}</div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm" onclick="adminReferralWithdraw(${item.id}, 'paid')">✅ Виплачено</button>
+            <button class="btn btn-sm btn-danger" onclick="adminReferralWithdraw(${item.id}, 'reject')">❌ Відхилити</button>
+          </div>
+        </div>`
+      )).join('');
+    }
+  }
+}
+
+async function adminReferralWithdraw(id, action) {
+  const r = await api('/api/admin/referral-withdraw', 'POST', { id, action });
+  if (r.ok) { toast(r.message || 'Готово', 'success'); loadReferralAdminSummary(); }
+  else toast(r.error || 'Помилка', 'error');
 }
 
 async function saveGrowthSettings() {
@@ -4020,8 +4170,13 @@ async function saveGrowthSettings() {
     review_reminder_enabled: !!document.getElementById('gReviewEnabled')?.checked,
     review_reminder_interval_min: num('gReviewInterval'),
     review_reminder_max_count: num('gReviewMax'),
+    referral_margin_pct: parseFloat(document.getElementById('gRefMarginPct').value),
+    referral_max_orders: num('gRefMaxOrders'),
+    referral_max_uah: parseFloat(document.getElementById('gRefMaxUah').value),
+    referral_min_withdraw_uah: parseFloat(document.getElementById('gRefMinWithdraw').value),
+    referral_fallback_margin_pct: parseFloat(document.getElementById('gRefFallbackPct').value),
   });
-  if (r.ok) toast('Налаштування росту збережено', 'success');
+  if (r.ok) { toast('Налаштування росту збережено', 'success'); loadReferralAdminSummary(); }
   else toast(r.error || 'Помилка', 'error');
 }
 
