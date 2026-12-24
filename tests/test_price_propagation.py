@@ -119,6 +119,7 @@ class PricePropagationTests(unittest.TestCase):
     def setUp(self):
         self.main.invalidate_settings_cache()
         self.main.invalidate_prices_cache()
+        self.main.invalidate_all_read_caches()
         self.sent.clear()
         self.growth.save_auto_pricing_config({"enabled": False})
         self.main.db_exec("DELETE FROM price_overrides")
