@@ -1850,19 +1850,27 @@ function vipDiscountForPack(packName) {
   return Number(_userVip.discount_pct || 0);
 }
 
+function stackedPackDiscountPct(packName, bonuses) {
+  if (isVipPackName(packName)) return 0;
+  const vipPct = Number(vipDiscountForPack(packName) || 0);
+  const bonusPct = Number(getPackDiscount(packName, bonuses) || 0);
+  return Math.max(0, vipPct + bonusPct);
+}
+
 function pricedPack(packName, bonuses) {
   const base = prices[packName] || 0;
   if (isVipPackName(packName)) return base;
-  const vipPct = vipDiscountForPack(packName);
-  const afterVip = vipPct > 0 ? discountedPrice(base, vipPct) : base;
-  const pct = getPackDiscount(packName, bonuses);
-  return pct > 0 ? discountedPrice(afterVip, pct) : afterVip;
+  const pct = stackedPackDiscountPct(packName, bonuses);
+  return pct > 0 ? discountedPrice(base, pct) : base;
 }
 
 function effectivePackDiscountPct(packName, bonuses) {
+  const stacked = stackedPackDiscountPct(packName, bonuses);
+  if (stacked > 0) return stacked;
   const base = prices[packName] || 0;
   const shown = pricedPack(packName, bonuses);
   if (!base || shown >= base) return 0;
+  // Fixed-UAH reductions have no nominal percent; derive a display badge from the UAH delta.
   return Math.max(1, Math.round(((base - shown) * 100) / base));
 }
 
@@ -2660,7 +2668,7 @@ async function selectPack(p) {
     if (!canApplyShopNav(token)) return;
     const base = prices[p] || 0;
     const dp = pricedPack(p, userBonuses);
-    const bestDisc = effectivePackDiscountPct(p, userBonuses) || Math.max(getPackDiscount(p, userBonuses), vipDiscountForPack(p));
+    const bestDisc = effectivePackDiscountPct(p, userBonuses);
     if (bestDisc > 0 && dp !== base) {
       document.getElementById('selPackPrice').innerHTML =
         '<s style="opacity:.4;font-weight:600;font-size:.72em">' + base + ' грн</s> ' +

@@ -334,6 +334,7 @@ class VipPromoLatencyTests(unittest.TestCase):
                 _extract_js_function(html, "vipDiscountForPack"),
                 _extract_js_function(html, "discountedPrice"),
                 _extract_js_function(html, "getPackDiscount"),
+                _extract_js_function(html, "stackedPackDiscountPct"),
                 _extract_js_function(html, "pricedPack"),
                 _extract_js_function(html, "effectivePackDiscountPct"),
                 r"""
@@ -349,9 +350,9 @@ if (getPackDiscount('60 UC - 40 грн', restricted) !== 5) throw new Error('res
 if (getPackDiscount('👑 Royal Pass (RP) - 220 грн', restricted) !== 0) throw new Error('restricted RP');
 if (getPackDiscount('60 UC - 40 грн', minAmount) !== 0) throw new Error('min_amount UC');
 if (getPackDiscount('👑 Royal Pass (RP) - 220 грн', minAmount) !== 3) throw new Error('min_amount RP');
-if (pricedPack('60 UC - 40 грн', unrestricted) !== 36) throw new Error('stacked UC price ' + pricedPack('60 UC - 40 грн', unrestricted));
+if (pricedPack('60 UC - 40 грн', unrestricted) !== 37) throw new Error('stacked UC price ' + pricedPack('60 UC - 40 грн', unrestricted));
 if (pricedPack('VIP Сквад (30 днів) - 99 грн', unrestricted) !== 99) throw new Error('VIP priced');
-if (effectivePackDiscountPct('60 UC - 40 грн', unrestricted) < 5) throw new Error('stacked pct');
+if (effectivePackDiscountPct('60 UC - 40 грн', unrestricted) !== 6) throw new Error('stacked pct ' + effectivePackDiscountPct('60 UC - 40 грн', unrestricted));
 process.stdout.write('ok');
 """,
             ]

@@ -2695,7 +2695,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if is_gift and len(gift_note) > growth_features.GIFT_NOTE_MAX:
                 _json_response(self, {"ok": False, "error": "Текст подарунка задовгий"}); return
             vip_pct = 0
-            original_price = 0
+            stacked_pct = 0
             if mix_packs is not None:
                 if not isinstance(mix_packs, list) or len(mix_packs) < 2:
                     _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
@@ -2709,7 +2709,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
                 final_price = true_sum
                 vip_pct = int(quote.get("vip_pct") or 0)
-                original_price = sum(int(get_effective_price(mp) or 0) for mp in mix_packs)
+                stacked_pct = int(quote.get("discount_pct") or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
@@ -2722,25 +2722,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     price = get_effective_price(pack)
                     final_price = price
                     disc_pct = 0
-                    original_price = int(price or 0)
+                    stacked_pct = 0
                 else:
                     quote = shop_plus.quote_pubg_order(user_id, [pack], disc_pct)
                     final_price = int(quote.get("final_price") or 0)
                     vip_pct = int(quote.get("vip_pct") or 0)
-                    original_price = int(get_effective_price(pack) or 0)
+                    stacked_pct = int(quote.get("discount_pct") or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
-            price_before_points = int(final_price or 0)
-            total_discount = int(disc_pct or 0)
-            if original_price > 0 and price_before_points < original_price:
-                total_discount = max(
-                    total_discount,
-                    int(round((original_price - price_before_points) * 100.0 / original_price)),
-                )
-            elif vip_pct and not total_discount:
-                total_discount = vip_pct
+            total_discount = int(stacked_pct or 0) or shop_plus.stacked_discount_pct(vip_pct, disc_pct)
             points_quote = growth_features.apply_points_discount(user_id, final_price, data.get("points_to_spend", 0))
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
@@ -4721,7 +4713,7 @@ def get_user_discount(uid, pack_name):
     return 0, None, None
 
 def apply_discount(price, pct):
-    return max(1, int(price * (100 - pct) / 100))
+    return shop_plus.apply_percent_discount(price, pct)
 
 def uses_left_label(uses_left, total_uses=None):
     if uses_left is None or uses_left == -1: return "∞ безліміт"
@@ -6096,8 +6088,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         nick_line = f"\n🪪 Нік: *{nick}*" if nick else ""
         price_text = f"💵 Сума: *{final_price} грн*"
-        if disc_pct:
-            price_text += f" _(знижка {disc_pct}%, було {price} грн)_"
+        stacked_pct = int(quote.get("discount_pct") or 0) or shop_plus.stacked_discount_pct(quote.get("vip_pct"), disc_pct)
+        if stacked_pct:
+            price_text += f" _(знижка {stacked_pct}%, було {price} грн)_"
 
         if MY_ID != 0:
             try:
