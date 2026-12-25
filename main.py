@@ -3002,6 +3002,25 @@ class PolicyHandler(BaseHTTPRequestHandler):
             orders = growth_features.attach_referral_payment_to_orders(growth_features.attach_gifts_to_orders(orders))
             _json_response(self, {"orders": orders}); return
 
+        if path == "/api/checkout-discounts":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            pack = str(params.get("pack") or "")
+            mix_raw = params.get("mix_packs")
+            mix_packs = None
+            if mix_raw:
+                try:
+                    mix_packs = json.loads(mix_raw) if isinstance(mix_raw, str) else mix_raw
+                except Exception:
+                    _json_response(self, {"ok": False, "error": "Невірний мікс"}, 400); return
+            packs, pack_err = _checkout_packs_from_request(pack, mix_packs)
+            if pack_err:
+                _json_response(self, {"ok": False, "error": pack_err}, 400); return
+            payload = list_checkout_discount_options(user_id, packs)
+            status = 200 if payload.get("ok") else 400
+            _json_response(self, payload, status); return
+
         if path == "/api/bonuses":
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
@@ -3888,44 +3907,34 @@ class PolicyHandler(BaseHTTPRequestHandler):
             stacked_pct = 0
             consumed_bonus_id = None
             consumed_ref = 0
-            if mix_packs is not None:
-                if not isinstance(mix_packs, list) or len(mix_packs) < 2:
-                    _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
-                for mp in mix_packs:
-                    if mp not in ALL_PACKS:
-                        _json_response(self, {"ok": False, "error": f"Пак не знайдено: {mp}"}, 400); return
-                    if shop_plus.is_vip_pack(mp) or not _is_valid_mix_uc_pack(mp):
-                        _json_response(self, {"ok": False, "error": "У мікс можна додавати лише UC-паки. VIP та інші товари недоступні в міксі."}, 400); return
-                disc_pct, disc_src, disc_id = get_user_discount(user_id, mix_packs[0])
-                quote = shop_plus.quote_pubg_order(user_id, mix_packs, disc_pct)
-                if not quote.get("ok", True):
-                    _json_response(self, {"ok": False, "error": quote.get("error") or "Невірний мікс"}, 400); return
-                true_sum = int(quote.get("final_price") or 0)
-                if true_sum != base_amount:
-                    _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
-                final_price = true_sum
-                vip_pct = int(quote.get("vip_pct") or 0)
-                stacked_pct = int(quote.get("discount_pct") or 0)
+            packs, pack_err = _checkout_packs_from_request(pack, mix_packs)
+            if pack_err:
+                if mix_packs is not None and pack_err != "Невірний мікс":
+                    _json_response(self, {"ok": False, "error": pack_err}, 400); return
+                _json_response(self, {"ok": False, "error": pack_err}); return
+            checkout_pack = packs[0]
+            resolved = resolve_checkout_discount_choice(user_id, checkout_pack, data)
+            if not resolved.get("ok"):
+                _json_response(self, {"ok": False, "error": resolved.get("error") or "Невірний вибір знижки"}, 400); return
+            disc_pct = int(resolved.get("disc_pct") or 0)
+            disc_src = resolved.get("disc_src")
+            disc_id = resolved.get("disc_id")
+            apply_vip = bool(resolved.get("apply_vip"))
+            quote = _quote_checkout_selection(user_id, packs, disc_pct, apply_vip)
+            if not quote.get("ok", True):
+                _json_response(self, {"ok": False, "error": quote.get("error") or "Невірний мікс"}, 400); return
+            true_sum = int(quote.get("final_price") or 0)
+            if mix_packs is not None and true_sum != base_amount:
+                _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
+            final_price = true_sum
+            vip_pct = int(quote.get("vip_pct") or 0)
+            stacked_pct = int(quote.get("discount_pct") or 0)
+            if resolved.get("consume"):
                 consumed_ok, consumed_bonus_id, consumed_ref = _consume_checkout_discount(disc_pct, disc_src, disc_id)
-                if not consumed_ok:
-                    _json_response(self, {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}, 409); return
             else:
-                if pack not in ALL_PACKS:
-                    _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
-                disc_pct, disc_src, disc_id = get_user_discount(user_id, pack)
-                if shop_plus.is_vip_pack(pack):
-                    price = get_effective_price(pack)
-                    final_price = price
-                    disc_pct = 0
-                    stacked_pct = 0
-                else:
-                    quote = shop_plus.quote_pubg_order(user_id, [pack], disc_pct)
-                    final_price = int(quote.get("final_price") or 0)
-                    vip_pct = int(quote.get("vip_pct") or 0)
-                    stacked_pct = int(quote.get("discount_pct") or 0)
-                consumed_ok, consumed_bonus_id, consumed_ref = _consume_checkout_discount(disc_pct, disc_src, disc_id)
-                if not consumed_ok:
-                    _json_response(self, {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}, 409); return
+                consumed_ok, consumed_bonus_id, consumed_ref = True, None, 0
+            if not consumed_ok:
+                _json_response(self, {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}, 409); return
             total_discount = int(stacked_pct or 0) or shop_plus.stacked_discount_pct(vip_pct, disc_pct)
             points_to_spend = 0 if shop_plus.is_vip_pack(pack) else data.get("points_to_spend", 0)
             points_quote = growth_features.apply_points_discount(user_id, final_price, points_to_spend)
@@ -6156,63 +6165,97 @@ def _bonus_row_min_amount_ok(min_amount, order_amount):
         return False
 
 
-def get_user_discount(uid, pack_name):
-    if shop_plus.is_vip_pack(pack_name):
-        return 0, None, None
-    pack_uc = 0
-    m = re.search(r"^(\d+)\s*UC", pack_name)
-    if m:
-        pack_uc = int(m.group(1))
-    pack_price_for_min = get_effective_price(pack_name)
+def _unused_user_bonus_rows(uid):
     try:
-        rows = db_query(
+        return db_query(
             "SELECT id, bonus_type, min_uc, max_uc, min_amount FROM user_bonuses WHERE user_id=? AND used=0",
             (uid,),
-        )
+        ) or []
     except Exception:
-        rows = [
+        return [
             (bid, bt, min_uc, max_uc, 0)
             for bid, bt, min_uc, max_uc in db_query(
                 "SELECT id, bonus_type, min_uc, max_uc FROM user_bonuses WHERE user_id=? AND used=0",
                 (uid,),
-            )
+            ) or []
         ]
+
+
+def _pack_uc_amount(pack_name):
+    match = re.search(r"^(\d+)\s*UC", str(pack_name or ""))
+    return int(match.group(1)) if match else 0
+
+
+def bonus_discount_pct_for_pack(bonus_type, min_uc, max_uc, min_amount, pack_name):
+    """Return the percent a personal bonus grants for this pack, or 0 if ineligible."""
+    if shop_plus.is_vip_pack(pack_name):
+        return 0
+    bt = str(bonus_type or "")
+    pack_price_for_min = get_effective_price(pack_name)
+    if not _bonus_row_min_amount_ok(min_amount, pack_price_for_min):
+        return 0
+    if pack_name in SMALL_UC and bt.startswith("discount_small_"):
+        try:
+            pct = int(bt.split("_")[-1])
+        except Exception:
+            pct = 0
+        return pct if pct in (1, 2, 3, 4, 5) else 0
+    if pack_name in MEDIUM_UC and bt.startswith("discount_medium_"):
+        try:
+            pct = int(bt.split("_")[-1])
+        except Exception:
+            pct = 0
+        return pct if pct in (1, 2) else 0
+    if bt.startswith("discount_custom_"):
+        min_uc_n = int(min_uc or 0)
+        max_uc_n = int(max_uc or 0)
+        pack_uc = _pack_uc_amount(pack_name)
+        if min_uc_n or max_uc_n:
+            uc_ok = pack_uc > 0 and (min_uc_n <= pack_uc <= (max_uc_n or 999999))
+        else:
+            uc_ok = True
+        if not uc_ok:
+            return 0
+        try:
+            pct = int(bt.split("_")[2])
+        except Exception:
+            pct = 0
+        return pct if pct > 0 else 0
+    return 0
+
+
+def _bonus_discount_label(bonus_type, min_uc=0, max_uc=0):
+    bt = str(bonus_type or "")
+    if bt.startswith("discount_custom_"):
+        try:
+            pct = int(bt.split("_")[2])
+        except Exception:
+            pct = 0
+        return _custom_discount_bonus_name(pct, min_uc, max_uc)
+    return BONUS_TYPES.get(bt, bt)
+
+
+def get_user_discount(uid, pack_name):
+    if shop_plus.is_vip_pack(pack_name):
+        return 0, None, None
     small_best = None
     medium_best = None
     custom_best_pct, custom_best_id = 0, None
-    for row in rows or []:
+    for row in _unused_user_bonus_rows(uid):
         bid, bt, min_uc, max_uc, min_amount = row
         bt = str(bt or "")
-        if not _bonus_row_min_amount_ok(min_amount, pack_price_for_min):
+        pct = bonus_discount_pct_for_pack(bt, min_uc, max_uc, min_amount, pack_name)
+        if pct <= 0:
             continue
         if pack_name in SMALL_UC and bt.startswith("discount_small_"):
-            try:
-                pct = int(bt.split("_")[-1])
-            except Exception:
-                pct = 0
-            if pct in (1, 2, 3, 4, 5) and (small_best is None or pct > small_best[0]):
+            if small_best is None or pct > small_best[0]:
                 small_best = (pct, bid)
         elif pack_name in MEDIUM_UC and bt.startswith("discount_medium_"):
-            try:
-                pct = int(bt.split("_")[-1])
-            except Exception:
-                pct = 0
-            if pct in (1, 2) and (medium_best is None or pct > medium_best[0]):
+            if medium_best is None or pct > medium_best[0]:
                 medium_best = (pct, bid)
         elif bt.startswith("discount_custom_"):
-            min_uc_n = int(min_uc or 0)
-            max_uc_n = int(max_uc or 0)
-            if min_uc_n or max_uc_n:
-                uc_ok = pack_uc > 0 and (min_uc_n <= pack_uc <= (max_uc_n or 999999))
-            else:
-                uc_ok = True
-            if uc_ok:
-                try:
-                    pct = int(bt.split("_")[2])
-                except Exception:
-                    pct = 0
-                if pct > custom_best_pct:
-                    custom_best_pct, custom_best_id = pct, bid
+            if pct > custom_best_pct:
+                custom_best_pct, custom_best_id = pct, bid
     candidates = []
     if small_best:
         candidates.append((small_best[0], "promo", small_best[1]))
@@ -6226,6 +6269,236 @@ def get_user_discount(uid, pack_name):
     r = db_query_one("SELECT id FROM ref_discounts WHERE user_id=? LIMIT 1", (uid,))
     if r: return 1, "ref", r[0]
     return 0, None, None
+
+
+def _checkout_packs_from_request(pack, mix_packs):
+    if mix_packs is not None:
+        if not isinstance(mix_packs, list) or len(mix_packs) < 2:
+            return None, "Невірний мікс"
+        packs = [str(item) for item in mix_packs]
+        for mp in packs:
+            if mp not in ALL_PACKS:
+                return None, f"Пак не знайдено: {mp}"
+            if shop_plus.is_vip_pack(mp) or not _is_valid_mix_uc_pack(mp):
+                return None, "У мікс можна додавати лише UC-паки. VIP та інші товари недоступні в міксі."
+        return packs, None
+    pack_name = str(pack or "")
+    if pack_name not in ALL_PACKS:
+        return None, "Пак не знайдено"
+    return [pack_name], None
+
+
+def _quote_checkout_selection(user_id, packs, disc_pct, apply_vip):
+    if not packs:
+        return {"ok": False, "error": "Пак не знайдено"}
+    if shop_plus.is_vip_pack(packs[0]) and len(packs) == 1:
+        price = get_effective_price(packs[0])
+        return {
+            "ok": True,
+            "final_price": price,
+            "vip_pct": 0,
+            "discount_pct": 0,
+            "subtotal": price,
+        }
+    return shop_plus.quote_pubg_order(user_id, packs, disc_pct, apply_vip=apply_vip)
+
+
+def _auto_checkout_discount(user_id, pack_name):
+    disc_pct, disc_src, disc_id = get_user_discount(user_id, pack_name)
+    return {
+        "ok": True,
+        "choice": "auto",
+        "disc_pct": int(disc_pct or 0),
+        "disc_src": disc_src,
+        "disc_id": disc_id,
+        "apply_vip": True,
+        "consume": bool(disc_pct),
+    }
+
+
+def resolve_checkout_discount_choice(user_id, pack_name, data):
+    """Honor an explicit buyer discount choice, or keep legacy auto-apply."""
+    data = data or {}
+    raw = data.get("discount_choice", None)
+    bonus_id = _parse_int(data.get("discount_bonus_id"), 0) or 0
+    ref_id = _parse_int(data.get("discount_ref_id"), 0) or 0
+    if raw is None or str(raw).strip() == "":
+        if bonus_id or ref_id:
+            raw = f"bonus:{bonus_id}" if bonus_id else f"ref:{ref_id}"
+        else:
+            return _auto_checkout_discount(user_id, pack_name)
+    choice = str(raw).strip().lower()
+    if choice in ("auto", "default"):
+        return _auto_checkout_discount(user_id, pack_name)
+    if choice in ("none", "no", "0", "off"):
+        return {
+            "ok": True,
+            "choice": "none",
+            "disc_pct": 0,
+            "disc_src": None,
+            "disc_id": None,
+            "apply_vip": False,
+            "consume": False,
+        }
+    if choice == "vip":
+        vip_pct = shop_plus.vip_discount_pct_for_pack(user_id, pack_name)
+        if vip_pct <= 0:
+            return {"ok": False, "error": "VIP-знижка зараз недоступна"}
+        return {
+            "ok": True,
+            "choice": "vip",
+            "disc_pct": 0,
+            "disc_src": None,
+            "disc_id": None,
+            "apply_vip": True,
+            "consume": False,
+        }
+    if choice.startswith("bonus:"):
+        bonus_id = _parse_int(choice.split(":", 1)[1], 0) or 0
+        choice = "bonus"
+    if choice.startswith("ref:"):
+        ref_id = _parse_int(choice.split(":", 1)[1], 0) or 0
+        choice = "ref"
+    if choice in ("bonus", "promo", "personal"):
+        if bonus_id <= 0:
+            return {"ok": False, "error": "Невірний вибір знижки"}
+        try:
+            row = db_query_one(
+                "SELECT id, user_id, bonus_type, min_uc, max_uc, min_amount, used FROM user_bonuses WHERE id=?",
+                (bonus_id,),
+            )
+        except Exception:
+            legacy = db_query_one(
+                "SELECT id, user_id, bonus_type, min_uc, max_uc, used FROM user_bonuses WHERE id=?",
+                (bonus_id,),
+            )
+            row = (legacy[0], legacy[1], legacy[2], legacy[3], legacy[4], 0, legacy[5]) if legacy else None
+        if not row:
+            return {"ok": False, "error": "Знижку не знайдено або вже використано"}
+        _bid, owner_id, bonus_type, min_uc, max_uc, min_amount, used = row
+        if int(owner_id or 0) != int(user_id or 0):
+            return {"ok": False, "error": "Знижку не знайдено або вже використано"}
+        if int(used or 0) != 0:
+            return {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}
+        pct = bonus_discount_pct_for_pack(bonus_type, min_uc, max_uc, min_amount, pack_name)
+        if pct <= 0:
+            return {"ok": False, "error": "Ця знижка недоступна для цього замовлення"}
+        return {
+            "ok": True,
+            "choice": f"bonus:{bonus_id}",
+            "disc_pct": pct,
+            "disc_src": "promo",
+            "disc_id": bonus_id,
+            "apply_vip": True,
+            "consume": True,
+        }
+    if choice in ("ref", "referral"):
+        if ref_id > 0:
+            row = db_query_one("SELECT id, user_id FROM ref_discounts WHERE id=?", (ref_id,))
+        else:
+            row = db_query_one("SELECT id, user_id FROM ref_discounts WHERE user_id=? LIMIT 1", (user_id,))
+            if row:
+                row = (row[0], row[1])
+        if not row or int(row[1] or 0) != int(user_id or 0):
+            return {"ok": False, "error": "Знижку не знайдено або вже використано"}
+        if shop_plus.is_vip_pack(pack_name):
+            return {"ok": False, "error": "Ця знижка недоступна для цього замовлення"}
+        return {
+            "ok": True,
+            "choice": f"ref:{int(row[0])}",
+            "disc_pct": 1,
+            "disc_src": "ref",
+            "disc_id": int(row[0]),
+            "apply_vip": True,
+            "consume": True,
+        }
+    return {"ok": False, "error": "Невірний вибір знижки"}
+
+
+def list_checkout_discount_options(user_id, packs):
+    packs = [str(p) for p in (packs or []) if p]
+    if not packs:
+        return {"ok": False, "error": "Пак не знайдено"}
+    first = packs[0]
+    auto = _auto_checkout_discount(user_id, first)
+    auto_quote = _quote_checkout_selection(user_id, packs, auto["disc_pct"], True)
+    if not auto_quote.get("ok", True):
+        return {"ok": False, "error": auto_quote.get("error") or "Невірний мікс"}
+
+    def _option(choice_id, kind, name, pct, disc_pct, apply_vip, bonus_id=None, ref_id=None):
+        quote = _quote_checkout_selection(user_id, packs, disc_pct, apply_vip)
+        if not quote.get("ok", True):
+            return None
+        return {
+            "id": choice_id,
+            "kind": kind,
+            "name": name,
+            "pct": int(pct or 0),
+            "vip_pct": int(quote.get("vip_pct") or 0),
+            "discount_pct": int(quote.get("discount_pct") or 0),
+            "price": int(quote.get("final_price") or 0),
+            "bonus_id": bonus_id,
+            "ref_id": ref_id,
+            "one_time": kind in ("bonus", "ref"),
+        }
+
+    options = []
+    none_opt = _option("none", "none", "Без знижки", 0, 0, False)
+    if none_opt:
+        options.append(none_opt)
+    vip_pct = 0
+    if not shop_plus.is_vip_pack(first):
+        for pack in packs:
+            pack_vip = shop_plus.vip_discount_pct_for_pack(user_id, pack)
+            if pack_vip:
+                vip_pct = pack_vip
+                break
+        if vip_pct > 0:
+            vip_opt = _option("vip", "vip", f"VIP −{vip_pct}%", vip_pct, 0, True)
+            if vip_opt:
+                options.append(vip_opt)
+        for bid, bt, min_uc, max_uc, min_amount in _unused_user_bonus_rows(user_id):
+            pct = bonus_discount_pct_for_pack(bt, min_uc, max_uc, min_amount, first)
+            if pct <= 0:
+                continue
+            label = _bonus_discount_label(bt, min_uc, max_uc)
+            bonus_opt = _option(f"bonus:{int(bid)}", "bonus", label, pct, pct, True, bonus_id=int(bid))
+            if bonus_opt:
+                options.append(bonus_opt)
+        for ref_row in db_query("SELECT id FROM ref_discounts WHERE user_id=?", (user_id,)) or []:
+            ref_opt = _option(
+                f"ref:{int(ref_row[0])}",
+                "ref",
+                "Реферальна знижка 1%",
+                1,
+                1,
+                True,
+                ref_id=int(ref_row[0]),
+            )
+            if ref_opt:
+                options.append(ref_opt)
+
+    default_id = "none"
+    if auto.get("disc_src") == "promo" and auto.get("disc_id"):
+        default_id = f"bonus:{int(auto['disc_id'])}"
+    elif auto.get("disc_src") == "ref" and auto.get("disc_id"):
+        default_id = f"ref:{int(auto['disc_id'])}"
+    elif int(auto_quote.get("vip_pct") or 0) > 0:
+        default_id = "vip"
+    if default_id not in {item["id"] for item in options}:
+        default_id = "none"
+    default_opt = next((item for item in options if item["id"] == default_id), options[0] if options else None)
+    return {
+        "ok": True,
+        "pack": first,
+        "packs": packs,
+        "options": options,
+        "default_id": default_id,
+        "base_price": int((none_opt or {}).get("price") or 0),
+        "default_price": int((default_opt or {}).get("price") or 0),
+        "selector": bool(options) and not shop_plus.is_vip_pack(first),
+    }
+
 
 def apply_discount(price, pct):
     return shop_plus.apply_percent_discount(price, pct)
