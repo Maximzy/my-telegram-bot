@@ -1024,6 +1024,13 @@ def quote_pubg_order(user_id, packs, user_discount_pct=0):
     price_fn = _ctx.get("get_effective_price")
     if not packs or not price_fn:
         return {"ok": False, "error": "Немає паків"}
+    if len(packs) >= 2:
+        for pack in packs:
+            if is_vip_pack(pack) or not re.match(r"^\d+\s*UC\b", pack):
+                return {
+                    "ok": False,
+                    "error": "У мікс можна додавати лише UC-паки. VIP та інші товари недоступні в міксі.",
+                }
     priced = []
     vip_pct = 0
     discount_pct = 0

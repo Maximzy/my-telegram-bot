@@ -2775,21 +2775,22 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
                 for mp in mix_packs:
                     if mp not in ALL_PACKS:
-                        _json_response(self, {"ok": False, "error": f"Пак не знайдено: {mp}"}); return
+                        _json_response(self, {"ok": False, "error": f"Пак не знайдено: {mp}"}, 400); return
+                    if shop_plus.is_vip_pack(mp) or not _is_valid_mix_uc_pack(mp):
+                        _json_response(self, {"ok": False, "error": "У мікс можна додавати лише UC-паки. VIP та інші товари недоступні в міксі."}, 400); return
                 disc_pct, disc_src, disc_id = get_user_discount(user_id, mix_packs[0])
                 quote = shop_plus.quote_pubg_order(user_id, mix_packs, disc_pct)
+                if not quote.get("ok", True):
+                    _json_response(self, {"ok": False, "error": quote.get("error") or "Невірний мікс"}, 400); return
                 true_sum = int(quote.get("final_price") or 0)
                 if true_sum != base_amount:
                     _json_response(self, {"ok": False, "error": f"Невірна сума. Очікується {true_sum} грн"}); return
                 final_price = true_sum
                 vip_pct = int(quote.get("vip_pct") or 0)
                 stacked_pct = int(quote.get("discount_pct") or 0)
-                if disc_pct and disc_src == "promo":
-                    db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
-                    consumed_bonus_id = disc_id
-                elif disc_pct and disc_src == "ref":
-                    db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
-                    consumed_ref = 1
+                consumed_ok, consumed_bonus_id, consumed_ref = _consume_checkout_discount(disc_pct, disc_src, disc_id)
+                if not consumed_ok:
+                    _json_response(self, {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}, 409); return
             else:
                 if pack not in ALL_PACKS:
                     _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
@@ -2804,15 +2805,15 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     final_price = int(quote.get("final_price") or 0)
                     vip_pct = int(quote.get("vip_pct") or 0)
                     stacked_pct = int(quote.get("discount_pct") or 0)
-                if disc_pct and disc_src == "promo":
-                    db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
-                    consumed_bonus_id = disc_id
-                elif disc_pct and disc_src == "ref":
-                    db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
-                    consumed_ref = 1
+                consumed_ok, consumed_bonus_id, consumed_ref = _consume_checkout_discount(disc_pct, disc_src, disc_id)
+                if not consumed_ok:
+                    _json_response(self, {"ok": False, "error": "Знижку вже використано. Оновіть сторінку і спробуйте ще раз."}, 409); return
             total_discount = int(stacked_pct or 0) or shop_plus.stacked_discount_pct(vip_pct, disc_pct)
             points_to_spend = 0 if shop_plus.is_vip_pack(pack) else data.get("points_to_spend", 0)
             points_quote = growth_features.apply_points_discount(user_id, final_price, points_to_spend)
+            if points_quote.get("ok") is False:
+                _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
+                _json_response(self, {"ok": False, "error": points_quote.get("error") or "Недостатньо балів"}, 409); return
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
@@ -3359,7 +3360,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if action == "ok":
                 if str(order_status or "") == "done":
                     _json_response(self, {"ok": True, "message": f"Замовлення {order_id} вже виконано"}); return
-                db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=? AND status!=?", (created_at_now(), order_id, "done"))
+                if str(order_status or "") != "pending":
+                    _json_response(self, {"ok": False, "error": "Замовлення вже оброблено"}); return
+                cur = db_exec(
+                    "UPDATE orders SET status='done', completed_at=? WHERE id=? AND status=?",
+                    (created_at_now(), order_id, "pending"),
+                )
+                if _exec_rowcount(cur) != 1:
+                    _json_response(self, {"ok": False, "error": "Замовлення вже оброблено"}); return
                 amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
                 growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
                 shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=True)
@@ -3375,7 +3383,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 result = shop_plus.publish_completed_order(order_id)
                 _json_response(self, result, 200 if result.get("ok") else 400); return
             elif action == "no":
-                cancel_order_and_refund(order_id)
+                if not cancel_order_and_refund(order_id):
+                    _json_response(self, {"ok": False, "error": "Замовлення вже оброблено"}); return
                 _send_tg_message(chat_id, f"❌ Ваше замовлення ({pack}) відхилено. Зверніться в підтримку.")
                 push_notification(chat_id, "order_canceled", f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
                 invalidate_user_read_cache(chat_id)
@@ -3394,7 +3403,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if spin[2] != "pending":
                 _json_response(self, {"ok": False, "error": "Вже оброблено"}); return
             prize = spin_wheel_random(PAID_WHEEL_PRIZES)
-            db_exec("UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=?", (prize["id"], spin_id))
+            cur = db_exec(
+                "UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=? AND status='pending'",
+                (prize["id"], spin_id),
+            )
+            if _exec_rowcount(cur) != 1:
+                _json_response(self, {"ok": False, "error": "Вже оброблено"}); return
             db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (spin[0],))
             db_exec("UPDATE wheel_data SET paid_spin_count=paid_spin_count+1 WHERE user_id=?", (spin[0],))
             deliver_wheel_prize(spin[0], spin[1], prize)
@@ -4832,8 +4846,49 @@ def apply_discount(price, pct):
     return shop_plus.apply_percent_discount(price, pct)
 
 
+def _is_valid_mix_uc_pack(pack):
+    """Mix orders may contain only catalog UC packs, never VIP or other products."""
+    name = str(pack or "")
+    if not name or name not in PACKS:
+        return False
+    if shop_plus.is_vip_pack(name):
+        return False
+    return True
+
+
+def _consume_checkout_discount(disc_pct, disc_src, disc_id):
+    """Atomically consume a single-use bonus or referral discount. Returns (ok, bonus_id, ref_used)."""
+    if not disc_pct:
+        return True, None, 0
+    if disc_src == "promo":
+        cur = db_exec("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0", (disc_id,))
+        if _exec_rowcount(cur) != 1:
+            return False, None, 0
+        return True, disc_id, 0
+    if disc_src == "ref":
+        cur = db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+        if _exec_rowcount(cur) != 1:
+            return False, None, 0
+        return True, None, 1
+    return True, None, 0
+
+
+def _restore_checkout_discount(user_id, bonus_id, ref_used):
+    try:
+        bid = int(bonus_id or 0)
+    except (TypeError, ValueError):
+        bid = 0
+    if bid > 0:
+        db_exec("UPDATE user_bonuses SET used=0 WHERE id=?", (bid,))
+    if int(ref_used or 0):
+        db_exec(
+            "INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)",
+            (user_id, created_at_now()),
+        )
+
+
 def cancel_order_and_refund(order_id):
-    """Cancel an order and restore consumed bonus, referral discount, and points once."""
+    """Cancel a pending order and restore consumed bonus, referral discount, and points once."""
     order_id = str(order_id or "").strip()
     if not order_id:
         return False
@@ -4850,11 +4905,11 @@ def cancel_order_and_refund(order_id):
     if not row:
         return False
     chat_id, status, bonus_id, ref_used, points_used, refunded = row
-    if str(status or "") == "canceled":
+    if str(status or "") != "pending":
         return False
     cur = db_exec(
-        "UPDATE orders SET status='canceled' WHERE id=? AND status!=?",
-        (order_id, "canceled"),
+        "UPDATE orders SET status='canceled' WHERE id=? AND status=?",
+        (order_id, "pending"),
     )
     if _exec_rowcount(cur) != 1:
         return False
@@ -5846,30 +5901,37 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state == "WAIT_PROMO_CODE":
         user_states[uid] = None
         code = text.upper().strip().replace(" ", "")
-        promo = db_query_one("SELECT bonus_type, bonus_value, uses_left, total_uses, secret, min_uc, max_uc FROM promo_codes WHERE code=?", (code,))
-        if not promo:
-            await update.message.reply_text("❌ Промокод не знайдено.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
+        kb = ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         already = db_query_one("SELECT 1 FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code))
         if already:
-            await update.message.reply_text("❌ Вже використано.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
+            await update.message.reply_text("❌ Вже використано.", reply_markup=kb); return
+        promo = db_query_one("SELECT bonus_type, bonus_value, uses_left, total_uses, secret, min_uc, max_uc FROM promo_codes WHERE code=?", (code,))
+        if not promo:
+            await update.message.reply_text("❌ Промокод не знайдено.", reply_markup=kb); return
         bonus_type, bonus_value, uses_left, total_uses, is_secret, promo_min_uc, promo_max_uc = promo
         if uses_left is not None and uses_left != -1 and uses_left <= 0:
-            await update.message.reply_text("❌ Промокод вичерпано.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
+            await update.message.reply_text("❌ Промокод вичерпано.", reply_markup=kb); return
         was_limited = uses_left is not None and uses_left != -1
-        db_exec("INSERT OR IGNORE INTO used_promo_codes (user_id, code) VALUES (?,?)", (uid, code))
+        try:
+            db_exec("INSERT INTO used_promo_codes (user_id, code) VALUES (?,?)", (uid, code))
+        except Exception:
+            if db_query_one("SELECT 1 FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code)):
+                await update.message.reply_text("❌ Вже використано.", reply_markup=kb); return
+            raise
+        if was_limited:
+            cur = db_exec(
+                "UPDATE promo_codes SET uses_left = uses_left - 1 WHERE code=? AND uses_left > 0",
+                (code,),
+            )
+            if _exec_rowcount(cur) != 1:
+                db_exec("DELETE FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code))
+                await update.message.reply_text("❌ Промокод вичерпано.", reply_markup=kb); return
         if bonus_type.startswith("points_"):
             pts = int(bonus_type.split("_")[1])
             add_points(uid, pts, f"Промокод {code}")
         else:
             db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, min_uc, max_uc, used, created_at) VALUES (?,?,?,?,?,0,?)",
                     (uid, bonus_type, bonus_value or 1, promo_min_uc or 0, promo_max_uc or 0, created_at_now()))
-        if uses_left is not None and uses_left != -1:
-            new_uses = uses_left - 1
-            if new_uses <= 0:
-                db_exec("DELETE FROM promo_codes WHERE code=?", (code,))
-                db_exec("DELETE FROM used_promo_codes WHERE code=?", (code,))
-            else:
-                db_exec("UPDATE promo_codes SET uses_left=? WHERE code=?", (new_uses, code))
         if is_secret:
             grant_achievement(uid, "secret_seeker")
         if was_limited:
@@ -5883,7 +5945,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             bonus_name = f"🪙 {int(bonus_type.split('_')[1])} балів"
         else:
             bonus_name = BONUS_TYPES.get(bonus_type, bonus_type)
-        kb = ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
+        invalidate_user_read_cache(uid)
         await update.message.reply_text(f"✅ Промокод активовано!\n🎁 Бонус: {bonus_name}", reply_markup=kb)
         return
 
@@ -6593,7 +6655,14 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id, pack, order_status = res
         if str(order_status or "") == "done":
             await q.edit_message_text(f"✅ Замовлення {order_id} вже виконано."); return
-        db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=? AND status!=?", (created_at_now(), order_id, "done"))
+        if str(order_status or "") != "pending":
+            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
+        cur = db_exec(
+            "UPDATE orders SET status='done', completed_at=? WHERE id=? AND status=?",
+            (created_at_now(), order_id, "pending"),
+        )
+        if _exec_rowcount(cur) != 1:
+            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
         log_admin_action(q.from_user.id, "ORDER_DONE", f"order={order_id} pack={pack} user={chat_id}")
         amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
@@ -6622,7 +6691,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not res:
             await q.edit_message_text("❌ Замовлення не знайдено."); return
         chat_id, pack = res
-        cancel_order_and_refund(order_id)
+        if not cancel_order_and_refund(order_id):
+            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
         log_admin_action(q.from_user.id, "ORDER_CANCELED", f"order={order_id} pack={pack} user={chat_id}")
         try: await context.bot.send_message(chat_id, f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
         except: pass
@@ -6639,7 +6709,12 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if spin[2] != "pending":
             await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
         prize = spin_wheel_random(PAID_WHEEL_PRIZES)
-        db_exec("UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=?", (prize["id"], spin_id))
+        cur = db_exec(
+            "UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=? AND status='pending'",
+            (prize["id"], spin_id),
+        )
+        if _exec_rowcount(cur) != 1:
+            await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
         db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (spin[0],))
         db_exec("UPDATE wheel_data SET paid_spin_count=paid_spin_count+1 WHERE user_id=?", (spin[0],))
         deliver_wheel_prize(spin[0], spin[1], prize)

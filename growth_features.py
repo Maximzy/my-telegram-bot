@@ -1150,10 +1150,37 @@ def points_discount_quote(user_id, order_total, points_to_spend):
     }
 
 
+def _exec_rowcount(result):
+    try:
+        return int(getattr(result, "rowcount", -1))
+    except (TypeError, ValueError):
+        return -1
+
+
 def apply_points_discount(user_id, order_total, points_to_spend):
     quote = points_discount_quote(user_id, order_total, points_to_spend)
-    if quote["points_used"] > 0:
-        _add_points(user_id, -quote["points_used"], "Знижка балами на замовлення")
+    used = int(quote.get("points_used") or 0)
+    if used > 0:
+        cur = _db_exec(
+            "UPDATE user_points SET points = points - ? WHERE user_id = ? AND points >= ?",
+            (used, user_id, used),
+        )
+        if _exec_rowcount(cur) != 1:
+            failed = dict(quote)
+            failed["ok"] = False
+            failed["error"] = "Недостатньо балів"
+            failed["points_used"] = 0
+            failed["discount_uah"] = 0
+            failed["final_price"] = max(0, int(order_total or 0))
+            return failed
+        try:
+            _db_exec(
+                "INSERT INTO user_points_tx (user_id, delta, reason, created_at) VALUES (?,?,?,?)",
+                (user_id, -used, "Знижка балами на замовлення", _now()),
+            )
+        except Exception as exc:
+            logging.warning(f"points tx log failed: {exc}")
+    quote["ok"] = True
     return quote
 
 
@@ -1287,38 +1314,52 @@ def perform_checkin(user_id):
     if streak_broken:
         last_reward_streak = 0
     if row:
-        _db_exec(
-            "UPDATE checkin_streaks SET streak=?, last_checkin_date=?, last_reward_streak=? WHERE user_id=?",
-            (streak, today, last_reward_streak, user_id),
+        cur = _db_exec(
+            "UPDATE checkin_streaks SET streak=?, last_checkin_date=?, last_reward_streak=? WHERE user_id=? AND (last_checkin_date IS NULL OR last_checkin_date != ?)",
+            (streak, today, last_reward_streak, user_id, today),
         )
+        if _exec_rowcount(cur) != 1:
+            status = get_checkin_status(user_id)
+            status["ok"] = True
+            status["already"] = True
+            status["message"] = "Сьогодні відмітку вже зараховано"
+            return status
     else:
-        _db_exec(
-            "INSERT OR REPLACE INTO checkin_streaks (user_id, streak, last_checkin_date, last_reward_at, last_reward_streak) VALUES (?,?,?,?,?)",
-            (user_id, streak, today, "", 0),
-        )
+        try:
+            _db_exec(
+                "INSERT INTO checkin_streaks (user_id, streak, last_checkin_date, last_reward_at, last_reward_streak) VALUES (?,?,?,?,?)",
+                (user_id, streak, today, "", 0),
+            )
+        except Exception:
+            status = get_checkin_status(user_id)
+            status["ok"] = True
+            status["already"] = True
+            status["message"] = "Сьогодні відмітку вже зараховано"
+            return status
     awarded = None
     goal = settings["checkin_goal_days"]
-    if streak >= goal and last_reward_streak < goal:
+    if goal > 0 and (streak - last_reward_streak) >= goal:
         pct = settings["checkin_bonus_pct"]
         min_order = settings["checkin_min_order"]
         bonus_type = f"discount_custom_{pct}"
-        _db_exec(
-            "INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, min_uc, max_uc, min_amount, used, created_at) VALUES (?,?,?,?,?,?,0,?)",
-            (user_id, bonus_type, pct, 0, 0, min_order, _now()),
+        reward_cur = _db_exec(
+            "UPDATE checkin_streaks SET last_reward_at=?, last_reward_streak=? WHERE user_id=? AND last_reward_streak=?",
+            (_now(), streak, user_id, last_reward_streak),
         )
-        _db_exec(
-            "UPDATE checkin_streaks SET last_reward_at=?, last_reward_streak=? WHERE user_id=?",
-            (_now(), streak, user_id),
-        )
-        awarded = {
-            "pct": pct,
-            "min_order": min_order,
-            "bonus_type": bonus_type,
-        }
-        _send_plain(
-            user_id,
-            f"🔥 Стрік {streak} днів! Знижка {pct}% на замовлення від {min_order} грн уже в бонусах.",
-        )
+        if _exec_rowcount(reward_cur) == 1:
+            _db_exec(
+                "INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, min_uc, max_uc, min_amount, used, created_at) VALUES (?,?,?,?,?,?,0,?)",
+                (user_id, bonus_type, pct, 0, 0, min_order, _now()),
+            )
+            awarded = {
+                "pct": pct,
+                "min_order": min_order,
+                "bonus_type": bonus_type,
+            }
+            _send_plain(
+                user_id,
+                f"🔥 Стрік {streak} днів! Знижка {pct}% на замовлення від {min_order} грн уже в бонусах.",
+            )
     status = get_checkin_status(user_id)
     status["already"] = False
     status["awarded"] = awarded
