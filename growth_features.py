@@ -1271,17 +1271,25 @@ def perform_checkin(user_id):
         return status
     streak = 1
     last_reward_streak = int(row[2] or 0) if row else 0
+    streak_broken = False
     if row and row[1]:
         try:
             last_dt = datetime.strptime(row[1], "%Y-%m-%d").date()
             diff = (datetime.now().date() - last_dt).days
-            streak = (int(row[0] or 0) + 1) if diff == 1 else 1
+            if diff == 1:
+                streak = int(row[0] or 0) + 1
+            else:
+                streak = 1
+                streak_broken = True
         except Exception:
             streak = 1
+            streak_broken = True
+    if streak_broken:
+        last_reward_streak = 0
     if row:
         _db_exec(
-            "UPDATE checkin_streaks SET streak=?, last_checkin_date=? WHERE user_id=?",
-            (streak, today, user_id),
+            "UPDATE checkin_streaks SET streak=?, last_checkin_date=?, last_reward_streak=? WHERE user_id=?",
+            (streak, today, last_reward_streak, user_id),
         )
     else:
         _db_exec(
@@ -2805,6 +2813,9 @@ def uc_amount_from_pack(pack):
     text = str(pack or "")
     if "Набір Підйом" in text or "Prime" in text:
         return 0
+    mix_total = re.search(r"\((\d+)\s*UC\)", text)
+    if mix_total and ("Мікс" in text or "микс" in text.lower()):
+        return int(mix_total.group(1))
     match = re.search(r"(\d+)\s*UC", text)
     return int(match.group(1)) if match else 0
 

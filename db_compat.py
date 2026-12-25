@@ -25,7 +25,8 @@ TELEGRAM_ID_COLUMN_NAMES = (
 _SAFE_SQL_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _AMOUNT_COLUMN_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)?amount$", re.IGNORECASE)
 
-# Maps table name -> primary key column for INSERT OR REPLACE translation
+# Maps table name -> primary key column(s) for INSERT OR REPLACE translation.
+# Composite keys are tuples so PostgreSQL can emit ON CONFLICT (c1, c2) DO UPDATE.
 _INSERT_OR_REPLACE_PKS = {
     'settings': 'key',
     'price_overrides': 'pack_name',
@@ -48,12 +49,12 @@ _INSERT_OR_REPLACE_PKS = {
     'order_gifts': 'order_id',
     'user_vip': 'user_id',
     'prime_renewal_reminders': 'order_id',
-    'channel_posts': None,
-    'monthly_leaderboard_rewards': None,
+    'channel_posts': ('kind', 'ref_id'),
+    'monthly_leaderboard_rewards': ('month_key', 'user_id'),
     'order_share_notices': 'order_id',
     'vip_weekly_spins': 'user_id',
     'vip_order_activations': 'order_id',
-    'vip_emperor_gifts': None,
+    'vip_emperor_gifts': ('user_id', 'month_key'),
     'known_users': 'user_id',
 }
 
@@ -176,15 +177,22 @@ def _adapt_sql(sql):
         table = m.group(1)
         cols = [c.strip() for c in m.group(2).split(',')]
         pk = _INSERT_OR_REPLACE_PKS.get(table)
-        if pk and pk in cols:
-            non_pk = [c for c in cols if c != pk]
+        if isinstance(pk, (tuple, list)):
+            pk_cols = [str(c) for c in pk if c]
+        elif pk:
+            pk_cols = [str(pk)]
+        else:
+            pk_cols = []
+        if pk_cols and all(c in cols for c in pk_cols):
+            non_pk = [c for c in cols if c not in pk_cols]
+            conflict_target = ", ".join(pk_cols)
             if non_pk:
                 set_clause = ', '.join(f'{c}=EXCLUDED.{c}' for c in non_pk)
                 sql = re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO', 'INSERT INTO', sql, count=1, flags=re.IGNORECASE)
-                sql = sql.rstrip() + f' ON CONFLICT ({pk}) DO UPDATE SET {set_clause}'
+                sql = sql.rstrip() + f' ON CONFLICT ({conflict_target}) DO UPDATE SET {set_clause}'
             else:
                 sql = re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO', 'INSERT INTO', sql, count=1, flags=re.IGNORECASE)
-                sql = sql.rstrip() + f' ON CONFLICT ({pk}) DO NOTHING'
+                sql = sql.rstrip() + f' ON CONFLICT ({conflict_target}) DO NOTHING'
         else:
             sql = re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO', 'INSERT INTO', sql, count=1, flags=re.IGNORECASE)
             sql = sql.rstrip() + ' ON CONFLICT DO NOTHING'

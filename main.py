@@ -532,6 +532,13 @@ def db_exec(sql, params=()):
         return _pg_run("exec", sql, params)
     return _sqlite_db_exec(sql, params)
 
+
+def _exec_rowcount(result):
+    try:
+        return int(getattr(result, "rowcount", -1))
+    except (TypeError, ValueError):
+        return -1
+
 def db_query(sql, params=()):
     if DB_TYPE == "postgres":
         return _pg_run("query", sql, params)
@@ -627,6 +634,10 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "fazercards_status", "TEXT")
     _migration_add_column(connection, "orders", "payment_verified", "INTEGER DEFAULT 0")
     _migration_add_column(connection, "orders", "auto_delivered", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "bonus_id", "INTEGER")
+    _migration_add_column(connection, "orders", "ref_discount_used", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "points_used", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "refunded", "INTEGER DEFAULT 0")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS banned_users (user_id {id_type} PRIMARY KEY, reason TEXT, banned_at TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS cart (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, pack TEXT, added_at TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, chat_id {id_type}, username TEXT, category TEXT, message TEXT, status TEXT DEFAULT 'open', admin_reply TEXT, created_at TEXT, replied_at TEXT)")
@@ -980,6 +991,14 @@ def _rl_allow(key: str, max_calls: int, window_sec: int) -> bool:
         bucket.append(now)
         return True
 
+
+def reset_rate_limits():
+    """Clear in-memory IP/user rate-limit buckets. Used by the unit-test suite."""
+    with _rl_lock:
+        _rl_buckets.clear()
+        _ip_violation_count.clear()
+        _ip_blacklist.clear()
+
 def _admin_token_from_request(handler) -> str:
     token = (handler.headers.get(ADMIN_TOKEN_HEADER) or "").strip()
     if token:
@@ -1013,6 +1032,8 @@ def _require_webapp_user(handler, params=None, data=None):
     claimed = claimed_user_id(params, data)
     if not user_id_matches_init_data(user_id, claimed):
         return 0, "user_id mismatch"
+    if is_banned(user_id) and not is_admin(user_id):
+        return 0, "Акаунт заблоковано"
     return user_id, None
 
 
@@ -1027,7 +1048,8 @@ def _optional_webapp_user(handler, params=None, data=None):
 
 
 def _reject_user_auth(handler, error: str):
-    _json_response(handler, {"ok": False, "error": error or "Unauthorized"}, 401)
+    status = 403 if error == "Акаунт заблоковано" else 401
+    _json_response(handler, {"ok": False, "error": error or "Unauthorized"}, status)
 
 
 def _issue_admin_session(user_id: int = 0) -> str:
@@ -1896,7 +1918,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not target_id2:
                 _json_response(self, {"ok": False, "error": "Користувача не знайдено в базі"}); return
             profile2 = db_query_one("SELECT first_seen, last_seen, consecutive_days FROM user_profile WHERE user_id=?", (target_id2,))
-            orders2 = db_query("SELECT id, pack, status, player_id, created_at, amount, payment_bank FROM orders WHERE chat_id=? ORDER BY rowid DESC", (target_id2,))
+            orders2 = db_query("SELECT id, pack, status, player_id, created_at, amount, payment_bank FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC", (target_id2,))
             points_row2 = db_query_one("SELECT points FROM user_points WHERE user_id=?", (target_id2,))
             bonuses2 = db_query("SELECT id, bonus_type, bonus_value, used, created_at FROM user_bonuses WHERE user_id=? ORDER BY id DESC", (target_id2,))
             cart2 = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (target_id2,))
@@ -1941,7 +1963,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             rows = db_query(
-                "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY rowid DESC LIMIT 20",
+                "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC LIMIT 20",
                 (user_id,)
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
@@ -1953,7 +1975,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
             rows = db_query(
-                "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY rowid DESC",
+                "SELECT id, pack, status, player_id, created_at, amount, player_nick, payment_bank FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC",
                 (user_id,)
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
@@ -1977,6 +1999,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             ref_disc = db_query("SELECT id FROM ref_discounts WHERE user_id=?", (user_id,))
             result = []
             counts = {}
+            discount_meta = {}
             for bt, bv, min_uc, max_uc, min_amount in bonuses_raw:
                 if bt.startswith("discount_custom_"):
                     pct = 0
@@ -1991,8 +2014,23 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         "max_uc": max_uc or 0,
                         "min_amount": min_amount or 0,
                     })
+                elif str(bt or "").startswith("discount_"):
+                    meta = discount_meta.setdefault(bt, {"count": 0, "min_amount": None})
+                    meta["count"] += 1
+                    needed = int(min_amount or 0)
+                    if meta["min_amount"] is None:
+                        meta["min_amount"] = needed
+                    else:
+                        meta["min_amount"] = min(int(meta["min_amount"] or 0), needed)
                 else:
                     counts[bt] = counts.get(bt, 0) + 1
+            for bt, meta in discount_meta.items():
+                result.append({
+                    "type": bt,
+                    "name": BONUS_TYPES.get(bt, bt),
+                    "count": meta["count"],
+                    "min_amount": int(meta["min_amount"] or 0),
+                })
             for bt, cnt in counts.items():
                 result.append({"type": bt, "name": BONUS_TYPES.get(bt, bt), "count": cnt})
             if ref_disc:
@@ -2054,8 +2092,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             total_spent = sum(_si(r[1]) for r in done_orders)
             total_uc = 0
             for pack, _ in done_orders:
-                m = re.search(r"(\d+)\s*UC", pack)
-                if m: total_uc += int(m.group(1))
+                total_uc += growth_features.uc_amount_from_pack(pack)
             points = get_points(user_id)
             ach_count = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE user_id=?", (user_id,))[0]
             badge = get_spend_badge(total_spent)
@@ -2221,7 +2258,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            rows = db_query("SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank FROM orders WHERE status='pending' ORDER BY rowid DESC")
+            rows = db_query("SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank FROM orders WHERE status='pending' ORDER BY created_at DESC, id DESC")
             orders = [{"id": r[0], "user": f"@{r[1]}" if r[1] else str(r[4]), "pack": r[2],
                        "player_id": r[3], "chat_id": r[4], "created_at": (r[5] or "")[:16], "amount": r[6] or "?", "player_nick": r[7] or "", "payment_bank": r[8] or ""} for r in rows]
             orders = shop_plus.decorate_admin_orders(orders)
@@ -2237,11 +2274,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
             limit_n = min(int(params.get("limit", 100)), 200)
             if status_filter == "all":
                 base_rows = db_query(
-                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status FROM orders ORDER BY rowid DESC LIMIT 500"
+                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status FROM orders ORDER BY created_at DESC, id DESC LIMIT 500"
                 )
             else:
                 base_rows = db_query(
-                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status FROM orders WHERE status=? ORDER BY rowid DESC LIMIT 500",
+                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status FROM orders WHERE status=? ORDER BY created_at DESC, id DESC LIMIT 500",
                     (status_filter,)
                 )
             result = []
@@ -2308,7 +2345,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            rows = db_query("SELECT code, bonus_type, bonus_value, uses_left, total_uses, created_at, secret FROM promo_codes ORDER BY rowid DESC")
+            rows = db_query("SELECT code, bonus_type, bonus_value, uses_left, total_uses, created_at, secret FROM promo_codes ORDER BY created_at DESC, code DESC")
             promos = [{"code": r[0], "bonus_type": r[1], "bonus_label": BONUS_TYPES.get(r[1], r[1]),
                        "bonus_value": r[2], "uses_left": r[3], "total_uses": r[4],
                        "created_at": (r[5] or "")[:16], "secret": bool(r[6])} for r in rows]
@@ -2365,7 +2402,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 db_query(f"{sel} WHERE id=?", (query_upper,)) or
                 db_query(f"{sel} WHERE player_id=?", (query,)) or
                 db_query(f"{sel} WHERE LOWER(user)=?", (query_lower,)) or
-                db_query(f"{sel} WHERE id LIKE ? OR player_id LIKE ? OR LOWER(user) LIKE ? ORDER BY rowid DESC LIMIT 10",
+                db_query(f"{sel} WHERE id LIKE ? OR player_id LIKE ? OR LOWER(user) LIKE ? ORDER BY created_at DESC, id DESC LIMIT 10",
                          (f"%{query_upper}%", f"%{query}%", f"%{query_lower}%"))
             )
             if not rows:
@@ -2731,6 +2768,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Текст подарунка задовгий"}); return
             vip_pct = 0
             stacked_pct = 0
+            consumed_bonus_id = None
+            consumed_ref = 0
             if mix_packs is not None:
                 if not isinstance(mix_packs, list) or len(mix_packs) < 2:
                     _json_response(self, {"ok": False, "error": "Невірний мікс"}); return
@@ -2747,8 +2786,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 stacked_pct = int(quote.get("discount_pct") or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
+                    consumed_bonus_id = disc_id
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+                    consumed_ref = 1
             else:
                 if pack not in ALL_PACKS:
                     _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
@@ -2765,16 +2806,19 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     stacked_pct = int(quote.get("discount_pct") or 0)
                 if disc_pct and disc_src == "promo":
                     db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
+                    consumed_bonus_id = disc_id
                 elif disc_pct and disc_src == "ref":
                     db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+                    consumed_ref = 1
             total_discount = int(stacked_pct or 0) or shop_plus.stacked_discount_pct(vip_pct, disc_pct)
-            points_quote = growth_features.apply_points_discount(user_id, final_price, data.get("points_to_spend", 0))
+            points_to_spend = 0 if shop_plus.is_vip_pack(pack) else data.get("points_to_spend", 0)
+            points_quote = growth_features.apply_points_discount(user_id, final_price, points_to_spend)
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec(
-                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (order_id, username, pack, "pending", user_id, player_id, created_at_now(), str(final_price), player_nick or None, payment_bank or None)
+                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, bonus_id, ref_discount_used, points_used, refunded) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (order_id, username, pack, "pending", user_id, player_id, created_at_now(), str(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, consumed_ref, int(points_quote.get("points_used") or 0), 0)
             )
             try:
                 if is_gift:
@@ -3057,15 +3101,26 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if uses_left is not None and uses_left != -1 and uses_left <= 0:
                 _json_response(self, {"ok": False, "error": "Промокод вичерпано"}); return
             was_limited = uses_left is not None and uses_left != -1
-            db_exec("INSERT OR IGNORE INTO used_promo_codes (user_id, code) VALUES (?,?)", (user_id, code))
+            try:
+                db_exec("INSERT INTO used_promo_codes (user_id, code) VALUES (?,?)", (user_id, code))
+            except Exception:
+                if db_query_one("SELECT 1 FROM used_promo_codes WHERE user_id=? AND code=?", (user_id, code)):
+                    _json_response(self, {"ok": False, "error": "Промокод вже використано"}); return
+                raise
+            if was_limited:
+                cur = db_exec(
+                    "UPDATE promo_codes SET uses_left = uses_left - 1 WHERE code=? AND uses_left > 0",
+                    (code,),
+                )
+                if _exec_rowcount(cur) != 1:
+                    db_exec("DELETE FROM used_promo_codes WHERE user_id=? AND code=?", (user_id, code))
+                    _json_response(self, {"ok": False, "error": "Промокод вичерпано"}); return
             if bonus_type.startswith("points_"):
                 pts = int(bonus_type.split("_")[1])
                 add_points(user_id, pts, f"Промокод {code}")
             else:
                 db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, min_uc, max_uc, created_at) VALUES (?,?,?,?,?,?)",
                         (user_id, bonus_type, bonus_value or 1, promo_min_uc or 0, promo_max_uc or 0, created_at_now()))
-            if uses_left is not None and uses_left != -1:
-                db_exec("UPDATE promo_codes SET uses_left=uses_left-1 WHERE code=?", (code,))
             if is_secret:
                 grant_achievement(user_id, "secret_seeker")
             if was_limited:
@@ -3136,6 +3191,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             player_id = _sanitize(str(data.get("player_id", "")).strip(), 32)
             player_nick = _sanitize(str(data.get("player_nick", "")).strip(), 64)
             bonus_type = str(data.get("bonus_type", "free_uc_60"))
+            uc_map = {"free_uc_30": 30, "free_uc_60": 60, "free_uc_120": 120}
+            uc_count = uc_map.get(bonus_type, 0)
+            if not uc_count:
+                _json_response(self, {"ok": False, "error": "Невірний тип бонусу"}, 400); return
             if not _valid_player_id(player_id):
                 _ip_violation(ip, path, f"invalid player_id={player_id[:32]}")
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
@@ -3143,7 +3202,6 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if not bonus:
                 _json_response(self, {"ok": False, "error": f"Бонус {BONUS_TYPES.get(bonus_type,'')} недоступний"}); return
             db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (bonus[0],))
-            uc_count = 30 if bonus_type == "free_uc_30" else (120 if bonus_type == "free_uc_120" else 60)
             oid = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment, player_nick) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (oid, username, f"🎁 {uc_count} UC Free (бонус)", "pending", user_id, player_id, created_at_now(), 0, "bonus", player_nick or None))
@@ -3167,7 +3225,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
             pts = get_points(user_id)
             if pts < actual_cost:
                 _json_response(self, {"ok": False, "error": f"Недостатньо балів. Потрібно {actual_cost}, є {pts}"}); return
-            db_exec("UPDATE user_points SET points=points-? WHERE user_id=?", (actual_cost, user_id))
+            db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,0)", (user_id,))
+            cur = db_exec(
+                "UPDATE user_points SET points = points - ? WHERE user_id=? AND points >= ?",
+                (actual_cost, user_id, actual_cost),
+            )
+            if _exec_rowcount(cur) != 1:
+                pts = get_points(user_id)
+                _json_response(self, {"ok": False, "error": f"Недостатньо балів. Потрібно {actual_cost}, є {pts}"}); return
             db_exec("INSERT INTO user_points_tx (user_id, delta, reason, created_at) VALUES (?,?,?,?)",
                     (user_id, -actual_cost, f"Покупка: {item['name']}", created_at_now()))
             if item["bonus_type"] == "extra_spin":
@@ -3189,28 +3254,28 @@ class PolicyHandler(BaseHTTPRequestHandler):
             gate = shop_plus.channel_gate_block_payload(user_id)
             if gate:
                 _json_response(self, gate, 403); return
-            wheel = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
-            can_spin = True
-            if wheel and wheel[0]:
-                try:
-                    last = datetime.strptime(wheel[0], "%Y-%m-%d %H:%M:%S")
-                    if (datetime.now() - last).total_seconds() < 86400:
-                        can_spin = False
-                except: pass
-            extra = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type='extra_spin' AND used=0 LIMIT 1", (user_id,))
-            if not can_spin and not extra:
-                wheel_data = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
-                try:
-                    last = datetime.strptime((wheel_data[0] if wheel_data else ""), "%Y-%m-%d %H:%M:%S")
-                    seconds_left = max(0, int(86400 - (datetime.now() - last).total_seconds()))
-                except:
-                    seconds_left = 0
-                _json_response(self, {"ok": False, "error": "Ще не можна крутити", "seconds_left": seconds_left}); return
-            if extra:
-                db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (extra[0],))
-            else:
-                db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
-                db_exec("UPDATE wheel_data SET last_free_spin=? WHERE user_id=?", (created_at_now(), user_id))
+            db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
+            now_stamp = created_at_now()
+            cutoff = (datetime.now() - timedelta(seconds=86400)).strftime("%Y-%m-%d %H:%M:%S")
+            daily_cur = db_exec(
+                "UPDATE wheel_data SET last_free_spin=? WHERE user_id=? AND (last_free_spin IS NULL OR last_free_spin='' OR last_free_spin<=?)",
+                (now_stamp, user_id, cutoff),
+            )
+            consumed_daily = _exec_rowcount(daily_cur) == 1
+            if not consumed_daily:
+                extra = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type='extra_spin' AND used=0 LIMIT 1", (user_id,))
+                consumed_extra = False
+                if extra:
+                    extra_cur = db_exec("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0", (extra[0],))
+                    consumed_extra = _exec_rowcount(extra_cur) == 1
+                if not consumed_extra:
+                    wheel_data = db_query_one("SELECT last_free_spin FROM wheel_data WHERE user_id=?", (user_id,))
+                    try:
+                        last = datetime.strptime((wheel_data[0] if wheel_data else ""), "%Y-%m-%d %H:%M:%S")
+                        seconds_left = max(0, int(86400 - (datetime.now() - last).total_seconds()))
+                    except Exception:
+                        seconds_left = 0
+                    _json_response(self, {"ok": False, "error": "Ще не можна крутити", "seconds_left": seconds_left}); return
             prize = spin_wheel_random(FREE_WHEEL_PRIZES)
             messages = deliver_wheel_prize(user_id, username, prize, notify=False)
             schedule_wheel_notifications(user_id, messages)
@@ -3229,7 +3294,6 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     (user_id, username, created_at_now()))
             spin_id = cur.lastrowid
             db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (user_id,))
-            db_exec("UPDATE wheel_data SET paid_spin_count=paid_spin_count+1 WHERE user_id=?", (user_id,))
             user_label_str = f"@{username}" if username else str(user_id)
             try:
                 ok_btn = json.dumps({"inline_keyboard": [[
@@ -3245,7 +3309,6 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 urllib.request.urlopen(req, timeout=5)
             except Exception as e:
                 logging.warning(f"wheel notify failed: {e}")
-            check_achievements(user_id)
             invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "message": "Заявку надіслано! Адмін підтвердить і крутне колесо."}); return
 
@@ -3289,12 +3352,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             order_id = str(data.get("order_id", ""))
             action = str(data.get("action", ""))
-            res = db_query_one("SELECT chat_id, pack, user, player_id FROM orders WHERE id=?", (order_id,))
+            res = db_query_one("SELECT chat_id, pack, user, player_id, status FROM orders WHERE id=?", (order_id,))
             if not res:
                 _json_response(self, {"ok": False, "error": "Замовлення не знайдено"}); return
-            chat_id, pack, user, player_id = res
+            chat_id, pack, user, player_id, order_status = res
             if action == "ok":
-                db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), order_id))
+                if str(order_status or "") == "done":
+                    _json_response(self, {"ok": True, "message": f"Замовлення {order_id} вже виконано"}); return
+                db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=? AND status!=?", (created_at_now(), order_id, "done"))
                 amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
                 growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
                 shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=True)
@@ -3304,14 +3369,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     _send_tg_message(chat_id, f"✅ {pack} нараховано! Дякуємо за покупку 🌸", reply_markup=shop_plus.share_markup(chat_id))
                 check_achievements(chat_id)
                 push_notification(chat_id, "order_done", f"✅ {pack} нараховано! Дякуємо за покупку 🌸")
+                invalidate_user_read_cache(chat_id)
                 _json_response(self, {"ok": True, "message": f"Замовлення {order_id} виконано"}); return
             elif action == "channel":
                 result = shop_plus.publish_completed_order(order_id)
                 _json_response(self, result, 200 if result.get("ok") else 400); return
             elif action == "no":
-                db_exec("UPDATE orders SET status='canceled' WHERE id=?", (order_id,))
+                cancel_order_and_refund(order_id)
                 _send_tg_message(chat_id, f"❌ Ваше замовлення ({pack}) відхилено. Зверніться в підтримку.")
                 push_notification(chat_id, "order_canceled", f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
+                invalidate_user_read_cache(chat_id)
                 _json_response(self, {"ok": True, "message": f"Замовлення {order_id} відхилено"}); return
             _json_response(self, {"ok": False, "error": "Невідома дія"}); return
 
@@ -3328,8 +3395,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Вже оброблено"}); return
             prize = spin_wheel_random(PAID_WHEEL_PRIZES)
             db_exec("UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=?", (prize["id"], spin_id))
+            db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (spin[0],))
+            db_exec("UPDATE wheel_data SET paid_spin_count=paid_spin_count+1 WHERE user_id=?", (spin[0],))
             deliver_wheel_prize(spin[0], spin[1], prize)
             check_achievements(spin[0])
+            invalidate_user_read_cache(spin[0])
             _json_response(self, {"ok": True, "message": f"Колесо крутнуто! Приз: {prize['name']}", "prize": prize}); return
 
         if path == "/api/admin/toggle-admin":
@@ -3368,7 +3438,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if bonus_type == "discount_custom":
                 if discount_pct < 1 or discount_pct > 99:
                     _json_response(self, {"ok": False, "error": "Відсоток знижки має бути від 1 до 99"}); return
-                if promo_min_uc <= 0 or promo_max_uc <= 0 or promo_min_uc >= promo_max_uc:
+                if promo_min_uc < 0 or promo_max_uc < 0 or (promo_max_uc > 0 and promo_min_uc > promo_max_uc):
                     _json_response(self, {"ok": False, "error": "Невірний діапазон UC"}); return
                 bonus_type = f"discount_custom_{discount_pct}"
                 all_types_ok = True
@@ -3634,9 +3704,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "user_id required"}); return
             if action == "unban":
                 db_exec("DELETE FROM banned_users WHERE user_id=?", (target_uid,))
+                invalidate_user_read_cache(target_uid)
                 _json_response(self, {"ok": True, "message": f"✅ Користувача {target_uid} розблоковано"}); return
             else:
                 db_exec("INSERT OR REPLACE INTO banned_users (user_id, reason, banned_at) VALUES (?,?,?)", (target_uid, reason, created_at_now()))
+                invalidate_user_read_cache(target_uid)
                 _json_response(self, {"ok": True, "message": f"🚫 Користувача {target_uid} заблоковано"}); return
 
         if path == "/api/admin/delete-bonus":
@@ -3650,7 +3722,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             existing_bonus = db_query_one("SELECT id FROM user_bonuses WHERE id=?", (bonus_id,))
             if not existing_bonus:
                 _json_response(self, {"ok": False, "error": "Бонус не знайдено"}, 404); return
+            bonus_owner = db_query_one("SELECT user_id FROM user_bonuses WHERE id=?", (bonus_id,))
             db_exec("DELETE FROM user_bonuses WHERE id=?", (bonus_id,))
+            if bonus_owner:
+                invalidate_user_read_cache(bonus_owner[0])
             _json_response(self, {"ok": True, "message": "Бонус видалено"}); return
 
         if path == "/api/admin/adjust-points":
@@ -3674,6 +3749,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 db_exec("INSERT INTO user_points_tx (user_id, delta, reason, created_at) VALUES (?,?,?,?)",
                         (target_uid2, applied_delta, "Адмін змінив бали", created_at_now()))
             new_pts = get_points(target_uid2)
+            invalidate_user_read_cache(target_uid2)
             _json_response(self, {"ok": True, "message": f"Баланс оновлено: {'+' if delta2>=0 else ''}{delta2} → {new_pts} балів", "new_points": new_pts}); return
         if path == "/api/admin/add-card":
             pwd = _admin_token_from_request(self)
@@ -4725,11 +4801,12 @@ def get_user_discount(uid, pack_name):
             if pct in (1, 2) and (medium_best is None or pct > medium_best[0]):
                 medium_best = (pct, bid)
         elif bt.startswith("discount_custom_"):
-            uc_ok = True
             min_uc_n = int(min_uc or 0)
             max_uc_n = int(max_uc or 0)
-            if pack_uc > 0 and (min_uc_n or max_uc_n):
-                uc_ok = min_uc_n <= pack_uc <= (max_uc_n or 999999)
+            if min_uc_n or max_uc_n:
+                uc_ok = pack_uc > 0 and (min_uc_n <= pack_uc <= (max_uc_n or 999999))
+            else:
+                uc_ok = True
             if uc_ok:
                 try:
                     pct = int(bt.split("_")[2])
@@ -4737,18 +4814,77 @@ def get_user_discount(uid, pack_name):
                     pct = 0
                 if pct > custom_best_pct:
                     custom_best_pct, custom_best_id = pct, bid
+    candidates = []
     if small_best:
-        return small_best[0], "promo", small_best[1]
+        candidates.append((small_best[0], "promo", small_best[1]))
     if medium_best:
-        return medium_best[0], "promo", medium_best[1]
+        candidates.append((medium_best[0], "promo", medium_best[1]))
     if custom_best_pct > 0:
-        return custom_best_pct, "promo", custom_best_id
+        candidates.append((custom_best_pct, "promo", custom_best_id))
+    if candidates:
+        best_pct, best_src, best_id = max(candidates, key=lambda item: item[0])
+        return best_pct, best_src, best_id
     r = db_query_one("SELECT id FROM ref_discounts WHERE user_id=? LIMIT 1", (uid,))
     if r: return 1, "ref", r[0]
     return 0, None, None
 
 def apply_discount(price, pct):
     return shop_plus.apply_percent_discount(price, pct)
+
+
+def cancel_order_and_refund(order_id):
+    """Cancel an order and restore consumed bonus, referral discount, and points once."""
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return False
+    try:
+        row = db_query_one(
+            "SELECT chat_id, status, bonus_id, ref_discount_used, points_used, refunded FROM orders WHERE id=?",
+            (order_id,),
+        )
+    except Exception:
+        row = db_query_one("SELECT chat_id, status FROM orders WHERE id=?", (order_id,))
+        if not row:
+            return False
+        row = (row[0], row[1], None, 0, 0, 0)
+    if not row:
+        return False
+    chat_id, status, bonus_id, ref_used, points_used, refunded = row
+    if str(status or "") == "canceled":
+        return False
+    cur = db_exec(
+        "UPDATE orders SET status='canceled' WHERE id=? AND status!=?",
+        (order_id, "canceled"),
+    )
+    if _exec_rowcount(cur) != 1:
+        return False
+    already_refunded = int(refunded or 0) == 1
+    if already_refunded:
+        return True
+    try:
+        bid = int(bonus_id or 0)
+    except (TypeError, ValueError):
+        bid = 0
+    if bid > 0:
+        db_exec("UPDATE user_bonuses SET used=0 WHERE id=?", (bid,))
+    if int(ref_used or 0):
+        db_exec(
+            "INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)",
+            (chat_id, created_at_now()),
+        )
+    try:
+        pts = int(points_used or 0)
+    except (TypeError, ValueError):
+        pts = 0
+    if pts > 0:
+        add_points(chat_id, pts, f"Повернення балів за скасоване замовлення {order_id}", notify=False)
+    try:
+        db_exec("UPDATE orders SET refunded=1 WHERE id=?", (order_id,))
+    except Exception:
+        pass
+    if chat_id:
+        invalidate_user_read_cache(chat_id)
+    return True
 
 def uses_left_label(uses_left, total_uses=None):
     if uses_left is None or uses_left == -1: return "∞ безліміт"
@@ -4777,7 +4913,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if arg.startswith("ref_"):
             try:
                 referrer_id = int(arg[4:])
-                if referrer_id != uid and not db_query_one("SELECT referred_id FROM referrals WHERE referred_id=?", (uid,)):
+                if (not existed) and referrer_id > 0 and referrer_id != uid and not db_query_one("SELECT referred_id FROM referrals WHERE referred_id=?", (uid,)):
                     db_exec("INSERT OR IGNORE INTO referrals (referrer_id, referred_id, created_at) VALUES (?,?,?)", (referrer_id, uid, created_at_now()))
             except: pass
         elif arg.startswith("src_"):
@@ -4825,8 +4961,7 @@ async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     total_spent = sum(order_amount_or_current_price(r[1], r[0]) for r in done_orders)
     total_uc = 0
     for pack, _amount in done_orders:
-        m = re.search(r"(\d+)\s*UC", pack)
-        if m: total_uc += int(m.group(1))
+        total_uc += growth_features.uc_amount_from_pack(pack)
     pts = get_points(uid)
     ach_count = db_query_one("SELECT COUNT(*) FROM user_achievements WHERE user_id=?", (uid,))[0]
     profile = db_query_one("SELECT first_seen FROM user_profile WHERE user_id=?", (uid,))
@@ -4938,7 +5073,8 @@ async def policy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
 
 async def reviews_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    revs = db_query("SELECT user, text FROM reviews ORDER BY rowid DESC LIMIT 15")
+    review_id_col = _reviews_id_column()
+    revs = db_query(f"SELECT user, text FROM reviews ORDER BY {review_id_col} DESC LIMIT 15")
     if not revs:
         await update.message.reply_text("🌟 Відгуків ще немає."); return
     msg = "🌟 ОСТАННІ ВІДГУКИ:\n\n"
@@ -4947,14 +5083,14 @@ async def reviews_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
-    order = db_query_one("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY rowid DESC LIMIT 1", (uid,))
+    order = db_query_one("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC LIMIT 1", (uid,))
     if not order:
         await update.message.reply_text("📭 У вас ще немає замовлень."); return
     await update.message.reply_text(f"📦 Останній заказ:\n🆔 {order[0]}\n🎁 {order[1]}\n📌 Статус: {status_text(order[2])}")
 
 async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
-    orders = db_query("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY rowid DESC LIMIT 5", (uid,))
+    orders = db_query("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC LIMIT 5", (uid,))
     if not orders:
         await update.message.reply_text("📭 У вас ще немає замовлень.\n· · · U · · ·"); return
     msg = "📋 Останні замовлення:\n\n"
@@ -6451,11 +6587,13 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not is_admin(q.from_user.id): return
         _admin_touch(q.from_user.id)
         order_id = data[3:]
-        res = db_query_one("SELECT chat_id, pack FROM orders WHERE id=?", (order_id,))
+        res = db_query_one("SELECT chat_id, pack, status FROM orders WHERE id=?", (order_id,))
         if not res:
             await q.edit_message_text("❌ Замовлення не знайдено."); return
-        chat_id, pack = res
-        db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), order_id))
+        chat_id, pack, order_status = res
+        if str(order_status or "") == "done":
+            await q.edit_message_text(f"✅ Замовлення {order_id} вже виконано."); return
+        db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=? AND status!=?", (created_at_now(), order_id, "done"))
         log_admin_action(q.from_user.id, "ORDER_DONE", f"order={order_id} pack={pack} user={chat_id}")
         amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
@@ -6469,6 +6607,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try: await context.bot.send_message(chat_id, done_msg, reply_markup=share_btn)
         except: pass
         check_achievements(chat_id)
+        invalidate_user_read_cache(chat_id)
         await q.edit_message_text(
             f"✅ Замовлення {order_id} виконано.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 В канал", callback_data=f"chpost_order:{order_id}")]]),
@@ -6483,10 +6622,11 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not res:
             await q.edit_message_text("❌ Замовлення не знайдено."); return
         chat_id, pack = res
-        db_exec("UPDATE orders SET status='canceled' WHERE id=?", (order_id,))
+        cancel_order_and_refund(order_id)
         log_admin_action(q.from_user.id, "ORDER_CANCELED", f"order={order_id} pack={pack} user={chat_id}")
         try: await context.bot.send_message(chat_id, f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
         except: pass
+        invalidate_user_read_cache(chat_id)
         await q.edit_message_text(f"❌ Замовлення {order_id} відхилено.")
         return
 
@@ -6500,8 +6640,11 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
         prize = spin_wheel_random(PAID_WHEEL_PRIZES)
         db_exec("UPDATE pending_wheel_spins SET status='done', prize_id=? WHERE id=?", (prize["id"], spin_id))
+        db_exec("INSERT OR IGNORE INTO wheel_data (user_id) VALUES (?)", (spin[0],))
+        db_exec("UPDATE wheel_data SET paid_spin_count=paid_spin_count+1 WHERE user_id=?", (spin[0],))
         deliver_wheel_prize(spin[0], spin[1], prize)
         check_achievements(spin[0])
+        invalidate_user_read_cache(spin[0])
         await q.edit_message_text(f"✅ Колесо #/{spin_id} крутнуто!\n🎁 Приз: {prize['name']}\n👤 {'@'+spin[1] if spin[1] else str(spin[0])}")
         return
 
