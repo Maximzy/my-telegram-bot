@@ -810,13 +810,41 @@ def maybe_grant_vip_weekly_spin(user_id):
         return 0
 
 
-def apply_vip_discount(user_id, pack, price):
+def apply_percent_discount(price, pct):
+    """Apply a percentage discount once and floor to whole UAH."""
+    base = max(0, int(price or 0))
+    pct = max(0, int(pct or 0))
+    if base <= 0:
+        return 0
+    if pct <= 0:
+        return base
+    return max(1, (base * (100 - pct)) // 100)
+
+
+def stacked_discount_pct(*parts):
+    total = 0
+    for part in parts:
+        try:
+            total += max(0, int(part or 0))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def vip_discount_pct_for_pack(user_id, pack):
     info = get_user_vip(user_id)
     pct = int(info.get("discount_pct") or 0)
+    if not info.get("active") or pct <= 0 or not is_pubg_discount_pack(pack):
+        return 0
+    return pct
+
+
+def apply_vip_discount(user_id, pack, price):
+    pct = vip_discount_pct_for_pack(user_id, pack)
     base = max(0, int(price or 0))
-    if not info.get("active") or pct <= 0 or not is_pubg_discount_pack(pack) or base <= 0:
+    if pct <= 0 or base <= 0:
         return base, 0
-    return max(1, int(base * (100 - pct) / 100)), pct
+    return apply_percent_discount(base, pct), pct
 
 
 def invalidate_settings_derived_caches():
@@ -990,12 +1018,18 @@ def quote_pubg_order(user_id, packs, user_discount_pct=0):
         return {"ok": False, "error": "Немає паків"}
     priced = []
     vip_pct = 0
+    discount_pct = 0
+    bonus_pct = max(0, int(user_discount_pct or 0))
     for idx, pack in enumerate(packs):
         base = int(price_fn(pack) or 0)
-        after_vip, vip_pct = apply_vip_discount(user_id, pack, base)
-        if idx == 0 and user_discount_pct:
-            after_vip = max(1, int(after_vip * (100 - int(user_discount_pct)) / 100))
-        priced.append(after_vip)
+        pack_vip_pct = vip_discount_pct_for_pack(user_id, pack)
+        if pack_vip_pct:
+            vip_pct = pack_vip_pct
+        pack_bonus_pct = bonus_pct if idx == 0 else 0
+        combined = stacked_discount_pct(pack_vip_pct, pack_bonus_pct)
+        if idx == 0:
+            discount_pct = combined
+        priced.append(apply_percent_discount(base, combined) if combined else base)
     subtotal = sum(priced)
     final_price, clan = apply_clan_discount(len(packs), subtotal)
     return {
@@ -1003,6 +1037,7 @@ def quote_pubg_order(user_id, packs, user_discount_pct=0):
         "subtotal": subtotal,
         "final_price": final_price,
         "vip_pct": vip_pct,
+        "discount_pct": discount_pct,
         "clan": clan,
         "item_count": len(packs),
     }

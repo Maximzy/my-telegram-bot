@@ -33,6 +33,7 @@ LEAD_A = 881006
 LEAD_B = 881007
 LEAD_C = 881008
 CLAN_USER = 881009
+STACK_USER = 881010
 RP_PACK = "👑 Royal Pass (RP) - 220 грн"
 RP_PLUS = "👑 Royal Pass Plus (RP+) - 420 грн"
 BONUS_PASS = "🎁 Бонус Пасс (Bonus Pass) - 99 грн"
@@ -58,6 +59,23 @@ def _extract_js_block(src: str, start_pat: str) -> str:
     match = re.search(r"\n(?:async )?function |\n(?:let|const|var) ", rest)
     end = start + 1 + match.start() if match else len(src)
     return src[start:end]
+
+
+def _extract_js_function(src: str, name: str) -> str:
+    marker = f"function {name}("
+    start = src.find(marker)
+    if start < 0:
+        raise AssertionError(f"missing JS function: {name}")
+    i = src.find("{", start)
+    depth = 0
+    for idx in range(i, len(src)):
+        if src[idx] == "{":
+            depth += 1
+        elif src[idx] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start : idx + 1]
+    raise AssertionError(f"unclosed JS function: {name}")
 
 
 def _http_json(url, method="GET", body=None, headers=None):
@@ -610,6 +628,116 @@ function loadSavedPlayers() {}
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_stacked_vip_bonus_discount_single_step_and_badge_pct(self):
+        small_packs = [
+            ("30 UC - 19 грн", 25),
+            ("60 UC - 40 грн", 45),
+            ("120 UC - 78 грн", 90),
+            ("180 UC - 111 грн", 135),
+            ("325 UC - 195 грн", 220),
+            ("660 UC - 389 грн", 440),
+        ]
+        self.plus.grant_vip(STACK_USER, 3, days=30, source="admin")
+        self.main.db_exec("DELETE FROM user_bonuses WHERE user_id=?", (STACK_USER,))
+        self.main.db_exec(
+            "INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,0,?)",
+            (STACK_USER, "discount_small_2", 2, self.main.created_at_now()),
+        )
+        for pack, price in small_packs:
+            self.main.db_exec(
+                "INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)",
+                (pack, price, self.main.created_at_now()),
+            )
+        self.main.invalidate_prices_cache()
+        self.main.invalidate_all_read_caches()
+
+        expected_prices = {}
+        try:
+            for pack, price in small_packs:
+                self.assertEqual(self.main.get_effective_price(pack), price)
+                expected = max(1, (price * 95) // 100)
+                double_floor = max(1, ((price * 97) // 100) * 98 // 100)
+                quote = self.plus.quote_pubg_order(STACK_USER, [pack], 2)
+                self.assertEqual(quote["final_price"], expected, pack)
+                self.assertEqual(quote["discount_pct"], 5, pack)
+                self.assertEqual(quote["vip_pct"], 3, pack)
+                if double_floor != expected:
+                    self.assertNotEqual(quote["final_price"], double_floor, pack)
+                expected_prices[pack] = expected
+
+            html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+            js_prices = {pack: price for pack, price in small_packs}
+            js_prices[RP_PACK] = 220
+            js_prices["👑 Prime 1 Місяць - 45 грн"] = 45
+            js = "\n".join(
+                [
+                    f"let prices = {json.dumps(js_prices, ensure_ascii=False)};",
+                    "let _userVip = {active: true, discount_pct: 3};",
+                    _extract_js_function(html, "isVipPackName"),
+                    _extract_js_function(html, "vipDiscountForPack"),
+                    _extract_js_function(html, "discountedPrice"),
+                    _extract_js_function(html, "getPackDiscount"),
+                    _extract_js_function(html, "stackedPackDiscountPct"),
+                    _extract_js_function(html, "pricedPack"),
+                    _extract_js_function(html, "effectivePackDiscountPct"),
+                    r"""
+const stacked = [{type:'discount_small_2'}];
+const packs = [
+  ['30 UC - 19 грн', 25, 23],
+  ['60 UC - 40 грн', 45, 42],
+  ['120 UC - 78 грн', 90, 85],
+  ['180 UC - 111 грн', 135, 128],
+  ['325 UC - 195 грн', 220, 209],
+  ['660 UC - 389 грн', 440, 418],
+];
+for (const [pack, base, want] of packs) {
+  const shown = pricedPack(pack, stacked);
+  const pct = effectivePackDiscountPct(pack, stacked);
+  if (shown !== want) throw new Error(pack + ' stacked price ' + shown);
+  if (pct !== 5) throw new Error(pack + ' stacked badge ' + pct);
+}
+if (effectivePackDiscountPct('30 UC - 19 грн', []) !== 3) throw new Error('VIP-only badge');
+if (pricedPack('30 UC - 19 грн', []) !== 24) throw new Error('VIP-only price');
+if (effectivePackDiscountPct('👑 Royal Pass (RP) - 220 грн', []) !== 3) throw new Error('RP VIP badge');
+if (pricedPack('👑 Royal Pass (RP) - 220 грн', []) !== 213) throw new Error('RP VIP price');
+if (effectivePackDiscountPct('👑 Prime 1 Місяць - 45 грн', []) !== 3) throw new Error('Prime VIP badge');
+if (pricedPack('👑 Prime 1 Місяць - 45 грн', []) !== 43) throw new Error('Prime VIP price');
+process.stdout.write('ok');
+""",
+                ]
+            )
+            result = subprocess.run(["node", "-e", js], check=False, capture_output=True, text=True, timeout=8)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+            self.assertEqual(result.stdout.strip(), "ok")
+
+            order_pack, order_base = small_packs[3]
+            expected_order = expected_prices[order_pack]
+            status, order = self._user(
+                "/api/submit-order",
+                STACK_USER,
+                method="POST",
+                body={
+                    "user_id": STACK_USER,
+                    "username": "stackuser",
+                    "pack": order_pack,
+                    "player_id": "51238810",
+                    "player_nick": "StackUc",
+                    "amount": expected_order,
+                },
+            )
+            self.assertEqual(status, 200, order)
+            self.assertEqual(int(order.get("final_price") or 0), expected_order)
+            self.assertEqual(int(order.get("discount") or 0), 5)
+            self.assertEqual(int(order.get("vip_pct") or 0), 3)
+            self.assertNotEqual(expected_order, max(1, ((order_base * 97) // 100) * 98 // 100))
+        finally:
+            for pack, _price in small_packs:
+                self.main.db_exec("DELETE FROM price_overrides WHERE pack_name=?", (pack,))
+            self.main.db_exec("DELETE FROM user_bonuses WHERE user_id=?", (STACK_USER,))
+            self.plus.revoke_vip(STACK_USER)
+            self.main.invalidate_prices_cache()
+            self.main.invalidate_all_read_caches()
 
     def test_postgres_sql_adaptation_for_new_tables(self):
         sql = "INSERT OR IGNORE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)"
