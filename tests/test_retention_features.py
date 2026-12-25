@@ -347,7 +347,9 @@ class RetentionFeatureTests(unittest.TestCase):
         self.assertTrue(any(item["chat_id"] == ALERT_USER for item in self.sent), self.sent)
         markup = json.loads(channel_posts[0]["payload"].get("reply_markup") or "{}")
         url = markup["inline_keyboard"][0][0]["url"]
-        self.assertIn("startapp=", url)
+        self.assertTrue(url.startswith("https://t.me/"), url)
+        self.assertNotIn("example.test", url)
+        self.assertNotIn("60 UC", url)
 
         self.plus.stop_happy_hour()
         type(self).channel_fail = True
@@ -375,8 +377,13 @@ class RetentionFeatureTests(unittest.TestCase):
         cat = self.plus.resolve_startapp_param("pack_premium")
         self.assertEqual(cat.get("kind"), "tg")
         self.assertEqual(self.plus.startapp_slug_for_pack(UC_PACK), "pack_uc_60")
-        link = self.plus.miniapp_deeplink("pack_uc_60")
-        self.assertIn("startapp=pack_uc_60", link)
+        web = self.plus.miniapp_webapp_url("pack_uc_60")
+        self.assertTrue(web.startswith("https://example.test/app"), web)
+        self.assertIn("startapp=pack_uc_60", web)
+        channel = self.plus.telegram_startapp_link("pack_uc_60")
+        self.assertTrue(channel.startswith("https://t.me/"), channel)
+        self.assertIn("startapp=pack_uc_60", channel)
+        self.assertNotIn("example.test", channel)
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn("initDataUnsafe?.start_param", html)
         self.assertIn("startapp", html)
@@ -512,8 +519,9 @@ class RetentionFeatureTests(unittest.TestCase):
         self.assertEqual(status, 200, root)
         markup = json.loads(next(call for call in self.api_calls if call["method"] == "sendMessage")["payload"]["reply_markup"])
         url = markup["inline_keyboard"][0][0]["url"]
-        self.assertTrue(url)
+        self.assertTrue(url.startswith("https://t.me/"), url)
         self.assertNotIn("startapp=", url)
+        self.assertNotIn("example.test", url)
 
         self.api_calls.clear()
         status, shop = self._admin(
@@ -565,6 +573,126 @@ class RetentionFeatureTests(unittest.TestCase):
         self.assertIn("Без кнопки", html)
         self.assertIn("Конкретна категорія Магазину", html)
         self.assertIn("Конкретний розділ Сервісів", html)
+
+    def test_audit_deeplinks_reminders_and_referral_reject(self):
+        markup = self.plus.channel_buy_markup(pack=UC_PACK)
+        url = markup["inline_keyboard"][0][0]["url"]
+        self.assertTrue(url.startswith("https://t.me/"), url)
+        self.assertIn("startapp=pack_uc_60", url)
+        dm = self.plus.dm_miniapp_button("Відкрити", "pack_vip")
+        self.assertIn("web_app", dm)
+        self.assertTrue(dm["web_app"]["url"].startswith("https://example.test/app"), dm)
+        self.assertNotIn("t.me", dm["web_app"]["url"])
+
+        self._set_balance(REF_USER, 0)
+        status, payload = self._submit_uc(REF_USER, {"use_referral_balance": True, "referral_uah": 10})
+        self.assertEqual(status, 409, payload)
+        self.assertFalse(payload.get("ok"))
+        self.assertIn("Реферальний", payload.get("error", ""))
+
+        self.assertIsNone(self.plus._parse_float("nan"))
+        self.assertIsNone(self.growth._parse_float("inf"))
+        self.assertEqual(self.plus._parse_float("12.5"), 12.5)
+
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("_payBasePayable", html)
+        self.assertIn("setPayBasePayable", html)
+        self.assertIn("_startAppApplying", html)
+        self.assertIn("selectTgPremPack(mapped.pack_id)", html)
+        self.assertIn("1024", html)
+
+    def test_audit_caption_photo_and_banned_reminders(self):
+        long_caption = "А" * 1025
+        status, payload = self._admin(
+            "/api/admin/channel-post",
+            method="POST",
+            body={
+                "kind": "custom",
+                "text": long_caption,
+                "photo_url": "https://example.test/photo.jpg",
+                "button_mode": "none",
+            },
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertIn("1024", payload.get("error", ""))
+
+        status, bad_photo = self._admin(
+            "/api/admin/channel-post",
+            method="POST",
+            body={
+                "kind": "custom",
+                "text": "фото",
+                "photo_b64": "bm90LWFuLWltYWdl",
+                "button_mode": "none",
+            },
+        )
+        self.assertEqual(status, 400, bad_photo)
+
+        jpeg = (
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            + b"\x00" * 64
+            + b"\xff\xd9"
+        )
+        import base64
+        self.api_calls.clear()
+        status, ok_photo = self._admin(
+            "/api/admin/channel-post",
+            method="POST",
+            body={
+                "kind": "custom",
+                "text": "Пост з фото",
+                "photo_b64": base64.b64encode(jpeg).decode("ascii"),
+                "button_mode": "none",
+            },
+        )
+        self.assertEqual(status, 200, ok_photo)
+        self.assertTrue(any(call["method"] == "sendPhoto" for call in self.api_calls), self.api_calls)
+
+        expires = (datetime.now() + timedelta(days=2, hours=12)).strftime("%Y-%m-%d %H:%M:%S")
+        banned_vip = 882099
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO banned_users (user_id, reason, banned_at) VALUES (?,?,?)",
+            (banned_vip, "test", self.main.created_at_now()),
+        )
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)",
+            (banned_vip, 1, expires, self.main.created_at_now(), "test", "VIPBAN"),
+        )
+        self.sent.clear()
+        self.plus.send_vip_renewal_reminders()
+        self.assertFalse(any(item["chat_id"] == banned_vip for item in self.sent), self.sent)
+        row = self.main.db_query_one(
+            "SELECT user_id FROM vip_renewal_reminders WHERE user_id=?",
+            (banned_vip,),
+        )
+        self.assertFalse(row)
+
+        fail_user = 882098
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)",
+            (fail_user, 2, expires, self.main.created_at_now(), "test", "VIPFAIL"),
+        )
+        original = self.plus._ctx.get("telegram_sender")
+
+        def failing_sender(chat_id, text, markup):
+            if chat_id == fail_user:
+                return False, "failed", "timeout"
+            return original(chat_id, text, markup)
+
+        self.plus.configure(telegram_sender=failing_sender)
+        try:
+            self.plus.send_vip_renewal_reminders()
+            missed = self.main.db_query_one(
+                "SELECT user_id FROM vip_renewal_reminders WHERE user_id=?",
+                (fail_user,),
+            )
+            self.assertFalse(missed)
+        finally:
+            self.plus.configure(telegram_sender=original)
+
+        src = Path(self.main.__file__).read_text(encoding="utf-8")
+        self.assertIn("MAX_CHANNEL_POST_BYTES", src)
+        self.assertIn("refund_referral_for_order(order_id)", src.split('if path == "/api/submit-tg-order":')[1][:4000])
 
 
 if __name__ == "__main__":

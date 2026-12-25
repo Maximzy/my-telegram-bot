@@ -180,7 +180,10 @@ def _parse_float(value, default=None):
     try:
         if value is None or value == "":
             return default
-        return float(value)
+        parsed = float(value)
+        if parsed != parsed or parsed in (float("inf"), float("-inf")):
+            return default
+        return parsed
     except (TypeError, ValueError):
         return default
 
@@ -3628,6 +3631,15 @@ def quote_referral_checkout(user_id, payable_uah, use_balance=False, requested_u
         want = max(0.0, round(requested, 2))
     applied = round(min(want, balance, payable), 2)
     remaining = round(max(0.0, payable - applied), 2)
+    if applied <= 0:
+        return {
+            "ok": False,
+            "error": "Реферальний баланс недостатній або вже використано",
+            "balance_uah": balance,
+            "applied_uah": 0.0,
+            "payable_uah": payable,
+            "fully_covered": False,
+        }
     return {
         "ok": True,
         "balance_uah": balance,
@@ -3662,7 +3674,7 @@ def hold_referral_for_order(user_id, order_id, amount_uah):
             return {"ok": False, "error": "Реферальну оплату вже оброблено"}
         _ensure_referral_balance_row(uid)
         cur = _db_exec(
-            "UPDATE referral_balances SET balance_uah=balance_uah-?, updated_at=? WHERE user_id=? AND balance_uah>=?",
+            "UPDATE referral_balances SET balance_uah=ROUND(balance_uah-?, 2), updated_at=? WHERE user_id=? AND (ROUND(balance_uah, 2) + 0.009) >= ?",
             (amount, _now(), uid, amount),
         )
         if _cursor_rowcount(cur) <= 0:
@@ -3849,27 +3861,14 @@ def send_dormant_winback_reminders(now=None, cooldown_days=30, min_idle_days=14)
         except Exception:
             slug = ""
         markup = None
-        repeat_url = ""
-        shop_url = mini
         try:
             import shop_plus as _shop_plus
-            shop_url = _shop_plus.miniapp_deeplink("") or mini
+            buttons = [[_shop_plus.dm_miniapp_button("🔁 Повторити останнє замовлення", slug)]]
             if slug:
-                repeat_url = _shop_plus.miniapp_deeplink(slug)
-            else:
-                repeat_url = shop_url
-        except Exception:
-            if mini:
-                if slug:
-                    sep = "&" if "?" in mini else "?"
-                    repeat_url = f"{mini}{sep}startapp={slug}"
-                else:
-                    repeat_url = mini
-        if repeat_url:
-            buttons = [[{"text": "🔁 Повторити останнє замовлення", "web_app": {"url": repeat_url}}]]
-            if shop_url and slug:
-                buttons.append([{"text": "🌸 Відкрити магазин", "web_app": {"url": shop_url}}])
+                buttons.append([_shop_plus.dm_miniapp_button("🌸 Відкрити магазин", "")])
             markup = {"inline_keyboard": buttons}
+        except Exception:
+            markup = None
         text = (
             "Привіт! Давно не бачились у Nezuko UC Shop 🌸\n\n"
             "Якщо знову потрібні UC, Prime чи Telegram Premium — магазин відкритий, видача як завжди швидка.\n"

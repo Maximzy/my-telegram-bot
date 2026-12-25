@@ -913,6 +913,8 @@ _rl_admin_lockout: dict = {}
 MAX_POST_BYTES = 512 * 1024
 MAX_RECEIPT_POST_BYTES = 3 * 1024 * 1024
 MAX_RECEIPT_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_CHANNEL_POST_BYTES = 8 * 1024 * 1024
+MAX_CHANNEL_PHOTO_BYTES = 6 * 1024 * 1024
 RECEIPT_URL_MAX = 500
 _MONOBANK_ALIASES = {
     "monobank", "mono", "mono bank", "monobank ua",
@@ -1718,8 +1720,12 @@ def _checkout_wants_referral(data):
 def _apply_referral_checkout(user_id, order_id, payable, data):
     use, requested = _checkout_wants_referral(data)
     quote = growth_features.quote_referral_checkout(user_id, payable, use_balance=use, requested_uah=requested)
+    if use and not quote.get("ok"):
+        return None, quote.get("error") or "Реферальний баланс недостатній або вже використано"
     applied = float(quote.get("applied_uah") or 0)
     remaining = float(quote.get("payable_uah") or payable or 0)
+    if use and applied <= 0:
+        return None, "Реферальний баланс недостатній або вже використано"
     if applied > 0:
         hold = growth_features.hold_referral_for_order(user_id, order_id, applied)
         if not hold.get("ok"):
@@ -3196,7 +3202,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
         if length < 0:
             _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
-        max_bytes = MAX_RECEIPT_POST_BYTES if path == "/api/upload-receipt" else MAX_POST_BYTES
+        if path == "/api/upload-receipt":
+            max_bytes = MAX_RECEIPT_POST_BYTES
+        elif path == "/api/admin/channel-post":
+            max_bytes = MAX_CHANNEL_POST_BYTES
+        else:
+            max_bytes = MAX_POST_BYTES
         if length > max_bytes:
             _json_response(self, {"ok": False, "error": "Request too large"}, 413); return
         body = self.rfile.read(min(length, max_bytes))
@@ -3449,10 +3460,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     growth_features.refund_referral_for_order(order_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
             tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
-            db_exec(
-                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
-            )
+            try:
+                db_exec(
+                    "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
+                )
+            except Exception:
+                growth_features.refund_referral_for_order(order_id)
+                raise
             try:
                 user_label_str = f"@{username}" if username else str(user_id)
                 bank_line_tg = f"\n🏦 Банк: {tg_payment_bank}" if tg_payment_bank else ""
@@ -4674,6 +4689,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         photo_bytes = base64.b64decode(blob)
                     except Exception:
                         _json_response(self, {"ok": False, "error": "Невірний формат фото"}, 400); return
+                    if not photo_bytes:
+                        _json_response(self, {"ok": False, "error": "Порожній файл фото"}, 400); return
+                    if len(photo_bytes) > MAX_CHANNEL_PHOTO_BYTES:
+                        _json_response(self, {"ok": False, "error": "Фото завелике. Максимум 6 МБ"}, 400); return
+                    if not _detect_image_mime(photo_bytes):
+                        _json_response(self, {"ok": False, "error": "Можна додати лише зображення (JPG, PNG, WEBP або GIF)"}, 400); return
                 result = shop_plus.publish_custom_channel_post(
                     (data or {}).get("text") or (data or {}).get("message") or "",
                     button_mode=(data or {}).get("button_mode") or (data or {}).get("button") or "none",
@@ -7759,6 +7780,7 @@ def _configure_growth_features():
         get_effective_price=get_effective_price,
         invalidate_prices_cache=invalidate_prices_cache,
         invalidate_read_caches=invalidate_all_read_caches,
+        is_banned=is_banned,
         shop_tag=SHOP_TAG,
         growth_settings=growth_features.growth_public_settings,
         notify_price_drops_now=notify_price_drops_now,

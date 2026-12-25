@@ -3203,6 +3203,7 @@ function goToPaymentDirect() {
   const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
   const clan = clanAdjustedTotal(allPacks.length, subtotal);
   const totalPrice = clan.total;
+  setPayBasePayable(totalPrice);
   if (mixExtra.length > 0) {
     const ucLabels = allPacks.map(p => {
       const m = p.match(/(\d+)\s*UC/);
@@ -3735,7 +3736,7 @@ function goToTgPay() {
   }
   document.getElementById('tgPayPackName').textContent = packName;
   document.getElementById('tgPayTag').textContent = tgTag;
-  _tgPayBaseAmount = amount;
+  setTgPayBasePayable(amount);
   document.getElementById('tgPayAmt').textContent = amount + ' грн';
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
@@ -5384,23 +5385,30 @@ let _growthSettings = null;
 let _payReferralBalance = 0;
 let _tgPayReferralBalance = 0;
 let _tgPayBaseAmount = 0;
+let _payBasePayable = 0;
+let _tgPayBasePayable = 0;
 let _startAppApplied = false;
+let _startAppApplying = false;
+
+function setPayBasePayable(amount) {
+  _payBasePayable = Math.max(0, Number(amount) || 0);
+}
+
+function setTgPayBasePayable(amount) {
+  _tgPayBasePayable = Math.max(0, Number(amount) || 0);
+  _tgPayBaseAmount = _tgPayBasePayable;
+}
 
 function paySubmitLabel(kind) {
   return checkoutFullyCoveredByReferral(kind) ? '✅ Оформити за реферальний баланс' : '✅ Я оплатив';
 }
 
 function checkoutPayableBeforeReferral(kind) {
-  if (kind === 'tg') return Number(_tgPayBaseAmount || 0);
+  if (kind === 'tg') return Number(_tgPayBasePayable || _tgPayBaseAmount || 0);
+  if (_payBasePayable > 0) return Number(_payBasePayable);
   if (mixFinalPack) return Number(mixFinalAmount || 0);
   if (isVipPackName(curPack)) return Number(prices[curPack] || 0);
-  const amount = pricedPack(curPack, userBonuses);
-  if (document.getElementById('payUsePoints')?.checked && _payPointsSpend) {
-    return Math.max(0, amount); // points already reflected in payAmt when possible
-  }
-  const shown = String(document.getElementById('payAmt')?.textContent || '').replace(',', '.');
-  const parsed = parseFloat(shown.replace(/[^\d.]/g, ''));
-  return Number.isFinite(parsed) ? parsed : amount;
+  return Math.max(0, Number(pricedPack(curPack, userBonuses) || 0));
 }
 
 function referralCheckoutPayload(kind) {
@@ -5443,7 +5451,7 @@ function applyReferralPayUi(kind) {
     applied = Math.round(applied * 100) / 100;
   }
   const remaining = Math.round(Math.max(0, payable - applied) * 100) / 100;
-  if (amtEl && payable > 0) amtEl.textContent = remaining + ' грн';
+  if (amtEl) amtEl.textContent = remaining + ' грн';
   if (hint) {
     hint.textContent = applied > 0
       ? `Спишемо ${applied.toFixed(2)} грн з реферального балансу. До сплати карткою: ${remaining.toFixed(2)} грн.`
@@ -5599,15 +5607,20 @@ function resolveStartAppLocal(raw) {
 }
 
 async function applyStartAppDeepLink() {
-  if (_startAppApplied) return;
+  if (_startAppApplied || _startAppApplying) return;
   const raw = readStartAppParam();
   if (!raw) return;
+  _startAppApplying = true;
   if (!Object.keys(prices || {}).length) {
     try { await refreshPrices(true); } catch (e) {}
   }
   const mapped = resolveStartAppLocal(raw);
-  if (!mapped) return;
+  if (!mapped) {
+    _startAppApplying = false;
+    return;
+  }
   _startAppApplied = true;
+  _startAppApplying = false;
   if (mapped.kind === 'root') {
     activateMiniTab('shop');
     return;
@@ -5632,6 +5645,7 @@ async function applyStartAppDeepLink() {
       const found = (tgPremiumPacks || []).find(p => p.id === mapped.pack_id);
       if (found) {
         curTgPack = found;
+        selectTgPremPack(mapped.pack_id);
       }
     }
     return;
@@ -5731,6 +5745,7 @@ async function refreshPayPoints() {
   })();
   if (!chk || !chk.checked) {
     _payPointsSpend = 0;
+    setPayBasePayable(amount);
     if (payAmt) payAmt.textContent = amount + ' грн';
     applyReferralPayUi('pay');
     return;
@@ -5738,6 +5753,7 @@ async function refreshPayPoints() {
   if (isVipPackName(curPack)) {
     chk.checked = false;
     _payPointsSpend = 0;
+    setPayBasePayable(amount);
     if (payAmt) payAmt.textContent = amount + ' грн';
     applyReferralPayUi('pay');
     return;
@@ -5746,6 +5762,7 @@ async function refreshPayPoints() {
   const quote = await api('/api/points-quote', 'POST', { user_id: uid, amount, points_to_spend: ptsR.points || 0 });
   _payPointsSpend = quote.points_used || 0;
   const payable = quote.final_price || amount;
+  setPayBasePayable(payable);
   if (payAmt && quote.ok !== false) payAmt.textContent = payable + ' грн';
   const hint = document.getElementById('payPointsHint');
   if (hint && quote.ok !== false) {
@@ -7194,6 +7211,7 @@ async function buyVipPack(pack) {
   if (payPackName) payPackName.textContent = stripPackPrice(pack);
   if (payAmt) payAmt.textContent = base + ' грн';
   if (payDisc) payDisc.textContent = '';
+  setPayBasePayable(base);
   if (payPid) payPid.textContent = pid;
   if (payNick) payNick.textContent = nick;
   setVipPayExtrasVisible(false);
@@ -7266,6 +7284,18 @@ async function publishChannelComposerPost() {
   if (!text) {
     toast('Текст поста порожній', 'error');
     if (statusEl) statusEl.textContent = 'Текст поста порожній';
+    return;
+  }
+  const photoUrlPreview = (document.getElementById('chPostPhotoUrl')?.value || '').trim();
+  const photoFilePreview = (document.getElementById('chPostPhotoFile')?.files || [])[0] || null;
+  if ((photoUrlPreview || photoFilePreview) && text.length > 1024) {
+    toast('Підпис до фото не може перевищувати 1024 символи', 'error');
+    if (statusEl) statusEl.textContent = 'Підпис до фото не може перевищувати 1024 символи';
+    return;
+  }
+  if (!photoUrlPreview && !photoFilePreview && text.length > 3500) {
+    toast('Текст поста задовгий', 'error');
+    if (statusEl) statusEl.textContent = 'Текст поста задовгий';
     return;
   }
   const mode = document.getElementById('chPostBtnMode')?.value || 'none';

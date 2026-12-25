@@ -124,7 +124,10 @@ def _parse_float(value, default=None):
     try:
         if value is None or value == "":
             return default
-        return float(value)
+        parsed = float(value)
+        if parsed != parsed or parsed in (float("inf"), float("-inf")):
+            return default
+        return parsed
     except (TypeError, ValueError):
         return default
 
@@ -666,8 +669,7 @@ def resolve_startapp_param(raw):
     return {"ok": False, "kind": "", "slug": slug}
 
 
-def miniapp_deeplink(start_param=""):
-    param = str(start_param or "").strip()
+def _configured_miniapp_url():
     getter = _ctx.get("get_miniapp_url")
     mini = ""
     if getter:
@@ -675,22 +677,68 @@ def miniapp_deeplink(start_param=""):
             mini = getter() or ""
         except Exception:
             mini = ""
-    if mini:
-        if not param:
-            return mini
-        sep = "&" if "?" in mini else "?"
-        return f"{mini}{sep}startapp={urllib.parse.quote(param)}"
+    return str(mini or "").strip()
+
+
+def telegram_startapp_link(start_param=""):
+    """Channel/url buttons must open the Mini App inside Telegram, not a bare web URL."""
+    param = str(start_param or "").strip()
     bot = bot_username()
     if param:
         return f"https://t.me/{bot}?startapp={urllib.parse.quote(param)}"
-    return shop_bot_link()
+    return f"https://t.me/{bot}"
+
+
+def miniapp_webapp_url(start_param=""):
+    """HTTPS Mini App URL for private web_app buttons. Never returns a t.me link."""
+    mini = _configured_miniapp_url()
+    if not mini.lower().startswith("https://"):
+        return ""
+    param = str(start_param or "").strip()
+    if not param:
+        return mini
+    sep = "&" if "?" in mini else "?"
+    return f"{mini}{sep}startapp={urllib.parse.quote(param)}"
+
+
+def miniapp_deeplink(start_param=""):
+    """Backward-compatible helper: prefer HTTPS Mini App URL, else Telegram startapp link."""
+    web = miniapp_webapp_url(start_param)
+    if web:
+        return web
+    return telegram_startapp_link(start_param)
+
+
+def dm_miniapp_button(text, start_param=""):
+    web = miniapp_webapp_url(start_param)
+    if web:
+        return {"text": text, "web_app": {"url": web}}
+    return {"text": text, "url": telegram_startapp_link(start_param)}
+
+
+def dm_miniapp_markup(text, start_param=""):
+    return {"inline_keyboard": [[dm_miniapp_button(text, start_param)]]}
 
 
 def channel_buy_markup(pack=None, button_text=None, start_param=None):
     slug = str(start_param or "").strip() or (startapp_slug_for_pack(pack) if pack else "")
-    url = miniapp_deeplink(slug) if slug else miniapp_deeplink("")
+    url = telegram_startapp_link(slug)
     label = button_text or ("🛒 Відкрити пак" if slug else "🛒 Купити UC")
     return {"inline_keyboard": [[{"text": label, "url": url}]]}
+
+
+def _is_banned_user(uid):
+    fn = _ctx.get("is_banned")
+    if fn:
+        try:
+            return bool(fn(uid))
+        except Exception:
+            pass
+    try:
+        row = _db_query_one("SELECT user_id FROM banned_users WHERE user_id=?", (uid,))
+        return bool(row)
+    except Exception:
+        return False
 
 
 def _channel_admin_error(desc):
@@ -757,7 +805,7 @@ def resolve_channel_button(button_mode, target="", button_text=""):
             "mode": "miniapp",
             "start_param": "",
             "button_text": label,
-            "markup": {"inline_keyboard": [[{"text": label, "url": miniapp_deeplink("")}]]},
+            "markup": {"inline_keyboard": [[{"text": label, "url": telegram_startapp_link("")}]]},
         }
     resolved = resolve_startapp_param(target)
     if mode in ("shop", "category", "pack"):
@@ -791,12 +839,15 @@ def publish_custom_channel_post(text, button_mode="none", target="", button_text
     body = str(text or "").strip()
     if not body:
         return {"ok": False, "error": "Текст поста порожній"}
-    if len(body) > 3500:
+    photo_url = str(photo_url or "").strip()
+    has_photo = bool(photo_bytes or photo_url)
+    if has_photo and len(body) > 1024:
+        return {"ok": False, "error": "Підпис до фото не може перевищувати 1024 символи"}
+    if not has_photo and len(body) > 3500:
         return {"ok": False, "error": "Текст поста задовгий"}
     button = resolve_channel_button(button_mode, target, button_text)
     if not button.get("ok"):
         return button
-    photo_url = str(photo_url or "").strip()
     if photo_url and not re.match(r"^https?://", photo_url, re.I):
         return {"ok": False, "error": "Посилання на фото має починатися з http:// або https://"}
     channel = shop_channel_id()
@@ -2008,10 +2059,7 @@ def send_prime_renewal_reminders(now=None):
             mini = getter() or ""
         except Exception:
             mini = ""
-    markup = None
-    prime_url = miniapp_deeplink("pack_prime") if mini else ""
-    if prime_url:
-        markup = {"inline_keyboard": [[{"text": "👑 Продовжити Prime", "url": prime_url}]]}
+    markup = dm_miniapp_markup("👑 Продовжити Prime", "pack_prime")
     for order_id, chat_id, pack, completed_at, created_at in rows or []:
         months = _prime_duration_months(pack)
         remind_after = PRIME_REMINDER_DAYS.get(months)
@@ -2075,14 +2123,13 @@ def send_vip_renewal_reminders(now=None):
             mini = getter() or ""
         except Exception:
             mini = ""
-    markup = None
-    vip_url = miniapp_deeplink("pack_vip") if mini else ""
-    if vip_url:
-        markup = {"inline_keyboard": [[{"text": "👑 Продовжити VIP", "url": vip_url}]]}
+    markup = dm_miniapp_markup("👑 Продовжити VIP", "pack_vip")
     for user_id, tier, expires_at in rows or []:
         uid = _parse_int(user_id, 0) or 0
         exp_dt = _parse_dt(expires_at)
         if uid <= 0 or not exp_dt:
+            continue
+        if _is_banned_user(uid):
             continue
         remaining_days = (exp_dt - now).total_seconds() / 86400.0
         if remaining_days < 2 or remaining_days > 3:
@@ -2103,7 +2150,10 @@ def send_vip_renewal_reminders(now=None):
             f"Твій {name} закінчується через 2–3 дні.\n"
             "Продовж доступ в 1 клік і збережи знижки та пріоритетну видачу 🌸"
         )
-        _send_markup(uid, text, markup)
+        delivered = _send_markup(uid, text, markup)
+        if not delivered:
+            time.sleep(0.05)
+            continue
         try:
             _db_exec(
                 "INSERT OR IGNORE INTO vip_renewal_reminders (user_id, expires_at, sent_at) VALUES (?,?,?)",
@@ -2112,6 +2162,7 @@ def send_vip_renewal_reminders(now=None):
         except Exception:
             pass
         sent += 1
+        time.sleep(0.05)
     return {"ok": True, "sent": sent}
 
 
@@ -2143,6 +2194,8 @@ def send_premium_renewal_reminders(now=None):
         done_dt = _parse_dt(stamp)
         if uid <= 0 or not done_dt:
             continue
+        if _is_banned_user(uid):
+            continue
         age_days = (now - done_dt).total_seconds() / 86400.0
         remaining = term_days - age_days
         if remaining < 2 or remaining > 3:
@@ -2157,15 +2210,15 @@ def send_premium_renewal_reminders(now=None):
         except Exception:
             continue
         slug = startapp_slug_for_pack(pack) or "pack_premium"
-        markup = None
-        prem_url = miniapp_deeplink(slug) if mini else ""
-        if prem_url:
-            markup = {"inline_keyboard": [[{"text": "💎 Продовжити Premium", "url": prem_url}]]}
+        markup = dm_miniapp_markup("💎 Продовжити Premium", slug)
         text = (
             f"Твій Telegram Premium на {months} міс. закінчується через 2–3 дні.\n"
             "Продовжити підписку в 1 клік у магазині Nezuko 🌸"
         )
-        _send_markup(uid, text, markup)
+        delivered = _send_markup(uid, text, markup)
+        if not delivered:
+            time.sleep(0.05)
+            continue
         try:
             _db_exec(
                 "INSERT OR IGNORE INTO premium_renewal_reminders (order_id, user_id, months, sent_at) VALUES (?,?,?,?)",
@@ -2174,6 +2227,7 @@ def send_premium_renewal_reminders(now=None):
         except Exception:
             pass
         sent += 1
+        time.sleep(0.05)
     return {"ok": True, "sent": sent}
 
 
@@ -2196,26 +2250,34 @@ def announce_happy_hour(happy=None):
             "happy_hour",
             started,
             text,
-            pack="60 UC - 40 грн",
+            pack=None,
             button_text="🔥 Відкрити магазин",
         )
     except Exception as exc:
         logging.warning(f"happy hour channel announce failed: {exc}")
         channel_result = {"ok": False, "error": str(exc)}
-    subscribers = {"ok": False, "sent": 0}
-    notify = _ctx.get("notify_happy_hour_subscribers")
-    if notify:
-        try:
-            subscribers = notify(pct, ends) or subscribers
-        except Exception as exc:
-            logging.warning(f"happy hour subscriber notify failed: {exc}")
-            subscribers = {"ok": False, "error": str(exc), "sent": 0}
-    drops = _ctx.get("notify_price_drops_now")
-    if drops:
-        try:
-            drops()
-        except Exception as exc:
-            logging.warning(f"happy hour price-drop notify failed: {exc}")
+
+    def _notify_followers():
+        notify = _ctx.get("notify_happy_hour_subscribers")
+        if notify:
+            try:
+                notify(pct, ends)
+            except Exception as exc:
+                logging.warning(f"happy hour subscriber notify failed: {exc}")
+        drops = _ctx.get("notify_price_drops_now")
+        if drops:
+            try:
+                drops()
+            except Exception as exc:
+                logging.warning(f"happy hour price-drop notify failed: {exc}")
+
+    subscribers = {"ok": True, "queued": True}
+    sync = str(os.environ.get("DISABLE_BOT") or "") == "1" or bool(_ctx.get("happy_hour_announce_sync"))
+    if sync:
+        _notify_followers()
+        subscribers = {"ok": True, "queued": False}
+    else:
+        threading.Thread(target=_notify_followers, daemon=True, name="happy-hour-announce").start()
     return {
         "ok": True,
         "channel": channel_result,
@@ -2290,15 +2352,27 @@ def _send_plain(chat_id, text):
 def _send_markup(chat_id, text, markup):
     sender = _ctx.get("telegram_sender")
     if sender:
-        sender(chat_id, text, markup)
-        return
+        try:
+            result = sender(chat_id, text, markup)
+        except Exception:
+            return False
+        if isinstance(result, tuple):
+            return bool(result[0])
+        return result is not False
     fn = _ctx.get("send_tg_message")
     if fn:
         try:
-            fn(chat_id, text, reply_markup=markup)
-            return
+            result = fn(chat_id, text, reply_markup=markup)
+            return result is not False
         except TypeError:
-            fn(chat_id, text)
+            try:
+                fn(chat_id, text)
+                return True
+            except Exception:
+                return False
+        except Exception:
+            return False
+    return False
 
 
 def _worker_loop():
