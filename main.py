@@ -357,13 +357,20 @@ def order_amount_or_current_price(amount, pack):
     except Exception:
         return 0
 
+DISCONTINUED_TG_GIFT_ERROR = "Старі подарки Telegram більше не продаються"
+
+
+def is_discontinued_tg_gift(pack) -> bool:
+    return str(pack or "").strip() in TG_GIFTS
+
+
 def resolve_tg_order_price(pack: str):
-    """Authoritative Telegram Stars / Premium / Gifts price from live settings."""
+    """Authoritative Telegram Stars / Premium price from live settings."""
     pack = str(pack or "").strip()
     if not pack:
         return {"ok": False, "error": "Відсутні дані"}
-    if pack in TG_GIFTS:
-        return {"ok": True, "amount": int(get_effective_price(pack)), "kind": "gift", "pack": pack}
+    if is_discontinued_tg_gift(pack):
+        return {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR}
     for prem in get_premium_packs():
         if pack == prem["label"] or pack == prem["id"]:
             return {"ok": True, "amount": int(prem["price"]), "kind": "premium", "pack": prem["label"]}
@@ -731,12 +738,14 @@ RISE_PACKS = {
 RP_PACKS = dict(shop_plus.RP_PACKS)
 BONUS_PASS_PACKS = dict(shop_plus.BONUS_PASS_PACKS)
 VIP_PACKS = dict(shop_plus.VIP_PACKS)
+# Historical names only: old Telegram gifts are no longer sold, but completed/canceled
+# orders in the DB may still reference these pack names.
 TG_GIFTS = {
     "🐣 Пасхальний": 50, "🎉 1 Квітня": 50, "🍀 Патрика": 50, "🌸 8 Березня": 50,
     "❤️ Валентина": 50, "💝 Серце Валентина": 50, "🧸 Новорічний": 50, "🎄 Ялинка Новорічна": 50,
 }
 GIFT_PACKS = TG_GIFTS
-ALL_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **RP_PACKS, **BONUS_PASS_PACKS, **VIP_PACKS, **TG_GIFTS}
+ALL_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **RP_PACKS, **BONUS_PASS_PACKS, **VIP_PACKS}
 PUBG_PACKS = {**PACKS, **PRIME_PACKS, **PRIME_PLUS_PACKS, **RISE_PACKS, **RP_PACKS, **BONUS_PASS_PACKS}
 SMALL_UC = set(list(PACKS.keys())[:6])
 MEDIUM_UC = set(list(PACKS.keys())[6:9])
@@ -881,7 +890,7 @@ def get_main_kb(uid):
     return kb
 
 SHOP_KB = ReplyKeyboardMarkup(
-    [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🎁 Старі подарки Telegram"], ["🔙 Назад"]],
+    [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🔙 Назад"]],
     resize_keyboard=True
 )
 ADMIN_KB = [
@@ -2834,7 +2843,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if cached_cart is not None:
                 _json_response(self, cached_cart); return
             rows = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (user_id,))
-            items = [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in rows]
+            items = [
+                {"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]}
+                for r in rows
+                if r[1] in ALL_PACKS
+            ]
             progress = growth_features.cart_progress_for_user(user_id)
             clan = shop_plus.clan_discount_quote(len(items), progress.get("cart_total") or 0)
             payload = {"ok": True, "items": items, "progress": progress, "clan": clan}
@@ -3191,6 +3204,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 player_nick = player_nick or "VIP"
             if not pack or not player_id:
                 _json_response(self, {"ok": False, "error": "Відсутні дані"}); return
+            if is_discontinued_tg_gift(pack):
+                _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR}, 400); return
             if not shop_plus.is_vip_pack(pack) and not _valid_player_id(player_id):
                 _ip_violation(ip, path, f"invalid player_id={player_id[:32]}")
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
@@ -3352,8 +3367,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             pack = str(data.get("pack", ""))
             if not user_id or not pack:
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
-            if pack not in ALL_PACKS:
-                _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
+            if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
+                _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR if is_discontinued_tg_gift(pack) else "Пак не знайдено"}); return
             cart_count = db_query_one("SELECT COUNT(*) FROM cart WHERE user_id=?", (user_id,))
             if cart_count and cart_count[0] >= 20:
                 _json_response(self, {"ok": False, "error": "Кошик переповнений (макс. 20 позицій)"}); return
@@ -3377,7 +3392,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             skipped = 0
             for pack in packs:
                 pack = str(pack or "")
-                if pack not in ALL_PACKS:
+                if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
                     skipped += 1
                     continue
                 cart_count = db_query_one("SELECT COUNT(*) FROM cart WHERE user_id=?", (user_id,))
@@ -3958,8 +3973,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             pack_name = str(data.get("pack_name", ""))
             price = int(data.get("price", 0))
-            if pack_name not in ALL_PACKS:
-                _json_response(self, {"ok": False, "error": "Пак не знайдено"}); return
+            if is_discontinued_tg_gift(pack_name) or pack_name not in ALL_PACKS:
+                _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR if is_discontinued_tg_gift(pack_name) else "Пак не знайдено"}); return
             if price < 1:
                 _json_response(self, {"ok": False, "error": "Невірна ціна"}); return
             db_exec("INSERT OR REPLACE INTO price_overrides (pack_name, price, updated_at) VALUES (?,?,?)",
@@ -5052,6 +5067,7 @@ def get_pack_price(pack):
     if auto_price:
         return auto_price
     if pack in ALL_PACKS: return ALL_PACKS[pack]
+    if pack in TG_GIFTS: return TG_GIFTS[pack]
     m = re.search(r"(\d+)\s*грн", pack)
     return int(m.group(1)) if m else 0
 
@@ -6179,8 +6195,10 @@ async def setprice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"Використання: /setprice <назва_паку> <ціна>\n\nПаки:\n{packs_list}\n..."); return
     price_str = context.args[-1]
     pack_name = " ".join(context.args[:-1])
-    if pack_name not in ALL_PACKS:
-        await update.message.reply_text(f"❌ Пак '{pack_name}' не знайдено."); return
+    if is_discontinued_tg_gift(pack_name) or pack_name not in ALL_PACKS:
+        await update.message.reply_text(
+            f"❌ {DISCONTINUED_TG_GIFT_ERROR}." if is_discontinued_tg_gift(pack_name) else f"❌ Пак '{pack_name}' не знайдено."
+        ); return
     try:
         price = int(price_str)
         if price < 1: raise ValueError
@@ -6660,12 +6678,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown"
         ); return
 
-    if text == "🎁 Старі подарки Telegram":
-        gift_price = get_effective_price(list(TG_GIFTS.keys())[0])
-        msg = f"🎁 *Старі подарки Telegram*\n\n_Ці подарки більше не продаються в Telegram — колекційні!\nЦіна кожного: {gift_price} грн_\n\nОбери подарунок:"
-        kb = [[g] for g in TG_GIFTS.keys()]
-        kb.append(["🔙 Назад"])
-        await update.message.reply_text(msg, reply_markup=ReplyKeyboardMarkup(kb, resize_keyboard=True), parse_mode="Markdown")
+    if text == "🎁 Старі подарки Telegram" or is_discontinued_tg_gift(text):
+        await update.message.reply_text(
+            f"❌ {DISCONTINUED_TG_GIFT_ERROR}.",
+            reply_markup=SHOP_KB,
+        )
         return
 
     if text == "💖 Підтримати бота":

@@ -20,8 +20,6 @@ SHOP_SCREEN_IDS = (
     "shopDone",
     "shopTg",
     "shopTgPay",
-    "shopGifts",
-    "shopGiftPay",
 )
 
 
@@ -113,7 +111,7 @@ class ShopTabRecoveryTests(unittest.TestCase):
         helper = _extract_js_function(html, "ensureShopScreenVisible")
         activate = _extract_js_function(html, "activateMiniTab")
         back = _extract_js_function(html, "backFromPay")
-        ids_decl = "const SHOP_SCREEN_IDS = ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay','shopGifts','shopGiftPay'];"
+        ids_decl = "const SHOP_SCREEN_IDS = ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay'];"
         self.assertIn(ids_decl, html)
 
         js = f"""
