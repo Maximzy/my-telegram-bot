@@ -765,6 +765,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           </label>
           <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
+        <div id="payReferralBox" style="display:none;margin-top:10px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+            <input type="checkbox" id="payUseReferral" onchange="refreshPayReferral()"> <span>Сплатити реферальним балансом</span>
+          </label>
+          <div id="payReferralAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+          <input type="number" id="payReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" oninput="refreshPayReferral()" style="margin-top:8px;display:none">
+          <div id="payReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+        </div>
         <div class="divider"></div>
         <label id="payGiftRow" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
           <input type="checkbox" id="payGiftToggle" onchange="toggleGiftMode()"> <span>🎁 Це подарунок другу</span>
@@ -860,6 +868,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:12px;color:var(--muted)">Telegram тег: <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="tgPayAmt"></div>
+        <div id="tgPayReferralBox" style="display:none;margin-top:10px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+            <input type="checkbox" id="tgPayUseReferral" onchange="refreshTgPayReferral()"> <span>Сплатити реферальним балансом</span>
+          </label>
+          <div id="tgPayReferralAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+          <input type="number" id="tgPayReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" oninput="refreshTgPayReferral()" style="margin-top:8px;display:none">
+          <div id="tgPayReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+        </div>
       </div>
       <div class="card">
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
@@ -1568,7 +1584,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
       <!-- Broadcast -->
       <div class="atab" id="atab-abroadcast" style="display:none">
-        <div class="section-title">📢 Розсилка всім користувачам</div>
+        <div class="section-title">📢 Розсилка користувачам</div>
         <textarea id="bcastMsg" rows="4" placeholder="Текст повідомлення..." style="resize:none"></textarea>
         <button class="btn mt-8" onclick="doBroadcast()">📢 Надіслати всім</button>
 
@@ -1580,12 +1596,73 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;margin:8px 0;line-height:1.4">
           <input type="checkbox" id="pushShopBtn" checked> <span>Додати кнопку «🌸 Відкрити магазин UC»</span>
         </label>
+        <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Сегмент аудиторії</label>
+        <select id="pushSegment" onchange="refreshPushAudience()" style="width:100%;margin-bottom:8px">
+          <option value="all">Усі користувачі</option>
+          <option value="prime_premium">Покупці Prime / Telegram Premium</option>
+          <option value="dormant">Сплячі покупці (14+ днів без замовлень)</option>
+          <option value="cart">Користувачі з товарами в кошику</option>
+          <option value="price_alerts">Підписники зниження цін / Royal Pass</option>
+          <option value="utm">За джерелом трафіку (UTM)</option>
+        </select>
+        <select id="pushUtmSource" onchange="refreshPushAudience()" style="width:100%;margin-bottom:8px;display:none"></select>
         <div id="pushAudience" style="font-size:13px;margin-bottom:8px">Аудиторія: <b id="pushAudienceCount">—</b> унікальних користувачів</div>
         <div id="pushStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
         <button class="btn-ghost btn" onclick="sendPushTest()">Надіслати тест собі</button>
-        <button class="btn mt-8" onclick="sendPushAll()">Розіслати всім</button>
+        <button class="btn mt-8" onclick="sendPushAll()">Розіслати обраному сегменту</button>
         <div class="section-title">Останні пуші</div>
         <div id="pushHistory"><div class="empty">Поки немає історії</div></div>
+
+        <div class="divider"></div>
+        <div class="section-title">📣 Пост у канал магазину</div>
+        <div class="card" id="channelComposerCard" style="margin-bottom:0">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Опублікувати текст від імені бота в канал. Кнопка може відкрити Mini App, категорію магазину або розділ сервісів.</div>
+          <label style="font-size:12px;color:var(--muted)">Текст поста</label>
+          <textarea id="chPostText" rows="5" placeholder="Текст для каналу..." style="resize:vertical"></textarea>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-top:8px">Фото (необов'язково)</label>
+          <input type="file" id="chPostPhotoFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*">
+          <input type="url" id="chPostPhotoUrl" placeholder="Або посилання на фото https://..." inputmode="url" autocomplete="off" style="margin-top:8px">
+          <label style="font-size:12px;color:var(--muted);display:block;margin-top:8px">Кнопка під постом</label>
+          <select id="chPostBtnMode" onchange="syncChannelComposerTargets()" style="width:100%">
+            <option value="none">Без кнопки</option>
+            <option value="miniapp">Відкрити Mini App</option>
+            <option value="shop">Конкретна категорія Магазину</option>
+            <option value="service">Конкретний розділ Сервісів</option>
+          </select>
+          <select id="chPostShopTarget" onchange="syncChannelComposerButtonText()" style="width:100%;margin-top:8px;display:none">
+            <option value="pack_uc">PUBG UC</option>
+            <option value="pack_uc_60">60 UC</option>
+            <option value="pack_uc_325">325 UC</option>
+            <option value="pack_uc_660">660 UC</option>
+            <option value="pack_prime">Prime</option>
+            <option value="pack_primeplus">Prime Plus</option>
+            <option value="pack_rp">Royal Pass</option>
+            <option value="pack_rpplus">Royal Pass Plus</option>
+            <option value="pack_bonuspass">Бонус Пасс</option>
+            <option value="pack_rise">Набори Підйом</option>
+            <option value="pack_vip">VIP</option>
+            <option value="pack_stars">Telegram Зірки</option>
+            <option value="pack_premium">Telegram Premium</option>
+            <option value="pack_prem_3m">Premium 3 міс</option>
+            <option value="pack_prem_6m">Premium 6 міс</option>
+            <option value="pack_prem_12m">Premium 12 міс</option>
+          </select>
+          <select id="chPostSvcTarget" onchange="syncChannelComposerButtonText()" style="width:100%;margin-top:8px;display:none">
+            <option value="svc_wheel">Колесо</option>
+            <option value="svc_checkin">Квести / Чек-ін</option>
+            <option value="svc_bonus">Промокоди</option>
+            <option value="svc_referral">Реферали</option>
+            <option value="svc_points">Магазин балів</option>
+            <option value="svc_top">Лідерборд</option>
+            <option value="svc_calc">Калькулятор</option>
+            <option value="svc_reviews">Відгуки</option>
+            <option value="svc_support">Підтримка</option>
+            <option value="svc_help">Допомога</option>
+          </select>
+          <input type="text" id="chPostBtnText" maxlength="64" placeholder="Текст кнопки" style="margin-top:8px;display:none" oninput="this.dataset.edited='1'">
+          <div id="chPostStatus" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+          <button class="btn mt-8" onclick="publishChannelComposerPost()">📣 Опублікувати в канал</button>
+        </div>
       </div>
 
       <!-- Growth settings -->
@@ -2226,6 +2303,7 @@ async function initUser() {
   } catch(e) {}
 }
 setTimeout(initUser, 150);
+setTimeout(() => { applyStartAppDeepLink(); }, 400);
 
 // ─── ANIMATION HELPER ────────────────────────────────────────────────────────
 function showWithAnim(el) {
@@ -2661,6 +2739,7 @@ api('/api/prices').then(r => {
     else renderPopular();
   }
   loadLiveFeed();
+  applyStartAppDeepLink();
 });
 
 function stripPackPrice(name) {
@@ -3113,6 +3192,7 @@ function goToPaymentDirect() {
   const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
   const clan = clanAdjustedTotal(allPacks.length, subtotal);
   const totalPrice = clan.total;
+  setPayBasePayable(totalPrice);
   if (mixExtra.length > 0) {
     const ucLabels = allPacks.map(p => {
       const m = p.match(/(\d+)\s*UC/);
@@ -3150,6 +3230,7 @@ function goToPaymentDirect() {
   document.getElementById('shopMix').style.display = 'none';
   loadPayCards();
   preparePayPoints();
+  preparePayReferral();
   showWithAnim(document.getElementById('shopPay'));
 }
 
@@ -3343,6 +3424,7 @@ async function uploadReceiptFile(file) {
 }
 
 async function collectReceiptProof(prefix) {
+  if (checkoutFullyCoveredByReferral(prefix === 'tgPay' ? 'tg' : 'pay')) return { ok: true, payload: {} };
   const card = selectedPayCard();
   if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
   const file = _receiptFiles[prefix] || (document.getElementById(prefix + 'ReceiptFile')?.files || [])[0] || null;
@@ -3419,13 +3501,14 @@ async function submitOrder() {
   }
   const proof = await collectReceiptProof('pay');
   if (!proof.ok) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast(proof.error, 'error');
     return;
   }
   const payload = { user_id: uid, username: uname, pack: submitPack,
     player_id: gid, player_nick: gnick, amount: submitAmount, flash_order: isFlash,
     ...paymentPayloadFields(), ...proof.payload };
+  Object.assign(payload, referralCheckoutPayload('pay'));
   if (giftOn) {
     payload.is_gift = true;
     payload.recipient_player_id = giftPid;
@@ -3435,14 +3518,14 @@ async function submitOrder() {
   if (!vipPay && document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
   if (mixFinalPack) payload.mix_packs = [curPack, ...mixExtra];
   const r = await api('/api/submit-order', 'POST', payload);
-  btn.disabled = false; btn.textContent = '✅ Я оплатив';
+  btn.disabled = false; btn.textContent = paySubmitLabel('pay');
   if (r.ok) {
     clearReceiptInputs('pay');
     if (!canApplyShopNav(token, 'shopPay')) {
       toast('Замовлення створено', 'success');
       return;
     }
-    if (r.final_price && !mixFinalPack) {
+    if ((r.final_price || r.final_price === 0) && !mixFinalPack) {
       const basePrice = prices[curPack] || 0;
       const fp = r.final_price;
       const disc = r.discount || r.vip_pct || 0;
@@ -3462,7 +3545,11 @@ async function submitOrder() {
     }
     document.getElementById('shopPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
-    applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
+    applyDonePayUi(!!r.fully_covered_by_referral || cardRequiresReceipt(selectedPayCard()));
+    if (r.fully_covered_by_referral) {
+      const hint = document.getElementById('donePayHint');
+      if (hint) hint.textContent = 'Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.';
+    }
     showWithAnim(document.getElementById('shopDone'));
     sakura();
     launchConfetti();
@@ -3638,10 +3725,12 @@ function goToTgPay() {
   }
   document.getElementById('tgPayPackName').textContent = packName;
   document.getElementById('tgPayTag').textContent = tgTag;
+  setTgPayBasePayable(amount);
   document.getElementById('tgPayAmt').textContent = amount + ' грн';
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
   loadPayCards();
+  prepareTgPayReferral();
   showWithAnim(document.getElementById('shopTgPay'));
 }
 
@@ -3669,23 +3758,24 @@ async function submitTgOrder() {
   const token = currentUiNav();
   const tgTag = document.getElementById('tgPayTag').textContent.trim();
   const packName = document.getElementById('tgPayPackName').textContent;
-  const amtStr = document.getElementById('tgPayAmt').textContent.replace(/\D/g, '');
-  const amount = parseInt(amtStr) || 0;
+  const amount = _tgPayBaseAmount || parseInt(String(document.getElementById('tgPayAmt').textContent || '').replace(/[^\d.]/g, ''), 10) || 0;
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
   const proof = await collectReceiptProof('tgPay');
   if (!proof.ok) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('tg');
     toast(proof.error, 'error');
     return;
   }
-  const r = await api('/api/submit-tg-order', 'POST', {
+  const tgPayload = {
     user_id: uid, username: uname,
     pack: packName, tg_tag: tgTag, amount,
     ...paymentPayloadFields(), ...proof.payload
-  });
-  btn.disabled = false; btn.textContent = '✅ Я оплатив';
+  };
+  Object.assign(tgPayload, referralCheckoutPayload('tg'));
+  const r = await api('/api/submit-tg-order', 'POST', tgPayload);
+  btn.disabled = false; btn.textContent = paySubmitLabel('tg');
   if (r.ok) {
     clearReceiptInputs('tgPay');
     if (!canApplyShopNav(token, 'shopTgPay')) {
@@ -3694,7 +3784,11 @@ async function submitTgOrder() {
     }
     document.getElementById('shopTgPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
-    applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
+    applyDonePayUi(!!r.fully_covered_by_referral || cardRequiresReceipt(selectedPayCard()));
+    if (r.fully_covered_by_referral) {
+      const hint = document.getElementById('donePayHint');
+      if (hint) hint.textContent = 'Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.';
+    }
     showWithAnim(document.getElementById('shopDone'));
     sakura(); launchConfetti();
   } else toast(r.error || 'Помилка', 'error');
@@ -3810,7 +3904,7 @@ async function loadOrders() {
         <span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span>
       </div>
       <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">🎁 ПОДАРУНОК</span>' : ''}</div>
-      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
+      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн з реф. балансу` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
 }
@@ -4812,7 +4906,7 @@ async function loadAOrders() {
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">
         ${esc(o.user)} · ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''}<br>
-        ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : ''}
+        ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : ''}
         ${o.receipt_url ? `<br>📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}
       </div>
       ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
@@ -5261,7 +5355,7 @@ async function doFind() {
       <div class="order-header"><span class="order-id">#${esc(o.id)}</span><span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span></div>
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">${esc(o.user)} · Chat ID: ${esc(String(o.chat_id))}</div>
-      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
+      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
       ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
@@ -5277,6 +5371,295 @@ let _pushPresets = [];
 let _pushPollTimer = null;
 let _payPointsSpend = 0;
 let _growthSettings = null;
+let _payReferralBalance = 0;
+let _tgPayReferralBalance = 0;
+let _tgPayBaseAmount = 0;
+let _payBasePayable = 0;
+let _tgPayBasePayable = 0;
+let _startAppApplied = false;
+let _startAppApplying = false;
+
+function setPayBasePayable(amount) {
+  _payBasePayable = Math.max(0, Number(amount) || 0);
+}
+
+function setTgPayBasePayable(amount) {
+  _tgPayBasePayable = Math.max(0, Number(amount) || 0);
+  _tgPayBaseAmount = _tgPayBasePayable;
+}
+
+function paySubmitLabel(kind) {
+  return checkoutFullyCoveredByReferral(kind) ? '✅ Оформити за реферальний баланс' : '✅ Я оплатив';
+}
+
+function checkoutPayableBeforeReferral(kind) {
+  if (kind === 'tg') return Number(_tgPayBasePayable || _tgPayBaseAmount || 0);
+  if (_payBasePayable > 0) return Number(_payBasePayable);
+  if (mixFinalPack) return Number(mixFinalAmount || 0);
+  if (isVipPackName(curPack)) return Number(prices[curPack] || 0);
+  return Math.max(0, Number(pricedPack(curPack, userBonuses) || 0));
+}
+
+function referralCheckoutPayload(kind) {
+  const chk = document.getElementById(kind === 'tg' ? 'tgPayUseReferral' : 'payUseReferral');
+  const input = document.getElementById(kind === 'tg' ? 'tgPayReferralAmount' : 'payReferralAmount');
+  if (!chk || !chk.checked) return {};
+  const requested = parseFloat(String(input?.value || '').replace(',', '.'));
+  const payload = { use_referral_balance: true };
+  if (Number.isFinite(requested) && requested > 0) payload.referral_uah = requested;
+  return payload;
+}
+
+function checkoutFullyCoveredByReferral(kind) {
+  const chk = document.getElementById(kind === 'tg' ? 'tgPayUseReferral' : 'payUseReferral');
+  if (!chk || !chk.checked) return false;
+  const balance = kind === 'tg' ? _tgPayReferralBalance : _payReferralBalance;
+  const payable = checkoutPayableBeforeReferral(kind);
+  const input = document.getElementById(kind === 'tg' ? 'tgPayReferralAmount' : 'payReferralAmount');
+  let want = parseFloat(String(input?.value || '').replace(',', '.'));
+  if (!Number.isFinite(want) || want <= 0) want = Math.min(balance, payable);
+  return Math.min(want, balance, payable) + 1e-9 >= payable && payable > 0;
+}
+
+function applyReferralPayUi(kind) {
+  const isTg = kind === 'tg';
+  const chk = document.getElementById(isTg ? 'tgPayUseReferral' : 'payUseReferral');
+  const input = document.getElementById(isTg ? 'tgPayReferralAmount' : 'payReferralAmount');
+  const hint = document.getElementById(isTg ? 'tgPayReferralHint' : 'payReferralHint');
+  const amtEl = document.getElementById(isTg ? 'tgPayAmt' : 'payAmt');
+  const cardBox = document.getElementById(isTg ? 'shopTgPay' : 'shopPay');
+  const payBtn = document.getElementById(isTg ? 'tgPayBtn' : 'payBtn');
+  const balance = isTg ? _tgPayReferralBalance : _payReferralBalance;
+  const payable = checkoutPayableBeforeReferral(kind);
+  if (input) input.style.display = chk && chk.checked ? '' : 'none';
+  let applied = 0;
+  if (chk && chk.checked && balance > 0 && payable > 0) {
+    let want = parseFloat(String(input?.value || '').replace(',', '.'));
+    if (!Number.isFinite(want) || want <= 0) want = Math.min(balance, payable);
+    applied = Math.min(want, balance, payable);
+    applied = Math.round(applied * 100) / 100;
+  }
+  const remaining = Math.round(Math.max(0, payable - applied) * 100) / 100;
+  if (amtEl) amtEl.textContent = remaining + ' грн';
+  if (hint) {
+    hint.textContent = applied > 0
+      ? `Спишемо ${applied.toFixed(2)} грн з реферального балансу. До сплати карткою: ${remaining.toFixed(2)} грн.`
+      : '';
+  }
+  const card = cardBox ? cardBox.querySelector('.card:nth-of-type(2)') : null;
+  if (card && card.querySelector(isTg ? '#tgPayCardSelector' : '#payCardSelector')) {
+    card.style.display = remaining <= 0 && applied > 0 ? 'none' : '';
+  }
+  if (payBtn && !payBtn.disabled) payBtn.textContent = paySubmitLabel(kind);
+}
+
+async function loadReferralBalance() {
+  if (!uid) return 0;
+  try {
+    const r = await api('/api/referral-stats?user_id=' + uid);
+    return Number(r.balance_uah || r.referral_balance_uah || 0) || 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function preparePayReferral() {
+  const box = document.getElementById('payReferralBox');
+  const chk = document.getElementById('payUseReferral');
+  const avail = document.getElementById('payReferralAvail');
+  const input = document.getElementById('payReferralAmount');
+  if (chk) chk.checked = false;
+  if (input) { input.value = ''; input.style.display = 'none'; }
+  _payReferralBalance = await loadReferralBalance();
+  if (!box) return;
+  if (_payReferralBalance > 0) {
+    box.style.display = '';
+    if (avail) avail.textContent = `Доступно ${_payReferralBalance.toFixed(2)} грн (можна використати навіть якщо менше 50 грн).`;
+  } else {
+    box.style.display = 'none';
+  }
+  applyReferralPayUi('pay');
+}
+
+async function prepareTgPayReferral() {
+  const box = document.getElementById('tgPayReferralBox');
+  const chk = document.getElementById('tgPayUseReferral');
+  const avail = document.getElementById('tgPayReferralAvail');
+  const input = document.getElementById('tgPayReferralAmount');
+  if (chk) chk.checked = false;
+  if (input) { input.value = ''; input.style.display = 'none'; }
+  _tgPayReferralBalance = await loadReferralBalance();
+  if (!box) return;
+  if (_tgPayReferralBalance > 0) {
+    box.style.display = '';
+    if (avail) avail.textContent = `Доступно ${_tgPayReferralBalance.toFixed(2)} грн (можна використати навіть якщо менше 50 грн).`;
+  } else {
+    box.style.display = 'none';
+  }
+  applyReferralPayUi('tg');
+}
+
+function refreshPayReferral() { applyReferralPayUi('pay'); }
+function refreshTgPayReferral() { applyReferralPayUi('tg'); }
+
+function readStartAppParam() {
+  const fromTg = tg?.initDataUnsafe?.start_param;
+  if (fromTg) return String(fromTg);
+  try {
+    const q = new URLSearchParams(window.location.search || '');
+    return q.get('startapp') || q.get('tgWebAppStartParam') || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function resolveStartAppLocal(raw) {
+  let slug = String(raw || '').trim();
+  if (!slug) return null;
+  const lowered = slug.toLowerCase();
+  if (lowered === 'miniapp' || lowered === 'shop' || lowered === 'app' || lowered === 'root') {
+    return { kind: 'root', slug: lowered };
+  }
+  const services = {
+    svc_wheel: { kind: 'service', svc: 'wheel' },
+    svc_checkin: { kind: 'profile', pane: 'profile', anchor: 'checkin' },
+    svc_bonus: { kind: 'service', svc: 'bonus' },
+    svc_promo: { kind: 'service', svc: 'bonus' },
+    svc_referral: { kind: 'service', svc: 'referral' },
+    svc_points: { kind: 'service', svc: 'points' },
+    svc_top: { kind: 'service', svc: 'top' },
+    svc_calc: { kind: 'service', svc: 'calc' },
+    svc_reviews: { kind: 'service', svc: 'reviews' },
+    svc_support: { kind: 'service', svc: 'support' },
+    svc_help: { kind: 'service', svc: 'help' },
+    svc_policy: { kind: 'service', svc: 'policy' }
+  };
+  if (services[slug] || services[lowered]) return { slug: services[slug] ? slug : lowered, ...(services[slug] || services[lowered]) };
+  if (!slug.startsWith('pack_')) slug = 'pack_' + slug;
+  const cats = {
+    pack_uc: { kind: 'category', cat: 'uc' },
+    pack_prime: { kind: 'category', cat: 'prime' },
+    pack_primeplus: { kind: 'category', cat: 'primeplus' },
+    pack_rise: { kind: 'category', cat: 'rise' },
+    pack_vip: { kind: 'category', cat: 'vip' },
+    pack_stars: { kind: 'tg', tg_cat: 'stars' },
+    pack_premium: { kind: 'tg', tg_cat: 'premium' },
+    pack_prem_3m: { kind: 'tg_pack', tg_cat: 'premium', pack_id: 'prem_3m' },
+    pack_prem_6m: { kind: 'tg_pack', tg_cat: 'premium', pack_id: 'prem_6m' },
+    pack_prem_12m: { kind: 'tg_pack', tg_cat: 'premium', pack_id: 'prem_12m' },
+    pack_rp: { kind: 'pack', cat: 'rp' },
+    pack_rpplus: { kind: 'pack', cat: 'rpplus' },
+    pack_bonuspass: { kind: 'pack', cat: 'bonuspass' }
+  };
+  if (cats[slug] && cats[slug].kind !== 'pack') return { slug, ...cats[slug] };
+  const names = Object.keys(prices || {});
+  const uc = slug.match(/^pack_uc_(\d+)$/);
+  if (uc) {
+    const pack = names.find(n => n.startsWith(uc[1] + ' UC'));
+    if (pack) return { kind: 'pack', pack, cat: 'uc', slug };
+  }
+  const prem = slug.match(/^pack_prem_(3|6|12)m$/);
+  if (prem) return { kind: 'tg_pack', tg_cat: 'premium', pack_id: 'prem_' + prem[1] + 'm', slug };
+  const primePlus = slug.match(/^pack_primeplus_(1|3|6|12)$/);
+  if (primePlus) {
+    const pack = names.find(n => n.includes('Prime Plus') && n.includes(primePlus[1]));
+    if (pack) return { kind: 'pack', pack, cat: 'primeplus', slug };
+  }
+  const prime = slug.match(/^pack_prime_(1|3|6|12)$/);
+  if (prime) {
+    const pack = names.find(n => n.includes('Prime') && !n.includes('Plus') && n.includes(prime[1]));
+    if (pack) return { kind: 'pack', pack, cat: 'prime', slug };
+  }
+  if (slug === 'pack_rp') {
+    const pack = names.find(n => n.includes('Royal Pass (RP)') && !n.includes('Plus'));
+    if (pack) return { kind: 'pack', pack, cat: 'rp', slug };
+  }
+  if (slug === 'pack_rpplus') {
+    const pack = names.find(n => n.includes('Royal Pass Plus') || n.includes('RP+'));
+    if (pack) return { kind: 'pack', pack, cat: 'rpplus', slug };
+  }
+  if (slug === 'pack_bonuspass') {
+    const pack = names.find(n => n.includes('Бонус Пасс'));
+    if (pack) return { kind: 'pack', pack, cat: 'bonuspass', slug };
+  }
+  const vipMap = { pack_vip_1: 'VIP Сквад', pack_vip_2: 'VIP Завойовник', pack_vip_3: 'VIP Імператор' };
+  if (vipMap[slug]) {
+    const pack = names.find(n => n.includes(vipMap[slug]));
+    if (pack) return { kind: 'pack', pack, cat: 'vip', slug };
+  }
+  const rise = slug.match(/^pack_rise_([123])$/);
+  if (rise) {
+    const pack = names.find(n => n.includes('Набір Підйом ' + rise[1]));
+    if (pack) return { kind: 'pack', pack, cat: 'rise', slug };
+  }
+  return cats[slug] ? { slug, ...cats[slug] } : null;
+}
+
+async function applyStartAppDeepLink() {
+  if (_startAppApplied || _startAppApplying) return;
+  const raw = readStartAppParam();
+  if (!raw) return;
+  _startAppApplying = true;
+  if (!Object.keys(prices || {}).length) {
+    try { await refreshPrices(true); } catch (e) {}
+  }
+  const mapped = resolveStartAppLocal(raw);
+  if (!mapped) {
+    _startAppApplying = false;
+    return;
+  }
+  _startAppApplied = true;
+  _startAppApplying = false;
+  if (mapped.kind === 'root') {
+    activateMiniTab('shop');
+    return;
+  }
+  if (mapped.kind === 'service') {
+    openServicePane(mapped.svc || 'bonus');
+    return;
+  }
+  if (mapped.kind === 'profile') {
+    activateMiniTab('profile');
+    switchProfilePane(mapped.pane || 'profile');
+    const checkin = document.getElementById('checkinCard');
+    if (checkin && checkin.scrollIntoView) {
+      try { checkin.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
+    return;
+  }
+  activateMiniTab('shop');
+  if (mapped.kind === 'tg' || mapped.kind === 'tg_pack') {
+    await showTgShop(mapped.tg_cat || 'premium');
+    if (mapped.kind === 'tg_pack' && mapped.pack_id) {
+      const found = (tgPremiumPacks || []).find(p => p.id === mapped.pack_id);
+      if (found) {
+        curTgPack = found;
+        selectTgPremPack(mapped.pack_id);
+      }
+    }
+    return;
+  }
+  if (mapped.kind === 'category') {
+    if (mapped.cat === 'vip') {
+      activateMiniTab('profile');
+      switchProfilePane('vip');
+      return;
+    }
+    if (mapped.cat === 'uc') {
+      showUCSizes();
+      return;
+    }
+    showPacks(mapped.cat);
+    return;
+  }
+  if (mapped.pack) {
+    if (mapped.cat === 'vip') {
+      buyVipPack(mapped.pack);
+      return;
+    }
+    buyFromCart(mapped.pack);
+  }
+}
 
 function renderCartProgress(progress, clan) {
   const box = document.getElementById('cartProgress');
@@ -5351,24 +5734,30 @@ async function refreshPayPoints() {
   })();
   if (!chk || !chk.checked) {
     _payPointsSpend = 0;
+    setPayBasePayable(amount);
     if (payAmt) payAmt.textContent = amount + ' грн';
+    applyReferralPayUi('pay');
     return;
   }
   if (isVipPackName(curPack)) {
     chk.checked = false;
     _payPointsSpend = 0;
+    setPayBasePayable(amount);
     if (payAmt) payAmt.textContent = amount + ' грн';
+    applyReferralPayUi('pay');
     return;
   }
   const ptsR = await api('/api/points?user_id=' + uid);
   const quote = await api('/api/points-quote', 'POST', { user_id: uid, amount, points_to_spend: ptsR.points || 0 });
   _payPointsSpend = quote.points_used || 0;
   const payable = quote.final_price || amount;
+  setPayBasePayable(payable);
   if (payAmt && quote.ok !== false) payAmt.textContent = payable + ' грн';
   const hint = document.getElementById('payPointsHint');
   if (hint && quote.ok !== false) {
     hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${payable} грн. Ліміт ${quote.cap_pct || 15}%.`;
   }
+  applyReferralPayUi('pay');
 }
 
 async function loadPushPanel() {
@@ -5378,10 +5767,32 @@ async function loadPushPanel() {
   if (row) {
     row.innerHTML = _pushPresets.map(p => `<button class="btn-ghost btn btn-sm" onclick="applyPushPreset('${esc(p.id)}')">${esc(p.title)}</button>`).join('');
   }
-  const aud = await api('/api/admin/push/audience');
+  await fillPushUtmSources();
+  await refreshPushAudience();
+  await refreshPushHistory();
+  syncChannelComposerTargets();
+}
+
+async function fillPushUtmSources() {
+  const sel = document.getElementById('pushUtmSource');
+  if (!sel) return;
+  try {
+    const r = await api('/api/admin/utm-stats');
+    const sources = (r.sources || []).map(s => s.source).filter(Boolean);
+    sel.innerHTML = sources.map(src => `<option value="${esc(src)}">${esc(src)}</option>`).join('') || '<option value="organic">organic</option>';
+  } catch (e) {
+    sel.innerHTML = '<option value="organic">organic</option>';
+  }
+}
+
+async function refreshPushAudience() {
+  const segment = document.getElementById('pushSegment')?.value || 'all';
+  const utmSel = document.getElementById('pushUtmSource');
+  if (utmSel) utmSel.style.display = segment === 'utm' ? '' : 'none';
+  const utm = segment === 'utm' ? (utmSel?.value || '') : '';
+  const aud = await api('/api/admin/push/audience?segment=' + encodeURIComponent(segment) + (utm ? '&utm=' + encodeURIComponent(utm) : ''));
   const countEl = document.getElementById('pushAudienceCount');
   if (countEl) countEl.textContent = aud.ok ? String(aud.count ?? 0) : '—';
-  await refreshPushHistory();
 }
 
 function applyPushPreset(id) {
@@ -5438,11 +5849,15 @@ function sendPushAll() {
   if (!msg) { toast('Повідомлення порожнє', 'error'); return; }
   const count = document.getElementById('pushAudienceCount')?.textContent || '?';
   showConfirmModal(`Розіслати пуш ${count} користувачам? Перевірте текст і історію, щоб не зробити подвійну відправку.`, async () => {
+    const segment = document.getElementById('pushSegment')?.value || 'all';
+    const utm = segment === 'utm' ? (document.getElementById('pushUtmSource')?.value || '') : '';
     const r = await api('/api/admin/push/send', 'POST', {
       message: msg,
       attach_shop_button: !!document.getElementById('pushShopBtn').checked,
       confirm: true,
       preset: 'custom',
+      segment,
+      utm_source: utm,
     });
     if (r.ok) { toast(r.message || 'Розсилку запущено', 'success'); refreshPushHistory(); }
     else toast(r.error || 'Помилка', 'error');
@@ -6785,6 +7200,7 @@ async function buyVipPack(pack) {
   if (payPackName) payPackName.textContent = stripPackPrice(pack);
   if (payAmt) payAmt.textContent = base + ' грн';
   if (payDisc) payDisc.textContent = '';
+  setPayBasePayable(base);
   if (payPid) payPid.textContent = pid;
   if (payNick) payNick.textContent = nick;
   setVipPayExtrasVisible(false);
@@ -6794,6 +7210,7 @@ async function buyVipPack(pack) {
   if (payUsePoints) payUsePoints.checked = false;
   if (payPointsBox) payPointsBox.style.display = 'none';
   _payPointsSpend = 0;
+  preparePayReferral();
   showWithAnim(document.getElementById('shopPay'));
 }
 
@@ -6818,6 +7235,96 @@ async function recheckChannelSub() {
     toast('Підписку підтверджено', 'success');
   } else {
     toast(r.message || 'Підписку ще не видно', 'error');
+  }
+}
+
+function channelComposerDefaultText(mode) {
+  if (mode === 'miniapp') return '🌸 Відкрити магазин';
+  if (mode === 'shop') return '🛒 Відкрити магазин';
+  if (mode === 'service') return '✨ Відкрити розділ';
+  return '';
+}
+
+function syncChannelComposerTargets() {
+  const mode = document.getElementById('chPostBtnMode')?.value || 'none';
+  const shop = document.getElementById('chPostShopTarget');
+  const svc = document.getElementById('chPostSvcTarget');
+  const btnText = document.getElementById('chPostBtnText');
+  if (shop) shop.style.display = mode === 'shop' ? '' : 'none';
+  if (svc) svc.style.display = mode === 'service' ? '' : 'none';
+  if (btnText) {
+    btnText.style.display = mode === 'none' ? 'none' : '';
+    if (mode !== 'none' && !btnText.dataset.edited) btnText.value = channelComposerDefaultText(mode);
+    if (mode === 'none') btnText.value = '';
+  }
+}
+
+function syncChannelComposerButtonText() {
+  const mode = document.getElementById('chPostBtnMode')?.value || 'none';
+  const btnText = document.getElementById('chPostBtnText');
+  if (btnText && mode !== 'none' && !btnText.dataset.edited) {
+    btnText.value = channelComposerDefaultText(mode);
+  }
+}
+
+async function publishChannelComposerPost() {
+  const text = (document.getElementById('chPostText')?.value || '').trim();
+  const statusEl = document.getElementById('chPostStatus');
+  if (!text) {
+    toast('Текст поста порожній', 'error');
+    if (statusEl) statusEl.textContent = 'Текст поста порожній';
+    return;
+  }
+  const photoUrlPreview = (document.getElementById('chPostPhotoUrl')?.value || '').trim();
+  const photoFilePreview = (document.getElementById('chPostPhotoFile')?.files || [])[0] || null;
+  if ((photoUrlPreview || photoFilePreview) && text.length > 1024) {
+    toast('Підпис до фото не може перевищувати 1024 символи', 'error');
+    if (statusEl) statusEl.textContent = 'Підпис до фото не може перевищувати 1024 символи';
+    return;
+  }
+  if (!photoUrlPreview && !photoFilePreview && text.length > 3500) {
+    toast('Текст поста задовгий', 'error');
+    if (statusEl) statusEl.textContent = 'Текст поста задовгий';
+    return;
+  }
+  const mode = document.getElementById('chPostBtnMode')?.value || 'none';
+  let target = '';
+  if (mode === 'shop') target = document.getElementById('chPostShopTarget')?.value || '';
+  if (mode === 'service') target = document.getElementById('chPostSvcTarget')?.value || '';
+  const buttonText = (document.getElementById('chPostBtnText')?.value || '').trim();
+  const photoUrl = (document.getElementById('chPostPhotoUrl')?.value || '').trim();
+  const file = (document.getElementById('chPostPhotoFile')?.files || [])[0] || null;
+  const payload = {
+    kind: 'custom',
+    text,
+    button_mode: mode,
+    target,
+    button_text: buttonText,
+    photo_url: photoUrl,
+  };
+  if (file) {
+    const b64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Не вдалося прочитати фото'));
+      reader.readAsDataURL(file);
+    }).catch(err => ({ error: err.message }));
+    if (!b64 || b64.error) {
+      toast((b64 && b64.error) || 'Не вдалося прочитати фото', 'error');
+      return;
+    }
+    payload.photo_b64 = b64;
+  }
+  if (statusEl) statusEl.textContent = 'Публікуємо...';
+  const r = await api('/api/admin/channel-post', 'POST', payload);
+  if (r.ok) {
+    toast(r.message || 'Пост опубліковано в каналі', 'success');
+    if (statusEl) statusEl.textContent = r.message || 'Пост опубліковано в каналі';
+    const area = document.getElementById('chPostText');
+    if (area) area.value = '';
+  } else {
+    toast(r.error || 'Не вдалося опублікувати', 'error');
+    if (statusEl) statusEl.textContent = r.error || 'Не вдалося опублікувати';
   }
 }
 

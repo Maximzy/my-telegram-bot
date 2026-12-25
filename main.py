@@ -696,6 +696,8 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "payment_card_label", "TEXT")
     _migration_add_column(connection, "orders", "receipt_url", "TEXT")
     _migration_add_column(connection, "orders", "receipt_id", "TEXT")
+    _migration_add_column(connection, "orders", "referral_paid_uah", "REAL DEFAULT 0")
+    _migration_add_column(connection, "orders", "original_amount", "REAL DEFAULT 0")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS order_receipts (id TEXT PRIMARY KEY, user_id {id_type}, mime TEXT, image_b64 TEXT, created_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_balances (user_id {id_type} PRIMARY KEY, balance_uah REAL DEFAULT 0, total_earned_uah REAL DEFAULT 0, total_withdrawn_uah REAL DEFAULT 0, updated_at TEXT)")
@@ -941,6 +943,8 @@ _rl_admin_lockout: dict = {}
 MAX_POST_BYTES = 512 * 1024
 MAX_RECEIPT_POST_BYTES = 3 * 1024 * 1024
 MAX_RECEIPT_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_CHANNEL_POST_BYTES = 8 * 1024 * 1024
+MAX_CHANNEL_PHOTO_BYTES = 6 * 1024 * 1024
 RECEIPT_URL_MAX = 500
 _MONOBANK_ALIASES = {
     "monobank", "mono", "mono bank", "monobank ua",
@@ -1488,9 +1492,13 @@ def _send_tg_message(chat_id, text, parse_mode=None, reply_markup=None):
             payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False) if not isinstance(reply_markup, str) else reply_markup
         params = urllib.parse.urlencode(payload).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
-        urllib.request.urlopen(req, timeout=5)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        parsed = json.loads(raw) if raw else {}
+        return bool(parsed.get("ok"))
     except Exception as e:
         logging.warning(f"_send_tg_message failed: {e}")
+        return False
 
 
 def _send_tg_message_async(chat_id, text, parse_mode=None):
@@ -1703,6 +1711,69 @@ def _find_checkout_card(payment_card_id="", payment_bank=""):
     return None, "Картку не знайдено або її вимкнено"
 
 
+def _store_order_amount(value):
+    try:
+        amount = round(float(value or 0), 2)
+    except (TypeError, ValueError):
+        amount = 0.0
+    if abs(amount - round(amount)) < 1e-9:
+        return str(int(round(amount)))
+    return f"{amount:.2f}"
+
+
+def _referral_covered_payment():
+    return {
+        "payment_bank": "Реферальний баланс",
+        "payment_card_id": "referral",
+        "payment_card_label": "Реферальний баланс",
+        "receipt_url": "",
+        "receipt_id": "",
+        "requires_receipt": False,
+        "is_monobank": False,
+        "image_bytes": None,
+        "image_mime": None,
+        "holder_name": "",
+        "note": "",
+    }
+
+
+def _checkout_wants_referral(data):
+    if not isinstance(data, dict):
+        return False, None
+    use = bool(data.get("use_referral_balance"))
+    requested = data.get("referral_uah")
+    try:
+        requested_val = float(requested) if requested not in (None, "") else None
+    except (TypeError, ValueError):
+        requested_val = None
+    if requested_val and requested_val > 0:
+        use = True
+    return use, requested_val
+
+
+def _apply_referral_checkout(user_id, order_id, payable, data):
+    use, requested = _checkout_wants_referral(data)
+    quote = growth_features.quote_referral_checkout(user_id, payable, use_balance=use, requested_uah=requested)
+    if use and not quote.get("ok"):
+        return None, quote.get("error") or "Реферальний баланс недостатній або вже використано"
+    applied = float(quote.get("applied_uah") or 0)
+    remaining = float(quote.get("payable_uah") or payable or 0)
+    if use and applied <= 0:
+        return None, "Реферальний баланс недостатній або вже використано"
+    if applied > 0:
+        hold = growth_features.hold_referral_for_order(user_id, order_id, applied)
+        if not hold.get("ok"):
+            return None, hold.get("error") or "Не вдалося списати реферальний баланс"
+        applied = float(hold.get("applied_uah") or applied)
+        remaining = round(max(0.0, float(payable or 0) - applied), 2)
+    return {
+        "applied_uah": round(applied, 2),
+        "payable_uah": remaining,
+        "original_uah": round(float(payable or 0), 2),
+        "fully_covered": remaining <= 0 and applied > 0,
+    }, None
+
+
 def _resolve_order_payment(data, user_id):
     selected, card_err = _find_checkout_card(
         data.get("payment_card_id"),
@@ -1881,7 +1952,17 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
         gift_line = growth_features.gift_admin_lines(order_id, player_id)
         vip_badge = shop_plus.vip_badge_for_user(user_id)
         vip_line = f"{vip_badge}\n" if vip_badge else ""
-        text = (f"💰 ОПЛАТА (Mini App)!\n{vip_line}{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{bank_line}{receipt_line}{gift_line}")
+        referral_paid = growth_features.order_referral_paid_uah(order_id)
+        referral_line = ""
+        if referral_paid > 0:
+            original = round(float(amount or 0) + float(referral_paid), 2)
+            referral_line = (
+                f"\n👥 Реферальний баланс: −{referral_paid:.2f} грн"
+                f"\n💵 До сплати карткою: {amount} грн (було {original:.2f} грн)"
+            )
+            if float(amount or 0) <= 0:
+                referral_line += "\n✅ Повністю оплачено реферальним балансом"
+        text = (f"💰 ОПЛАТА (Mini App)!\n{vip_line}{rise_marker}🆔 {order_id}\n👤 {user_label_str}\n{pack_info}\n🎮 ID: {player_id}{nick_line}\n💵 Сума: {amount} грн{referral_line}{bank_line}{receipt_line}{gift_line}")
         ok_btn = json.dumps({"inline_keyboard": [
             [
                 {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
@@ -2395,7 +2476,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
-            _json_response(self, {"orders": growth_features.attach_gifts_to_orders(orders)}); return
+            orders = growth_features.attach_referral_payment_to_orders(growth_features.attach_gifts_to_orders(orders))
+            _json_response(self, {"orders": orders}); return
 
         if path == "/api/all-orders":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -2407,7 +2489,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             )
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
-            _json_response(self, {"orders": growth_features.attach_gifts_to_orders(orders)}); return
+            orders = growth_features.attach_referral_payment_to_orders(growth_features.attach_gifts_to_orders(orders))
+            _json_response(self, {"orders": orders}); return
 
         if path == "/api/bonuses":
             user_id, _auth_err = _require_webapp_user(self, params=params)
@@ -2533,6 +2616,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "checkin": growth_features.get_checkin_status(user_id),
                 "growth": growth_features.growth_public_settings(),
                 "vip": shop_plus.get_user_vip(user_id),
+                "referral_balance_uah": growth_features.get_referral_balance(user_id).get("balance_uah") or 0,
                 "vip_catalog": shop_plus.vip_public_catalog(),
                 "vip_intro": shop_plus.vip_program_intro(),
                 "vip_terms": shop_plus.vip_program_terms(),
@@ -2687,6 +2771,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                        "player_id": r[3], "chat_id": r[4], "created_at": (r[5] or "")[:16], "amount": r[6] or "?", "player_nick": r[7] or "", "payment_bank": r[8] or "",
                        "payment_card_label": r[9] or "", "receipt_url": r[10] or "", "receipt_id": r[11] or ""} for r in rows]
             orders = shop_plus.decorate_admin_orders(orders)
+            orders = growth_features.attach_referral_payment_to_orders(orders)
             _json_response(self, {"ok": True, "orders": orders}); return
 
         if path == "/api/admin/search-orders":
@@ -2733,6 +2818,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if len(result) >= limit_n:
                     break
             result = shop_plus.decorate_admin_orders(result)
+            result = growth_features.attach_referral_payment_to_orders(result)
             _json_response(self, {"ok": True, "orders": result, "total": len(result)}); return
 
         if path == "/api/admin/stats":
@@ -2842,6 +2928,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                        "player_id": r[5], "created_at": (r[6] or "")[:16], "amount": r[7] or "?", "player_nick": r[8] or "",
                        "payment_bank": (r[9] if len(r) > 9 else "") or "", "receipt_url": (r[10] if len(r) > 10 else "") or "",
                        "receipt_id": (r[11] if len(r) > 11 else "") or ""} for r in rows]
+            orders = growth_features.attach_referral_payment_to_orders(orders)
             result = orders[0] if len(orders) == 1 else orders
             _json_response(self, {"ok": True, "order": result, "orders": orders, "count": len(orders)}); return
 
@@ -2976,6 +3063,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "category": ticket[2], "status": ticket[3]
             }}); return
 
+        if path == "/api/resolve-startapp":
+            raw = (params.get("startapp") or params.get("start_param") or params.get("pack") or "").strip()
+            _json_response(self, shop_plus.resolve_startapp_param(raw)); return
+
         if path == "/api/growth-settings":
             cached_settings = get_global_read_cache("growth-settings")
             if cached_settings is not None:
@@ -3043,7 +3134,15 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            _json_response(self, {"ok": True, "count": growth_features.audience_count()}); return
+            segment = str((params.get("segment") or "all")).strip() or "all"
+            utm_source = str((params.get("utm") or params.get("utm_source") or "")).strip()
+            _json_response(self, {
+                "ok": True,
+                "count": growth_features.audience_count(segment=segment, utm_source=utm_source),
+                "segment": segment,
+                "utm_source": utm_source,
+                "segments": growth_features.list_audience_segments(),
+            }); return
 
         if path == "/api/admin/push/history":
             pwd = _admin_token_from_request(self)
@@ -3148,7 +3247,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
         if length < 0:
             _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
-        max_bytes = MAX_RECEIPT_POST_BYTES if path == "/api/upload-receipt" else MAX_POST_BYTES
+        if path == "/api/upload-receipt":
+            max_bytes = MAX_RECEIPT_POST_BYTES
+        elif path == "/api/admin/channel-post":
+            max_bytes = MAX_CHANNEL_POST_BYTES
+        else:
+            max_bytes = MAX_POST_BYTES
         if length > max_bytes:
             _json_response(self, {"ok": False, "error": "Request too large"}, 413); return
         body = self.rfile.read(min(length, max_bytes))
@@ -3252,10 +3356,6 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
             if is_gift and len(gift_note) > growth_features.GIFT_NOTE_MAX:
                 _json_response(self, {"ok": False, "error": "Текст подарунка задовгий"}); return
-            pay_info, pay_err = _resolve_order_payment(data, user_id)
-            if pay_err:
-                _json_response(self, {"ok": False, "error": pay_err}, 400); return
-            payment_bank = pay_info.get("payment_bank") or payment_bank
             vip_pct = 0
             stacked_pct = 0
             consumed_bonus_id = None
@@ -3307,10 +3407,39 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
-            db_exec(
-                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, bonus_id, ref_discount_used, points_used, refunded, payment_card_id, payment_card_label, receipt_url, receipt_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (order_id, username, pack, "pending", user_id, player_id, created_at_now(), str(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, consumed_ref, int(points_quote.get("points_used") or 0), 0, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None)
-            )
+            referral_pay, referral_err = _apply_referral_checkout(user_id, order_id, final_price, data)
+            if referral_err:
+                _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
+                pts_used = int(points_quote.get("points_used") or 0)
+                if pts_used > 0:
+                    add_points(user_id, pts_used, f"Повернення балів: реферальна оплата не вдалася", notify=False)
+                _json_response(self, {"ok": False, "error": referral_err}, 409); return
+            original_price = final_price
+            final_price = referral_pay["payable_uah"]
+            if referral_pay.get("fully_covered"):
+                pay_info = _referral_covered_payment()
+            else:
+                pay_info, pay_err = _resolve_order_payment(data, user_id)
+                if pay_err:
+                    growth_features.refund_referral_for_order(order_id)
+                    _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
+                    pts_used = int(points_quote.get("points_used") or 0)
+                    if pts_used > 0:
+                        add_points(user_id, pts_used, f"Повернення балів: оплата не підтверджена", notify=False)
+                    _json_response(self, {"ok": False, "error": pay_err}, 400); return
+            payment_bank = pay_info.get("payment_bank") or payment_bank
+            try:
+                db_exec(
+                    "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, bonus_id, ref_discount_used, points_used, refunded, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (order_id, username, pack, "pending", user_id, player_id, created_at_now(), _store_order_amount(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, consumed_ref, int(points_quote.get("points_used") or 0), 0, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_price)
+                )
+            except Exception:
+                growth_features.refund_referral_for_order(order_id)
+                _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
+                pts_used = int(points_quote.get("points_used") or 0)
+                if pts_used > 0:
+                    add_points(user_id, pts_used, "Повернення балів: замовлення не збережено", notify=False)
+                raise
             try:
                 if is_gift:
                     growth_features.save_order_gift(order_id, gift_note)
@@ -3338,7 +3467,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "order_id": order_id, "final_price": final_price,
                                   "discount": total_discount, "vip_pct": vip_pct,
                                   "promo_discount": disc_pct, "points_used": points_quote.get("points_used", 0),
-                                  "points_discount_uah": points_quote.get("discount_uah", 0)}); return
+                                  "points_discount_uah": points_quote.get("discount_uah", 0),
+                                  "referral_paid_uah": referral_pay.get("applied_uah") or 0,
+                                  "original_amount": original_price,
+                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered"))}); return
 
         if path == "/api/submit-tg-order":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -3354,25 +3486,46 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Відсутні дані"}, 400); return
             if len(tg_tag) < 3:
                 _json_response(self, {"ok": False, "error": "Введіть правильний Telegram тег"}, 400); return
-            pay_info, pay_err = _resolve_order_payment(data, user_id)
-            if pay_err:
-                _json_response(self, {"ok": False, "error": pay_err}, 400); return
-            tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
             resolved = resolve_tg_order_price(pack)
             if not resolved.get("ok"):
                 _json_response(self, {"ok": False, "error": resolved.get("error") or "Невідомий пакет"}, 400); return
             pack = resolved.get("pack") or pack
             amount = int(resolved["amount"])
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
-            db_exec(
-                "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), str(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None)
-            )
+            referral_pay, referral_err = _apply_referral_checkout(user_id, order_id, amount, data)
+            if referral_err:
+                _json_response(self, {"ok": False, "error": referral_err}, 409); return
+            original_amount = amount
+            amount = referral_pay["payable_uah"]
+            if referral_pay.get("fully_covered"):
+                pay_info = _referral_covered_payment()
+            else:
+                pay_info, pay_err = _resolve_order_payment(data, user_id)
+                if pay_err:
+                    growth_features.refund_referral_for_order(order_id)
+                    _json_response(self, {"ok": False, "error": pay_err}, 400); return
+            tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
+            try:
+                db_exec(
+                    "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
+                )
+            except Exception:
+                growth_features.refund_referral_for_order(order_id)
+                raise
             try:
                 user_label_str = f"@{username}" if username else str(user_id)
                 bank_line_tg = f"\n🏦 Банк: {tg_payment_bank}" if tg_payment_bank else ""
                 receipt_line_tg = f"\n📎 Квитанція: {pay_info.get('receipt_url')}" if pay_info.get("receipt_url") else ""
-                text = (f"⭐ ТГ ЗАМОВЛЕННЯ!\n🆔 {order_id}\n👤 {user_label_str}\n🎁 {pack}\n📲 Тег: {tg_tag}\n💵 Сума: {amount} грн{bank_line_tg}{receipt_line_tg}")
+                referral_line_tg = ""
+                if float(referral_pay.get("applied_uah") or 0) > 0:
+                    referral_line_tg = (
+                        f"\n👥 Реферальний баланс: −{float(referral_pay.get('applied_uah') or 0):.2f} грн"
+                        f"\n💵 До сплати карткою: {amount} грн (було {original_amount} грн)"
+                    )
+                    if float(amount or 0) <= 0:
+                        referral_line_tg += "\n✅ Повністю оплачено реферальним балансом"
+                text = (f"⭐ ТГ ЗАМОВЛЕННЯ!\n🆔 {order_id}\n👤 {user_label_str}\n🎁 {pack}\n📲 Тег: {tg_tag}\n💵 Сума: {amount} грн{referral_line_tg}{bank_line_tg}{receipt_line_tg}")
                 ok_btn = json.dumps({"inline_keyboard": [[
                     {"text": "✅ Готово", "callback_data": f"ok_{order_id}"},
                     {"text": "❌ Відхилити", "callback_data": f"no_{order_id}"}
@@ -3397,7 +3550,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 logging.warning(f"TG order admin notify error: {e}")
             update_user_profile(user_id, username=username or None)
             invalidate_user_read_cache(user_id)
-            _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount}); return
+            _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount,
+                                  "referral_paid_uah": referral_pay.get("applied_uah") or 0,
+                                  "original_amount": original_amount,
+                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered"))}); return
 
         if path == "/api/cart/add":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -4488,6 +4644,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 preset=str(data.get("preset", "") or "custom"),
                 admin_id=session[0] or MY_ID,
                 wait=wait,
+                segment=str(data.get("segment") or data.get("audience_segment") or "all"),
+                utm_source=str(data.get("utm_source") or data.get("utm") or ""),
             )
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
@@ -4525,6 +4683,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 result = shop_plus.stop_happy_hour()
             else:
                 result = shop_plus.start_happy_hour((data or {}).get("pct"), (data or {}).get("hours"))
+                if result.get("ok"):
+                    try:
+                        result["announce"] = shop_plus.announce_happy_hour(result.get("happy_hour"))
+                    except Exception as announce_exc:
+                        logging.warning(f"happy hour announce failed: {announce_exc}")
+                        result["announce"] = {"ok": False, "error": str(announce_exc)}
             invalidate_prices_cache()
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
@@ -4558,8 +4722,33 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            kind = str((data or {}).get("kind") or "order")
-            if kind == "review":
+            kind = str((data or {}).get("kind") or "order").strip().lower()
+            if kind in ("custom", "compose", "admin"):
+                photo_bytes = None
+                raw_photo = (data or {}).get("photo_b64") or (data or {}).get("photo_image") or ""
+                if raw_photo:
+                    try:
+                        blob = str(raw_photo)
+                        if "," in blob and blob.strip().lower().startswith("data:"):
+                            blob = blob.split(",", 1)[1]
+                        photo_bytes = base64.b64decode(blob)
+                    except Exception:
+                        _json_response(self, {"ok": False, "error": "Невірний формат фото"}, 400); return
+                    if not photo_bytes:
+                        _json_response(self, {"ok": False, "error": "Порожній файл фото"}, 400); return
+                    if len(photo_bytes) > MAX_CHANNEL_PHOTO_BYTES:
+                        _json_response(self, {"ok": False, "error": "Фото завелике. Максимум 6 МБ"}, 400); return
+                    if not _detect_image_mime(photo_bytes):
+                        _json_response(self, {"ok": False, "error": "Можна додати лише зображення (JPG, PNG, WEBP або GIF)"}, 400); return
+                result = shop_plus.publish_custom_channel_post(
+                    (data or {}).get("text") or (data or {}).get("message") or "",
+                    button_mode=(data or {}).get("button_mode") or (data or {}).get("button") or "none",
+                    target=(data or {}).get("target") or (data or {}).get("start_param") or "",
+                    button_text=(data or {}).get("button_text") or "",
+                    photo_url=(data or {}).get("photo_url") or "",
+                    photo_bytes=photo_bytes,
+                )
+            elif kind == "review":
                 result = shop_plus.publish_five_star_review((data or {}).get("order_id"), (data or {}).get("text") or "")
             else:
                 result = shop_plus.publish_completed_order((data or {}).get("order_id"))
@@ -5457,17 +5646,25 @@ def cancel_order_and_refund(order_id):
         return False
     try:
         row = db_query_one(
-            "SELECT chat_id, status, bonus_id, ref_discount_used, points_used, refunded FROM orders WHERE id=?",
+            "SELECT chat_id, status, bonus_id, ref_discount_used, points_used, refunded, referral_paid_uah FROM orders WHERE id=?",
             (order_id,),
         )
     except Exception:
-        row = db_query_one("SELECT chat_id, status FROM orders WHERE id=?", (order_id,))
-        if not row:
-            return False
-        row = (row[0], row[1], None, 0, 0, 0)
+        try:
+            row = db_query_one(
+                "SELECT chat_id, status, bonus_id, ref_discount_used, points_used, refunded FROM orders WHERE id=?",
+                (order_id,),
+            )
+            if row:
+                row = (row[0], row[1], row[2], row[3], row[4], row[5], 0)
+        except Exception:
+            row = db_query_one("SELECT chat_id, status FROM orders WHERE id=?", (order_id,))
+            if not row:
+                return False
+            row = (row[0], row[1], None, 0, 0, 0, 0)
     if not row:
         return False
-    chat_id, status, bonus_id, ref_used, points_used, refunded = row
+    chat_id, status, bonus_id, ref_used, points_used, refunded, referral_paid = row
     if str(status or "") != "pending":
         return False
     cur = db_exec(
@@ -5496,6 +5693,10 @@ def cancel_order_and_refund(order_id):
         pts = 0
     if pts > 0:
         add_points(chat_id, pts, f"Повернення балів за скасоване замовлення {order_id}", notify=False)
+    try:
+        growth_features.refund_referral_for_order(order_id)
+    except Exception as referral_refund_exc:
+        logging.warning(f"referral refund failed for {order_id}: {referral_refund_exc}")
     try:
         db_exec("UPDATE orders SET refunded=1 WHERE id=?", (order_id,))
     except Exception:
@@ -7624,8 +7825,11 @@ def _configure_growth_features():
         get_effective_price=get_effective_price,
         invalidate_prices_cache=invalidate_prices_cache,
         invalidate_read_caches=invalidate_all_read_caches,
+        is_banned=is_banned,
         shop_tag=SHOP_TAG,
         growth_settings=growth_features.growth_public_settings,
+        notify_price_drops_now=notify_price_drops_now,
+        notify_happy_hour_subscribers=growth_features.notify_happy_hour_price_subscribers,
     )
     shop_plus.ensure_schema()
     purge_discontinued_tg_gifts_from_cart()

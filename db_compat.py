@@ -56,6 +56,10 @@ _INSERT_OR_REPLACE_PKS = {
     'vip_order_activations': 'order_id',
     'vip_emperor_gifts': ('user_id', 'month_key'),
     'known_users': 'user_id',
+    'referral_order_holds': 'order_id',
+    'vip_renewal_reminders': ('user_id', 'expires_at'),
+    'premium_renewal_reminders': 'order_id',
+    'dormant_winback_reminders': 'user_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -102,6 +106,10 @@ _INSERT_OR_IGNORE_PKS = {
     'vip_order_activations': 'order_id',
     'vip_emperor_gifts': None,
     'known_users': 'user_id',
+    'referral_order_holds': 'order_id',
+    'vip_renewal_reminders': None,
+    'premium_renewal_reminders': 'order_id',
+    'dormant_winback_reminders': 'user_id',
 }
 
 
