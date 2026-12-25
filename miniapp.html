@@ -501,6 +501,16 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   </div>
 </div>
 
+<!-- Admin receipt screenshot modal -->
+<div id="receiptModal" class="modal-overlay">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('receiptModal')">✕</button>
+    <div class="section-title" style="margin-top:0">🧾 Скрін чека</div>
+    <div id="receiptModalBody" style="text-align:center"></div>
+    <button class="btn mt-16" onclick="closeModal('receiptModal')">Закрити</button>
+  </div>
+</div>
+
 <!-- Rating Modal -->
 <div id="ratingModal" class="modal-overlay">
   <div class="modal">
@@ -1014,8 +1024,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         </div>
         <div class="card">
           <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
-          <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyCard()">4874 0700 2036 7247</div>
-          <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyCard()">Натисніть щоб скопіювати картку</div>
+          <div id="paidSpinCardNumber" style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyPaidSpinCard()">4874 0700 2036 7247</div>
+          <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyPaidSpinCard()">Натисніть щоб скопіювати картку</div>
         </div>
         <button class="btn-purple" id="paidSpinConfirmBtn" onclick="submitPaidSpin()">✅ Я оплатив</button>
       </div>
@@ -2330,7 +2340,7 @@ document.querySelectorAll('.nav-item').forEach(el => {
     }
     if (tab === 'shop') ensureShopScreenVisible();
     window.scrollTo(0, 0);
-    if (tab === 'admin') { if (adminPass) { showAdminPanel(); restoreAdminCategory(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
+    if (tab === 'admin') { if (adminPass) { showAdminPanel(); restoreAdminCategory(); } }
     setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.pack-item,.category-card,.ach-card,.calc-chip'), 350);
   });
 });
@@ -2431,7 +2441,7 @@ function loadServicePane(svc) {
 
 function activateServicePane(svc, opts) {
   const pane = svc || 'bonus';
-  const cat = (opts && opts.cat) || SVC_CAT_BY_PANE[pane] || 'all';
+  const cat = (opts && opts.cat) || (recalledPill('svc-cat') === 'all' ? 'all' : (SVC_CAT_BY_PANE[pane] || 'all'));
   rememberPill('svc-cat', cat);
   rememberPill('svc-pane:' + cat, pane);
   rememberPill('svc-pane', pane);
@@ -2515,7 +2525,8 @@ function restoreAdminCategory() {
 
 function openAdminPane(tab) {
   activateMiniTab('admin');
-  if (adminPass) showAdminPanel();
+  if (!adminPass) return;
+  showAdminPanel();
   activateAdminPane(tab || 'aords');
 }
 
@@ -3279,11 +3290,59 @@ function copyCard() {
     .catch(() => {});
 }
 
+function activeMonobankCard() {
+  const cards = _payCards.length ? _payCards : [MONO_FALLBACK_CARD];
+  return cards.find(c => String(c.id) === 'monobank' || c.is_monobank) || MONO_FALLBACK_CARD;
+}
+
+function formatCardNumber(num) {
+  return String(num || '').replace(/(\d{4})/g, '$1 ').trim();
+}
+
+function renderPaidSpinCard() {
+  const el = document.getElementById('paidSpinCardNumber');
+  if (!el) return;
+  el.textContent = formatCardNumber(activeMonobankCard().card_number) || '—';
+}
+
+function copyPaidSpinCard() {
+  const shown = String(document.getElementById('paidSpinCardNumber')?.textContent || '').replace(/\s/g, '');
+  const fallback = String(activeMonobankCard().card_number || '').replace(/\s/g, '');
+  const num = shown && shown !== '—' ? shown : fallback;
+  navigator.clipboard?.writeText(num)
+    .then(() => toast('Картку скопійовано!', 'success'))
+    .catch(() => {});
+}
+
+const _receiptPreviewUrls = { pay: null, gift: null, tgPay: null };
+
+function clearReceiptInputs(prefix) {
+  if (_receiptPreviewUrls[prefix]) {
+    try { URL.revokeObjectURL(_receiptPreviewUrls[prefix]); } catch (e) {}
+    _receiptPreviewUrls[prefix] = null;
+  }
+  _receiptFiles[prefix] = null;
+  const input = document.getElementById(prefix + 'ReceiptFile');
+  if (input) input.value = '';
+  const urlInput = document.getElementById(prefix + 'ReceiptUrl');
+  if (urlInput) urlInput.value = '';
+  const preview = document.getElementById(prefix + 'ReceiptPreview');
+  if (preview) { preview.style.display = 'none'; preview.innerHTML = ''; }
+}
+
+function clearAllReceiptInputs() {
+  ['pay', 'gift', 'tgPay'].forEach(clearReceiptInputs);
+}
+
 function onReceiptFilePicked(prefix) {
   const input = document.getElementById(prefix + 'ReceiptFile');
   const preview = document.getElementById(prefix + 'ReceiptPreview');
   const file = input && input.files && input.files[0] ? input.files[0] : null;
   _receiptFiles[prefix] = file;
+  if (_receiptPreviewUrls[prefix]) {
+    try { URL.revokeObjectURL(_receiptPreviewUrls[prefix]); } catch (e) {}
+    _receiptPreviewUrls[prefix] = null;
+  }
   if (!preview) return;
   if (!file) { preview.style.display = 'none'; preview.innerHTML = ''; return; }
   if (!String(file.type || '').startsWith('image/')) {
@@ -3301,6 +3360,7 @@ function onReceiptFilePicked(prefix) {
     return;
   }
   const url = URL.createObjectURL(file);
+  _receiptPreviewUrls[prefix] = url;
   preview.style.display = 'block';
   preview.innerHTML = `<img src="${url}" alt="Квитанція" style="max-width:100%;max-height:160px;border-radius:10px;border:1px solid var(--border)">`;
 }
@@ -3427,6 +3487,7 @@ async function submitOrder() {
   const r = await api('/api/submit-order', 'POST', payload);
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
+    clearReceiptInputs('pay');
     if (!canApplyShopNav(token, 'shopPay')) {
       toast('Замовлення створено', 'success');
       return;
@@ -3527,6 +3588,7 @@ function resetShop() {
   curPack = null; curCat = null;
   curTgCat = null; curTgPack = null; tgStarsAmount = 0;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
+  clearAllReceiptInputs();
   if (pricesFetchedAt && (Date.now() - pricesFetchedAt) < PRICES_FRESH_MS && Object.keys(prices).length) {
     renderPopular();
   } else {
@@ -3726,6 +3788,7 @@ async function submitGiftOrder(btn) {
       ...paymentPayloadFields(), ...proof.payload
     });
     if (r.ok) {
+      clearReceiptInputs('gift');
       if (!canApplyShopNav(token, 'shopGiftPay')) {
         toast('Замовлення створено', 'success');
         return;
@@ -3771,6 +3834,7 @@ async function submitTgOrder() {
   });
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
+    clearReceiptInputs('tgPay');
     if (!canApplyShopNav(token, 'shopTgPay')) {
       toast('Замовлення створено', 'success');
       return;
@@ -4544,7 +4608,16 @@ function reqPaidSpin() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
   bumpUiNav();
   document.getElementById('paidSpinOrderBtn').style.display = 'none';
+  renderPaidSpinCard();
   showWithAnim(document.getElementById('paidSpinPay'));
+  api('/api/payment-cards').then(r => {
+    if (r && r.ok && r.cards && r.cards.length) {
+      const mono = r.cards.find(c => String(c.id) === 'monobank' || c.is_monobank) || r.cards[0];
+      const el = document.getElementById('paidSpinCardNumber');
+      if (el && mono) el.textContent = formatCardNumber(mono.card_number) || el.textContent;
+      if (!_payCards.length) _payCards = r.cards;
+    }
+  }).catch(() => {});
 }
 
 function cancelPaidSpinPay() {
@@ -4798,7 +4871,7 @@ function showAch(a) {
 function aLogin() {
   const pwd = document.getElementById('aPassInput').value;
   api('/api/admin/auth', 'POST', { password: pwd }).then(r => {
-    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); restoreAdminCategory(); Promise.all([loadAOrders(), updateAdminBadge()]); }
+    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); restoreAdminCategory(); }
     else toast(r.error || 'Невірний пароль', 'error');
   });
 }
@@ -4889,6 +4962,7 @@ async function loadAOrders() {
         ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : ''}
         ${o.receipt_url ? `<br>📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}
       </div>
+      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
@@ -4901,6 +4975,22 @@ async function loadAOrders() {
         <button class="btn btn-sm" style="width:100%;margin-top:6px" onclick="sendAdminCustomerMessage(${Number(o.chat_id)}, '${esc(o.id)}', 'ord-${esc(o.id)}')">📨 Надіслати</button>
       </div>` : ''}
     </div>`).join('');
+}
+
+async function showAdminReceipt(receiptId) {
+  if (!receiptId) { toast('Скрін чека не знайдено', 'error'); return; }
+  const r = await api('/api/admin/receipt', 'POST', { receipt_id: receiptId });
+  if (!r.ok || !r.data_url) { toast(r.error || 'Не вдалося завантажити скрін', 'error'); return; }
+  const body = document.getElementById('receiptModalBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const img = document.createElement('img');
+  img.src = r.data_url;
+  img.alt = 'Скрін чека';
+  img.style.maxWidth = '100%';
+  img.style.borderRadius = '12px';
+  body.appendChild(img);
+  openModal('receiptModal');
 }
 
 async function aAction(id, action) {
@@ -5320,6 +5410,7 @@ async function doFind() {
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">${esc(o.user)} · Chat ID: ${esc(String(o.chat_id))}</div>
       <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
+      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
@@ -6305,7 +6396,7 @@ async function loadACards() {
   const mono = r.monobank || {};
   const monoEl = document.getElementById('adminMonoCardDisplay');
   if (monoEl) monoEl.textContent = String(mono.card_number || '').replace(/(\d{4})/g,'$1 ').trim() || '—';
-  const extra = (r.cards || []).filter(c => !c.is_monobank);
+  const extra = (r.cards || []).filter(c => c.id !== 'monobank');
   if (!extra.length) {
     el.innerHTML = '<div class="empty" style="color:var(--muted)">Додаткових карток немає. Клієнти бачитимуть Monobank.</div>';
     return;

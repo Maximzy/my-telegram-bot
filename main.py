@@ -1600,13 +1600,30 @@ def _decode_receipt_image_payload(payload, declared_mime=""):
     return _decode_receipt_image_bytes(data, declared_mime)
 
 
+def _prune_old_receipts():
+    try:
+        cutoff = (datetime.now() - timedelta(hours=72)).strftime("%Y-%m-%d %H:%M:%S")
+        db_exec("DELETE FROM order_receipts WHERE created_at < ?", (cutoff,))
+    except Exception as exc:
+        logging.warning(f"order_receipts prune failed: {exc}")
+
+
 def _store_receipt(user_id, image_bytes, mime):
     receipt_id = uuid.uuid4().hex[:16]
     db_exec(
         "INSERT INTO order_receipts (id, user_id, mime, image_b64, created_at) VALUES (?,?,?,?,?)",
         (receipt_id, user_id, mime, base64.b64encode(image_bytes).decode("ascii"), created_at_now()),
     )
+    _prune_old_receipts()
     return receipt_id
+
+
+def _load_receipt_admin(receipt_id):
+    row = db_query_one("SELECT mime, image_b64 FROM order_receipts WHERE id=?", (receipt_id,))
+    if not row or not row[1]:
+        return None, None
+    mime = row[0] or "image/jpeg"
+    return mime, row[1]
 
 
 def _load_receipt_for_user(receipt_id, user_id):
@@ -1727,6 +1744,51 @@ def _parse_multipart_body(body, content_type):
     return fields, files
 
 
+_RECEIPT_MIME_EXT = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+
+
+def _receipt_image_ext(mime):
+    key = str(mime or "").split(";")[0].strip().lower()
+    return _RECEIPT_MIME_EXT.get(key, "jpg")
+
+
+def _try_send_admin_receipt(chat_id, caption, reply_markup, receipt_bytes, mime):
+    ext = _receipt_image_ext(mime)
+    mime = mime or "image/jpeg"
+    filename = f"receipt.{ext}"
+    photo_fields = {"chat_id": str(chat_id), "caption": caption}
+    if reply_markup is not None:
+        photo_fields["reply_markup"] = reply_markup
+    try:
+        _tg_api_request(
+            "sendPhoto",
+            fields=photo_fields,
+            files={"photo": {"filename": filename, "mime": mime, "data": receipt_bytes}},
+        )
+        return True
+    except Exception as photo_exc:
+        logging.warning(f"sendPhoto receipt failed: {photo_exc}")
+    doc_fields = {"chat_id": str(chat_id), "caption": caption}
+    if reply_markup is not None:
+        doc_fields["reply_markup"] = reply_markup
+    try:
+        _tg_api_request(
+            "sendDocument",
+            fields=doc_fields,
+            files={"document": {"filename": filename, "mime": mime, "data": receipt_bytes}},
+        )
+        return True
+    except Exception as doc_exc:
+        logging.warning(f"sendDocument receipt failed: {doc_exc}")
+    return False
+
+
 def _tg_api_request(method, fields=None, files=None, timeout=8):
     url = f"https://api.telegram.org/bot{TOKEN}/{method}"
     if files:
@@ -1790,20 +1852,16 @@ def _notify_admin_order(order_id, pack, player_id, amount, user_id, username, mi
         ]})
         if receipt_bytes:
             mime = receipt_mime or "image/jpeg"
-            ext = "png" if mime == "image/png" else "webp" if mime == "image/webp" else "gif" if mime == "image/gif" else "jpg"
             if len(text) <= 1024:
-                _tg_api_request(
-                    "sendPhoto",
-                    fields={"chat_id": str(MY_ID), "caption": text, "reply_markup": ok_btn},
-                    files={"photo": {"filename": f"receipt.{ext}", "mime": mime, "data": receipt_bytes}},
-                )
+                if not _try_send_admin_receipt(MY_ID, text, ok_btn, receipt_bytes, mime):
+                    fallback = text + "\n⚠️ Не вдалося прикріпити скрін квитанції"
+                    _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": fallback, "reply_markup": ok_btn})
             else:
-                _tg_api_request(
-                    "sendPhoto",
-                    fields={"chat_id": str(MY_ID), "caption": f"📎 Квитанція до замовлення {order_id}"},
-                    files={"photo": {"filename": f"receipt.{ext}", "mime": mime, "data": receipt_bytes}},
+                attached = _try_send_admin_receipt(
+                    MY_ID, f"📎 Квитанція до замовлення {order_id}", None, receipt_bytes, mime
                 )
-                _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": text, "reply_markup": ok_btn})
+                msg = text if attached else (text + "\n⚠️ Не вдалося прикріпити скрін квитанції")
+                _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": msg, "reply_markup": ok_btn})
         else:
             _tg_api_request("sendMessage", fields={"chat_id": MY_ID, "text": text, "reply_markup": ok_btn})
         db_exec("UPDATE orders SET notified_admin=1 WHERE id=?", (order_id,))
@@ -2580,10 +2638,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            rows = db_query("SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, payment_card_label, receipt_url FROM orders WHERE status='pending' ORDER BY created_at DESC, id DESC")
+            rows = db_query("SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, payment_card_label, receipt_url, receipt_id FROM orders WHERE status='pending' ORDER BY created_at DESC, id DESC")
             orders = [{"id": r[0], "user": f"@{r[1]}" if r[1] else str(r[4]), "pack": r[2],
                        "player_id": r[3], "chat_id": r[4], "created_at": (r[5] or "")[:16], "amount": r[6] or "?", "player_nick": r[7] or "", "payment_bank": r[8] or "",
-                       "payment_card_label": r[9] or "", "receipt_url": r[10] or ""} for r in rows]
+                       "payment_card_label": r[9] or "", "receipt_url": r[10] or "", "receipt_id": r[11] or ""} for r in rows]
             orders = shop_plus.decorate_admin_orders(orders)
             _json_response(self, {"ok": True, "orders": orders}); return
 
@@ -2597,11 +2655,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
             limit_n = min(int(params.get("limit", 100)), 200)
             if status_filter == "all":
                 base_rows = db_query(
-                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status, payment_card_label, receipt_url FROM orders ORDER BY created_at DESC, id DESC LIMIT 500"
+                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status, payment_card_label, receipt_url, receipt_id FROM orders ORDER BY created_at DESC, id DESC LIMIT 500"
                 )
             else:
                 base_rows = db_query(
-                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status, payment_card_label, receipt_url FROM orders WHERE status=? ORDER BY created_at DESC, id DESC LIMIT 500",
+                    "SELECT id, user, pack, player_id, chat_id, created_at, amount, player_nick, payment_bank, status, payment_card_label, receipt_url, receipt_id FROM orders WHERE status=? ORDER BY created_at DESC, id DESC LIMIT 500",
                     (status_filter,)
                 )
             result = []
@@ -2609,6 +2667,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 oid, user, pack, pid, chat_id, cat, amt, pnick, pbank, status = r[:10]
                 plabel = r[10] if len(r) > 10 else ""
                 receipt_url = r[11] if len(r) > 11 else ""
+                receipt_id = r[12] if len(r) > 12 else ""
                 user_disp = f"@{user}" if user else str(chat_id or "")
                 if q:
                     haystack = " ".join([
@@ -2624,6 +2683,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     "created_at": (cat or "")[:16], "amount": amt or "?",
                     "player_nick": pnick or "", "payment_bank": pbank or "",
                     "payment_card_label": plabel or "", "receipt_url": receipt_url or "",
+                    "receipt_id": receipt_id or "",
                     "status": status
                 })
                 if len(result) >= limit_n:
@@ -2723,7 +2783,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Вкажи ID замовлення"}); return
             query_upper = query.upper()
             query_lower = query.lower().lstrip("@")
-            sel = "SELECT id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, receipt_url FROM orders"
+            sel = "SELECT id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, receipt_url, receipt_id FROM orders"
             rows = (
                 db_query(f"{sel} WHERE id=?", (query_upper,)) or
                 db_query(f"{sel} WHERE player_id=?", (query,)) or
@@ -2736,7 +2796,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             orders = [{"id": r[0], "user": f"@{r[1]}" if r[1] else str(r[4]),
                        "pack": r[2], "status": r[3], "chat_id": r[4],
                        "player_id": r[5], "created_at": (r[6] or "")[:16], "amount": r[7] or "?", "player_nick": r[8] or "",
-                       "payment_bank": (r[9] if len(r) > 9 else "") or "", "receipt_url": (r[10] if len(r) > 10 else "") or ""} for r in rows]
+                       "payment_bank": (r[9] if len(r) > 9 else "") or "", "receipt_url": (r[10] if len(r) > 10 else "") or "",
+                       "receipt_id": (r[11] if len(r) > 11 else "") or ""} for r in rows]
             result = orders[0] if len(orders) == 1 else orders
             _json_response(self, {"ok": True, "order": result, "orders": orders, "count": len(orders)}); return
 
@@ -3027,7 +3088,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
     def _do_POST_inner(self):
         path = self.path.split("?")[0]
         ip = _get_client_ip(self)
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
+        if length < 0:
+            _json_response(self, {"ok": False, "error": "Bad Content-Length"}, 400); return
         max_bytes = MAX_RECEIPT_POST_BYTES if path == "/api/upload-receipt" else MAX_POST_BYTES
         if length > max_bytes:
             _json_response(self, {"ok": False, "error": "Request too large"}, 413); return
@@ -3257,12 +3323,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 ]]})
                 if pay_info.get("image_bytes"):
                     mime = pay_info.get("image_mime") or "image/jpeg"
-                    ext = "png" if mime == "image/png" else "jpg"
                     if len(text) <= 1024:
-                        _tg_api_request("sendPhoto", fields={"chat_id": str(MY_ID), "caption": text, "reply_markup": ok_btn}, files={"photo": {"filename": f"receipt.{ext}", "mime": mime, "data": pay_info.get("image_bytes")}})
+                        if not _try_send_admin_receipt(MY_ID, text, ok_btn, pay_info.get("image_bytes"), mime):
+                            fallback = text + "\n⚠️ Не вдалося прикріпити скрін квитанції"
+                            _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": fallback, "reply_markup": ok_btn})
                     else:
-                        _tg_api_request("sendPhoto", fields={"chat_id": str(MY_ID), "caption": f"📎 Квитанція до замовлення {order_id}"}, files={"photo": {"filename": f"receipt.{ext}", "mime": mime, "data": pay_info.get("image_bytes")}})
-                        _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": text, "reply_markup": ok_btn})
+                        attached = _try_send_admin_receipt(
+                            MY_ID, f"📎 Квитанція до замовлення {order_id}", None, pay_info.get("image_bytes"), mime
+                        )
+                        msg = text if attached else (text + "\n⚠️ Не вдалося прикріпити скрін квитанції")
+                        _tg_api_request("sendMessage", fields={"chat_id": str(MY_ID), "text": msg, "reply_markup": ok_btn})
                 else:
                     params = urllib.parse.urlencode({"chat_id": MY_ID, "text": text, "reply_markup": ok_btn}).encode()
                     req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
@@ -4156,7 +4226,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            bank_name = (data.get("bank_name") or "").strip()
+            bank_name = _sanitize(str(data.get("bank_name") or ""), 60).strip()
             card_number = (data.get("card_number") or "").strip().replace(" ", "")
             holder_name = _sanitize(str(data.get("holder_name") or ""), 80).strip()
             note = _sanitize(str(data.get("note") or ""), 160).strip()
@@ -4184,7 +4254,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             existing = db_query_one("SELECT id FROM payment_cards WHERE id=?", (card_id,))
             if not existing:
                 _json_response(self, {"ok": False, "error": "Картку не знайдено"}, 404); return
-            bank_name = (data.get("bank_name") or "").strip()
+            bank_name = _sanitize(str(data.get("bank_name") or ""), 60).strip()
             card_number = (data.get("card_number") or "").strip().replace(" ", "")
             holder_name = _sanitize(str(data.get("holder_name") or ""), 80).strip()
             note = _sanitize(str(data.get("note") or ""), 160).strip()
@@ -4527,16 +4597,33 @@ class PolicyHandler(BaseHTTPRequestHandler):
             result = growth_features.notify_new_rp_subscribers(data.get("text") or data.get("message"))
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
+        if path == "/api/admin/receipt":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            receipt_id = str(data.get("receipt_id") or "").strip()
+            if not receipt_id:
+                _json_response(self, {"ok": False, "error": "receipt_id required"}, 400); return
+            mime, image_b64 = _load_receipt_admin(receipt_id)
+            if not image_b64:
+                _json_response(self, {"ok": False, "error": "Квитанцію не знайдено"}, 404); return
+            _json_response(self, {"ok": True, "data_url": f"data:{mime};base64,{image_b64}"}); return
+
         if path == "/api/verify-payment":
             order_id = str(data.get("order_id", "")).strip()
             if not order_id:
                 _json_response(self, {"ok": False, "error": "Відсутній order_id"}); return
-            res = db_query_one("SELECT pack, player_id, amount, status, chat_id FROM orders WHERE id=?", (order_id,))
+            res = db_query_one("SELECT pack, player_id, amount, status, chat_id, payment_card_id, payment_bank FROM orders WHERE id=?", (order_id,))
             if not res:
                 _json_response(self, {"ok": False, "error": "Замовлення не знайдено"}); return
-            pack, player_id, amount_str, status, chat_id = res
+            pack, player_id, amount_str, status, chat_id = res[:5]
+            payment_card_id = str((res[5] if len(res) > 5 else "") or "").strip()
+            payment_bank = str((res[6] if len(res) > 6 else "") or "").strip()
             if status != "pending":
                 _json_response(self, {"ok": True, "verified": True, "message": "Замовлення вже оброблено", "status": status}); return
+            if (payment_card_id and payment_card_id != "monobank") or (payment_bank and not _is_monobank_name(payment_bank)):
+                _json_response(self, {"ok": True, "verified": False, "message": "Для цієї картки оплату перевіряє адмін за квитанцією"}); return
             try:
                 amount_uah = float(amount_str) if amount_str else 0
             except (ValueError, TypeError):
@@ -6777,6 +6864,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
+async def _edit_cb_message(q, text, reply_markup=None, parse_mode=None):
+    msg = getattr(q, "message", None)
+    if msg and (getattr(msg, "photo", None) or getattr(msg, "document", None)):
+        await q.edit_message_caption(caption=text, reply_markup=reply_markup, parse_mode=parse_mode)
+        return
+    await q.edit_message_text(text=text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     data = q.data if q else ""
@@ -7070,18 +7165,18 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         order_id = data[3:]
         res = db_query_one("SELECT chat_id, pack, status FROM orders WHERE id=?", (order_id,))
         if not res:
-            await q.edit_message_text("❌ Замовлення не знайдено."); return
+            await _edit_cb_message(q, "❌ Замовлення не знайдено."); return
         chat_id, pack, order_status = res
         if str(order_status or "") == "done":
-            await q.edit_message_text(f"✅ Замовлення {order_id} вже виконано."); return
+            await _edit_cb_message(q, f"✅ Замовлення {order_id} вже виконано."); return
         if str(order_status or "") != "pending":
-            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
+            await _edit_cb_message(q, "⚠️ Замовлення вже оброблено."); return
         cur = db_exec(
             "UPDATE orders SET status='done', completed_at=? WHERE id=? AND status=?",
             (created_at_now(), order_id, "pending"),
         )
         if _exec_rowcount(cur) != 1:
-            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
+            await _edit_cb_message(q, "⚠️ Замовлення вже оброблено."); return
         log_admin_action(q.from_user.id, "ORDER_DONE", f"order={order_id} pack={pack} user={chat_id}")
         amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
@@ -7096,7 +7191,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except: pass
         check_achievements(chat_id)
         invalidate_user_read_cache(chat_id)
-        await q.edit_message_text(
+        await _edit_cb_message(
+            q,
             f"✅ Замовлення {order_id} виконано.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 В канал", callback_data=f"chpost_order:{order_id}")]]),
         )
@@ -7108,15 +7204,15 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         order_id = data[3:]
         res = db_query_one("SELECT chat_id, pack FROM orders WHERE id=?", (order_id,))
         if not res:
-            await q.edit_message_text("❌ Замовлення не знайдено."); return
+            await _edit_cb_message(q, "❌ Замовлення не знайдено."); return
         chat_id, pack = res
         if not cancel_order_and_refund(order_id):
-            await q.edit_message_text("⚠️ Замовлення вже оброблено."); return
+            await _edit_cb_message(q, "⚠️ Замовлення вже оброблено."); return
         log_admin_action(q.from_user.id, "ORDER_CANCELED", f"order={order_id} pack={pack} user={chat_id}")
         try: await context.bot.send_message(chat_id, f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
         except: pass
         invalidate_user_read_cache(chat_id)
-        await q.edit_message_text(f"❌ Замовлення {order_id} відхилено.")
+        await _edit_cb_message(q, f"❌ Замовлення {order_id} відхилено.")
         return
 
     if data.startswith("wspin_"):
