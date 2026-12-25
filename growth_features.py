@@ -2451,10 +2451,14 @@ def remind_abandoned_carts(now=None):
             if last_dt and (now - last_dt) < timedelta(hours=cooldown_h):
                 skipped += 1
                 continue
-        text = (
-            "🛒 Ти залишив паки в кошику Nezuko.\n\n"
-            "Вони ще чекають — можна оформити замовлення за хвилину, коли буде зручно 🌸"
-        )
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "abandoned_cart")
+        except Exception:
+            text = (
+                "🛒 Ти залишив паки в кошику Nezuko.\n\n"
+                "Вони ще чекають — можна оформити замовлення за хвилину, коли буде зручно 🌸"
+            )
         ok, _kind, _detail = send_telegram_message(uid, text, attach_shop_button=bool(markup))
         stamp = now.strftime("%Y-%m-%d %H:%M:%S")
         if rem:
@@ -2525,9 +2529,16 @@ def notify_delayed_orders(now=None):
         except Exception:
             skipped += 1
             continue
-        text = _format_delay_notice(template, order_id)
+        if (template or DEFAULT_ORDER_DELAY_NOTICE) == DEFAULT_ORDER_DELAY_NOTICE:
+            try:
+                import i18n as _i18n
+                text = _i18n.tu(uid, "delay_notice", order_id=order_id)
+            except Exception:
+                text = _format_delay_notice(template, order_id)
+        else:
+            text = _format_delay_notice(template, order_id)
         ok, _kind, _detail = send_telegram_message(
-            uid, text, attach_shop_button=False, reply_markup=refund_request_markup(order_id)
+            uid, text, attach_shop_button=False, reply_markup=refund_request_markup(order_id, uid)
         )
         if ok:
             sent += 1
@@ -2535,8 +2546,15 @@ def notify_delayed_orders(now=None):
     return {"ok": True, "sent": sent, "skipped": skipped}
 
 
-def refund_request_markup(order_id):
-    return {"inline_keyboard": [[{"text": "💸 Повернути гроші", "callback_data": f"refund_req:{order_id}"}]]}
+def refund_request_markup(order_id, user_id=None):
+    label = "💸 Повернути гроші"
+    if user_id:
+        try:
+            import i18n as _i18n
+            label = _i18n.tu(user_id, "refund_btn")
+        except Exception:
+            pass
+    return {"inline_keyboard": [[{"text": label, "callback_data": f"refund_req:{order_id}"}]]}
 
 
 def refund_cancel_markup():
@@ -2848,13 +2866,22 @@ def reject_refund(admin_id, order_id):
 REVIEW_REMINDER_MAX_AGE_HOURS = 24
 
 
-def review_reminder_markup(order_id):
+def review_reminder_markup(order_id, user_id=None):
     stars = [{"text": f"{n}⭐", "callback_data": f"rev_star:{order_id}:{n}"} for n in range(1, 6)]
+    dismiss = "🔕 Не нагадувати"
+    write = "✍️ Написати відгук"
+    if user_id:
+        try:
+            import i18n as _i18n
+            dismiss = _i18n.tu(user_id, "review_dismiss")
+            write = _i18n.tu(user_id, "write_review")
+        except Exception:
+            pass
     return {"inline_keyboard": [
         stars[:3],
         stars[3:],
-        [{"text": "✍️ Написати відгук", "callback_data": f"rev_comment:{order_id}"}],
-        [{"text": "🔕 Не нагадувати", "callback_data": f"rev_dismiss:{order_id}"}],
+        [{"text": write, "callback_data": f"rev_comment:{order_id}"}],
+        [{"text": dismiss, "callback_data": f"rev_dismiss:{order_id}"}],
     ]}
 
 
@@ -2883,7 +2910,11 @@ def dismiss_review_reminder(user_id, order_id):
             "INSERT OR REPLACE INTO review_reminders (order_id, user_id, reminders_sent, last_sent_at, dismissed) VALUES (?,?,?,?,?)",
             (order_id, uid, 0, "", 1),
         )
-    send_telegram_message(uid, "🔕 Добре, більше не нагадуватимемо про відгук за це замовлення.")
+    try:
+        import i18n as _i18n
+        send_telegram_message(uid, _i18n.tu(uid, "review_dismissed"))
+    except Exception:
+        send_telegram_message(uid, "🔕 Добре, більше не нагадуватимемо про відгук за це замовлення.")
     return {"ok": True}
 
 
@@ -3003,11 +3034,15 @@ def send_review_reminders(now=None):
             if last_dt and (now - last_dt).total_seconds() / 60.0 < interval:
                 skipped += 1
                 continue
-        text = (
-            f"🌸 Замовлення #{order_id} виконано!\n\n"
-            "Будь ласка, оціни сервіс зірками і залиш короткий коментар — це дуже допомагає магазину."
-        )
-        ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=review_reminder_markup(order_id))
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "review_reminder", order_id=order_id)
+        except Exception:
+            text = (
+                f"🌸 Замовлення #{order_id} виконано!\n\n"
+                "Будь ласка, оціни сервіс зірками і залиш короткий коментар — це дуже допомагає магазину."
+            )
+        ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=review_reminder_markup(order_id, uid))
         stamp_now = now.strftime("%Y-%m-%d %H:%M:%S")
         if rem:
             _db_exec(
@@ -3569,10 +3604,14 @@ def check_and_notify_price_drops(new_prices=None, now=None):
                 skipped += 1
                 continue
         pack_name = public_pack_label(pack)
-        text = (
-            f"📉 Ціна на {pack_name} знизилась: було {int(old_price)} грн → стало {int(new_price)} грн! "
-            "Встигни забрати в Mini App."
-        )
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "price_drop", pack=pack_name, old=int(old_price), new=int(new_price))
+        except Exception:
+            text = (
+                f"📉 Ціна на {pack_name} знизилась: було {int(old_price)} грн → стало {int(new_price)} грн! "
+                "Встигни забрати в Mini App."
+            )
         ok, _kind, _detail = send_telegram_message(uid, text, attach_shop_button=True)
         stamp = now.strftime("%Y-%m-%d %H:%M:%S")
         _db_exec(
@@ -3911,11 +3950,19 @@ def send_dormant_winback_reminders(now=None, cooldown_days=30, min_idle_days=14)
             markup = {"inline_keyboard": buttons}
         except Exception:
             markup = None
-        text = (
-            "Привіт! Давно не бачились у Nezuko UC Shop 🌸\n\n"
-            "Якщо знову потрібні UC, Prime чи Telegram Premium — магазин відкритий, видача як завжди швидка.\n"
-            "Можеш повторити останнє замовлення в один клік."
-        )
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "dormant")
+            buttons = [[_shop_plus.dm_miniapp_button(_i18n.tu(uid, "repeat_last"), slug)]]
+            if slug:
+                buttons.append([_shop_plus.dm_miniapp_button(_i18n.tu(uid, "open_shop"), "")])
+            markup = {"inline_keyboard": buttons}
+        except Exception:
+            text = (
+                "Привіт! Давно не бачились у Nezuko UC Shop 🌸\n\n"
+                "Якщо знову потрібні UC, Prime чи Telegram Premium — магазин відкритий, видача як завжди швидка.\n"
+                "Можеш повторити останнє замовлення в один клік."
+            )
         ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=markup, attach_shop_button=not bool(markup))
         try:
             _db_exec(

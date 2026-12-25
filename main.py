@@ -22,6 +22,7 @@ from db_compat import (
 )
 import growth_features
 import shop_plus
+import i18n
 from auth_security import (
     INIT_DATA_HEADER,
     ADMIN_TOKEN_HEADER,
@@ -709,6 +710,7 @@ def run_migrations(connection):
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS order_gifts (order_id TEXT PRIMARY KEY, is_gift INTEGER DEFAULT 1, gift_note TEXT DEFAULT '', created_at TEXT)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, alert_type TEXT, pack_key TEXT, baseline_price REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT, last_notified_at TEXT)")
     _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)", optional=True)
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_languages (user_id {id_type} PRIMARY KEY, lang TEXT DEFAULT 'uk', updated_at TEXT)")
     connection.commit()
     try:
         upgrade_telegram_id_columns_to_bigint(connection)
@@ -919,12 +921,14 @@ def get_main_kb(uid):
     )
     if _domain:
         kb = [["🌸 Відкрити Mini App"]] + kb
-    return kb
+    kb = kb[:-1] + [["🌐 Мова"]] + [kb[-1]]
+    return i18n.localize_keyboard(kb, i18n.get_user_lang(uid))
 
-SHOP_KB = ReplyKeyboardMarkup(
-    [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🔙 Назад"]],
-    resize_keyboard=True
-)
+SHOP_KB_ROWS = [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🔙 Назад"]]
+SHOP_KB = ReplyKeyboardMarkup(SHOP_KB_ROWS, resize_keyboard=True)
+
+def get_shop_kb(uid):
+    return ReplyKeyboardMarkup(i18n.localize_keyboard(SHOP_KB_ROWS, i18n.get_user_lang(uid)), resize_keyboard=True)
 ADMIN_KB = [
     ["📦 Замовлення"],
     ["🌟 Відгуки"],
@@ -2356,7 +2360,21 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _html_response(self, _load_miniapp_html()); return
 
         if path == "/api/policy":
-            _json_response(self, {"ok": True, "policy": policy_text_for_display(get_policy_text())}); return
+            requested = (params.get("lang") or "").strip().lower()
+            user_id, _auth_err = _optional_webapp_user(self, params=params)
+            if i18n.is_supported_lang(requested):
+                lang = requested
+            elif user_id:
+                lang = i18n.get_user_lang(user_id)
+            else:
+                lang = "uk"
+            _json_response(self, {"ok": True, "lang": lang, "policy": policy_text_for_display(get_policy_text(lang=lang))}); return
+
+        if path == "/api/user/language":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            _json_response(self, {"ok": True, "lang": i18n.get_user_lang(user_id)}); return
 
         if path == "/api/admin/heartbeat":
             if _ip_is_blocked(ip):
@@ -2622,6 +2640,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "vip_intro": shop_plus.vip_program_intro(),
                 "vip_terms": shop_plus.vip_program_terms(),
                 "leaderboard": shop_plus.monthly_leaderboard(user_id),
+                "lang": i18n.get_user_lang(user_id),
             }
             set_user_read_cache(user_id, "profile", payload)
             _json_response(self, payload); return
@@ -3273,6 +3292,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
             data = json.loads(body)
         except Exception:
             _json_response(self, {"ok": False, "error": "Bad JSON"}, 400); return
+
+        if path == "/api/user/language":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            lang = str(data.get("lang") or "").strip().lower()
+            if not i18n.is_supported_lang(lang):
+                _json_response(self, {"ok": False, "error": "invalid language"}, 400); return
+            saved = i18n.set_user_lang(user_id, lang)
+            _json_response(self, {"ok": True, "lang": saved}); return
 
         if path == "/api/check-admin":
             init_data = _init_data_from_request(self, data)
@@ -4041,11 +4070,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
                 shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=True)
                 if "Мікс UC" in pack:
-                    _send_tg_message(chat_id, f"✅ Мікс UC нараховано! 🎉\n💎 {pack}\nУсі UC вже у грі. Дякуємо за покупку! 🌸", reply_markup=shop_plus.share_markup(chat_id))
+                    done_msg = i18n.tu(chat_id, "order_done_mix", pack=pack)
                 else:
-                    _send_tg_message(chat_id, f"✅ {pack} нараховано! Дякуємо за покупку 🌸", reply_markup=shop_plus.share_markup(chat_id))
+                    done_msg = i18n.tu(chat_id, "order_done", pack=pack)
+                _send_tg_message(chat_id, done_msg, reply_markup=shop_plus.share_markup(chat_id))
                 check_achievements(chat_id)
-                push_notification(chat_id, "order_done", f"✅ {pack} нараховано! Дякуємо за покупку 🌸")
+                push_notification(chat_id, "order_done", done_msg)
                 invalidate_user_read_cache(chat_id)
                 _json_response(self, {"ok": True, "message": f"Замовлення {order_id} виконано"}); return
             elif action == "channel":
@@ -4054,8 +4084,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             elif action == "no":
                 if not cancel_order_and_refund(order_id):
                     _json_response(self, {"ok": False, "error": "Замовлення вже оброблено"}); return
-                _send_tg_message(chat_id, f"❌ Ваше замовлення ({pack}) відхилено. Зверніться в підтримку.")
-                push_notification(chat_id, "order_canceled", f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
+                cancel_msg = i18n.tu(chat_id, "order_canceled", pack=pack)
+                _send_tg_message(chat_id, cancel_msg)
+                push_notification(chat_id, "order_canceled", cancel_msg)
                 invalidate_user_read_cache(chat_id)
                 _json_response(self, {"ok": True, "message": f"Замовлення {order_id} відхилено"}); return
             _json_response(self, {"ok": False, "error": "Невідома дія"}); return
@@ -4969,7 +5000,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 db_exec("UPDATE orders SET fazercards_status=? WHERE id=?", (order_status, oid))
                 if order_status == "completed":
                     db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?", (created_at_now(), oid))
-                    done_msg = f"✅ {pck} нараховано! Дякуємо 🌸"
+                    done_msg = i18n.tu(chid, "order_done", pack=pck)
                     _send_tg_message(chid, done_msg)
                     _send_tg_message(MY_ID, f"✅ АВТО-ВИДАЧА ЗАВЕРШЕНА\n🆔 {oid}\n📦 {pck}\n🎮 {pid}\n💵 {amt} грн\n📦 FazerCards: {fc_order_id}")
                     check_achievements(chid)
@@ -5106,7 +5137,7 @@ def _fazercards_poller_worker():
                     if fc_status == "completed":
                         db_exec("UPDATE orders SET status='done', completed_at=? WHERE id=?",
                                 (created_at_now(), oid))
-                        _send_tg_message(chid, f"✅ {pck} нараховано! Дякуємо 🌸")
+                        _send_tg_message(chid, i18n.tu(chid, "order_done", pack=pck))
                         _send_tg_message(MY_ID,
                             f"✅ АВТО-ВИДАЧА ЗАВЕРШЕНА (poller)\n🆔 {oid}\n📦 {pck}\n"
                             f"🎮 {pid}\n💵 {amt} грн\n📦 FazerCards: {fc_oid}")
@@ -5411,8 +5442,9 @@ def format_calc_result(budget: int) -> str:
     lines.append(f"⚡ Ефективність: {ratio} UC/грн")
     return "\n".join(lines)
 
-def status_text(s):
-    return {"pending": "очікує виконання", "done": "виконано", "canceled": "відхилено"}.get(s, s)
+def status_text(s, lang=None, user_id=None):
+    code = lang or (i18n.get_user_lang(user_id) if user_id else "uk")
+    return i18n.status_text(s, code)
 
 def created_at_now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -5739,33 +5771,36 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif arg.startswith("src_"):
             shop_plus.record_acquisition_source(uid, arg, is_new_user=not bool(existed))
     webapp_url = get_miniapp_url()
+    lang = i18n.get_user_lang(uid)
     if webapp_url:
         mini_app_btn = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🌸 Відкрити Mini App", web_app=WebAppInfo(url=webapp_url))
+            InlineKeyboardButton(i18n.t(lang, "btn_miniapp"), web_app=WebAppInfo(url=webapp_url))
         ]])
     else:
         mini_app_btn = None
-    await update.message.reply_text(
-        "🌸 Nezuko UC Shop\n\n"
-        "Вітаю!\n"
-        "Тут можна швидко та зручно придбати:\n"
-        "• UC та Prime для PUBG Mobile\n"
-        "• Telegram Premium\n"
-        "• Зірки (Stars)\n\n"
-        "Telegram-послуги (Premium і зірки) доступні тільки в Mini App.\n\n"
-        "Обери зручний спосіб:\n"
-        "• Відкрити Mini App\n"
-        "• Або скористатися кнопками нижче",
-        reply_markup=mini_app_btn
-    )
-    await update.message.reply_text("⬇️ Або обери дію:", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
+    hello = i18n.t(lang, "start_hello")
+    if lang == "uk":
+        hello = (
+            "🌸 Nezuko UC Shop\n\n"
+            "Вітаю!\n"
+            "Тут можна швидко та зручно придбати:\n"
+            "• UC та Prime для PUBG Mobile\n"
+            "• Telegram Premium\n"
+            "• Зірки (Stars)\n\n"
+            "Telegram-послуги (Premium і зірки) доступні тільки в Mini App.\n\n"
+            "Обери зручний спосіб:\n"
+            "• Відкрити Mini App\n"
+            "• Або скористатися кнопками нижче"
+        )
+    await update.message.reply_text(hello, reply_markup=mini_app_btn)
+    await update.message.reply_text(i18n.t(lang, "start_choose"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
 
 async def achievements_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     earned = db_query("SELECT achievement_id FROM user_achievements WHERE user_id=?", (uid,))
     earned_set = {r[0] for r in earned}
     total_all = len(ACHIEVEMENTS)
-    msg = f"🏅 МОЇ ДОСЯГНЕННЯ ({len(earned_set)}/{total_all}):\n\n"
+    msg = i18n.tu(uid, "achs_title", earned=len(earned_set), total=total_all)
     for aid, ach in ACHIEVEMENTS.items():
         if aid in earned_set:
             msg += f"✅ {ach['emoji']} {ach['name']}\n"
@@ -5787,18 +5822,39 @@ async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first_seen = (profile[0] or "")[:10] if profile else "—"
     vip = shop_plus.get_user_vip(uid)
     vip_line = ""
+    lang = i18n.get_user_lang(uid)
     if vip.get("active"):
-        vip_line = f"{vip.get('name')} до {vip.get('expires_at')}\nЗнижка {vip.get('discount_pct')}% · бонус балів {vip.get('points_pct')}%\n\n"
+        vip_line = i18n.t(
+            lang, "vip_line",
+            name=vip.get("name"), until=vip.get("expires_at"),
+            disc=vip.get("discount_pct"), pts=vip.get("points_pct"),
+        )
     await update.message.reply_text(
-        f"👤 ПРОФІЛЬ\n\n"
-        f"🆔 ID: {uid}\n"
-        f"📅 З нами з: {first_seen}\n\n"
-        f"{vip_line}"
-        f"💰 Витрачено: {total_spent} грн\n"
-        f"💎 Донатовано UC: {total_uc} UC\n"
-        f"📦 Замовлень: {len(done_orders)}\n\n"
-        f"🪙 Бали: {pts}\n"
-        f"🏅 Досягнень: {ach_count}/{len(ACHIEVEMENTS)}"
+        i18n.t(lang, "profile_title") + i18n.t(
+            lang, "profile_body",
+            uid=uid, since=first_seen, vip=vip_line, spent=total_spent,
+            uc=total_uc, orders=len(done_orders), pts=pts,
+            achs=ach_count, total=len(ACHIEVEMENTS),
+            lang_name=i18n.lang_name(lang),
+        ),
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton(i18n.LANG_NATIVE["uk"], callback_data="setlang:uk"),
+            InlineKeyboardButton(i18n.LANG_NATIVE["ru"], callback_data="setlang:ru"),
+            InlineKeyboardButton(i18n.LANG_NATIVE["en"], callback_data="setlang:en"),
+        ]]),
+    )
+
+
+async def language_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    lang = i18n.get_user_lang(uid)
+    await update.message.reply_text(
+        i18n.t(lang, "lang_prompt"),
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton(i18n.LANG_NATIVE["uk"], callback_data="setlang:uk"),
+            InlineKeyboardButton(i18n.LANG_NATIVE["ru"], callback_data="setlang:ru"),
+            InlineKeyboardButton(i18n.LANG_NATIVE["en"], callback_data="setlang:en"),
+        ]]),
     )
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5817,60 +5873,34 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("🔑 Пароль:", reply_markup=ReplyKeyboardRemove())
 
 async def shop_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🛍 Оберіть категорію:\n· · · K · · ·", reply_markup=SHOP_KB)
+    uid = update.effective_user.id
+    await update.message.reply_text(i18n.tu(uid, "shop_choose_cat_mark"), reply_markup=get_shop_kb(uid))
 
 async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Оберіть пакет:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True))
+    uid = update.effective_user.id
+    await update.message.reply_text(i18n.tu(uid, "choose_pack"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True))
 
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    lang = i18n.get_user_lang(uid)
     btns = InlineKeyboardMarkup([
-        [InlineKeyboardButton("💬 Питання/Спілкування", callback_data="tkt_cat_💬 Питання/Спілкування")],
-        [InlineKeyboardButton("🐛 Баг", callback_data="tkt_cat_🐛 Баг")],
-        [InlineKeyboardButton("📦 Проблема з замовленням", callback_data="tkt_cat_📦 Проблема з замовленням")],
-        [InlineKeyboardButton("💳 Питання по оплаті", callback_data="tkt_cat_💳 Питання по оплаті")],
-        [InlineKeyboardButton("💬 Написати @Manager_Nezuko", url="https://t.me/Manager_Nezuko")],
+        [InlineKeyboardButton(i18n.t(lang, "support_q"), callback_data="tkt_cat_💬 Питання/Спілкування")],
+        [InlineKeyboardButton(i18n.t(lang, "support_bug"), callback_data="tkt_cat_🐛 Баг")],
+        [InlineKeyboardButton(i18n.t(lang, "support_order"), callback_data="tkt_cat_📦 Проблема з замовленням")],
+        [InlineKeyboardButton(i18n.t(lang, "support_pay"), callback_data="tkt_cat_💳 Питання по оплаті")],
+        [InlineKeyboardButton(i18n.t(lang, "support_manager"), url="https://t.me/Manager_Nezuko")],
     ])
     await update.message.reply_text(
-        "🎫 *Підтримка 24/7*\n\nОберіть категорію тікету або напишіть напряму менеджеру:",
+        i18n.t(lang, "support_title"),
         reply_markup=btns, parse_mode="Markdown"
     )
 
-DEFAULT_POLICY_TEXT = (
-    "📄 *ПОЛІТИКА МАГАЗИНУ UC*\n\n"
-    "Наш магазин надає послуги з поповнення UC для гравців PUBG Mobile. "
-    "Оформлюючи замовлення, клієнт погоджується з правилами роботи магазину.\n\n"
-    "*1. Оформлення замовлення*\n"
-    "Клієнт самостійно обирає потрібний пакет UC та вказує свій ігровий ID. "
-    "Перед оплатою необхідно уважно перевірити правильність введених даних.\n\n"
-    "*2. Оплата*\n"
-    "Замовлення передається в обробку тільки після підтвердження оплати. "
-    "Якщо оплата не була здійснена або не підтверджена, замовлення не виконується.\n\n"
-    "*3. Виконання замовлення*\n"
-    "Після оплати UC нараховуються на вказаний клієнтом ігровий ID. "
-    "Час виконання може залежати від навантаження та доступності сервісу.\n\n"
-    "*4. Відповідальність клієнта*\n"
-    "Магазин не несе відповідальності за помилки у введеному ігровому ID. "
-    "Якщо клієнт вказав неправильний ID, повернення коштів або повторне нарахування не гарантується.\n\n"
-    "*5. Повернення коштів*\n"
-    "Повернення коштів можливе лише у випадку, якщо замовлення ще не було виконано. "
-    "Після успішного нарахування UC повернення коштів не здійснюється.\n\n"
-    "*6. Підтримка*\n"
-    "Якщо виникли питання або проблеми із замовленням, клієнт може звернутися до підтримки. "
-    "Ми намагаємося допомогти кожному клієнту якнайшвидше.\n"
-    "Підтримка: @Manager_Nezuko\n\n"
-    "*7. Зміна правил*\n"
-    "Магазин залишає за собою право змінювати ці правила. "
-    "Актуальна політика діє на момент оформлення замовлення.\n\n"
-    "*8. Флуд у особисті повідомлення*\n"
-    "Якщо клієнт після оформлення замовлення починає надсилати повідомлення на кшталт «Де мої UC?» — "
-    "магазин має право відмовити в обслуговуванні. Писати нагадування допустимо лише якщо з моменту "
-    "замовлення пройшло більше 10 хвилин.\n\n"
-    "_Оформлюючи замовлення, клієнт підтверджує, що ознайомився з цією політикою та погоджується з її умовами._"
-)
+DEFAULT_POLICY_TEXT = i18n.POLICY_TEXTS["uk"]
 
-def get_policy_text() -> str:
+def get_policy_text(lang=None, user_id=None) -> str:
     saved = get_setting("policy_text")
-    return saved if saved else DEFAULT_POLICY_TEXT
+    code = lang or (i18n.get_user_lang(user_id) if user_id else "uk")
+    return i18n.policy_for_lang(code, saved)
 
 def policy_text_for_display(text: str) -> str:
     """Mini App shows policy as plain/HTML text, so drop Markdown escapes."""
@@ -5882,7 +5912,8 @@ def policy_text_for_telegram(text: str) -> str:
     return re.sub(r'(@[A-Za-z0-9]+)_([A-Za-z0-9_]+)', r'\1\\_\2', clean)
 
 async def policy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt = policy_text_for_telegram(get_policy_text())
+    uid = update.effective_user.id
+    txt = policy_text_for_telegram(get_policy_text(user_id=uid))
     try:
         await update.message.reply_text(txt, parse_mode="Markdown")
     except Exception:
@@ -5894,9 +5925,10 @@ async def policy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reviews_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     review_id_col = _reviews_id_column()
     revs = db_query(f"SELECT user, text FROM reviews ORDER BY {review_id_col} DESC LIMIT 15")
+    uid = update.effective_user.id
     if not revs:
-        await update.message.reply_text("🌟 Відгуків ще немає."); return
-    msg = "🌟 ОСТАННІ ВІДГУКИ:\n\n"
+        await update.message.reply_text(i18n.tu(uid, "no_reviews")); return
+    msg = i18n.tu(uid, "reviews_title")
     for r in revs: msg += f"👤 {r[0]}: {r[1]}\n\n"
     await update.message.reply_text(msg[:4096])
 
@@ -5904,33 +5936,21 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     order = db_query_one("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC LIMIT 1", (uid,))
     if not order:
-        await update.message.reply_text("📭 У вас ще немає замовлень."); return
-    await update.message.reply_text(f"📦 Останній заказ:\n🆔 {order[0]}\n🎁 {order[1]}\n📌 Статус: {status_text(order[2])}")
+        await update.message.reply_text(i18n.tu(uid, "no_orders")); return
+    await update.message.reply_text(i18n.tu(uid, "last_order", id=order[0], pack=order[1], status=status_text(order[2], user_id=uid)))
 
 async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     orders = db_query("SELECT id, pack, status FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC LIMIT 5", (uid,))
     if not orders:
-        await update.message.reply_text("📭 У вас ще немає замовлень.\n· · · U · · ·"); return
-    msg = "📋 Останні замовлення:\n\n"
-    for o in orders: msg += f"🆔 {o[0]}\n🎁 {o[1]}\n📌 {status_text(o[2])}\n\n"
+        await update.message.reply_text(i18n.tu(uid, "no_orders_mark")); return
+    msg = i18n.tu(uid, "recent_orders")
+    for o in orders: msg += f"🆔 {o[0]}\n🎁 {o[1]}\n📌 {status_text(o[2], user_id=uid)}\n\n"
     await update.message.reply_text(msg)
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "ℹ️ Як користуватися ботом:\n\n"
-        "1. «🛍 Магазин» → обери категорію\n"
-        "2. Оберіть пакет UC\n"
-        "3. Введіть ігровий ID\n"
-        "4. Напишіть «ОК» та оплатіть\n"
-        "5. Після оплати натисніть «✅ Я оплатив»\n\n"
-        "Підтримка 24/7: /support\n"
-        "Політика: /policy\n"
-        "Статус: /status\n"
-        "Профіль: /profile\n"
-        "Досягнення: /achievements\n\n"
-        "· · E · · · · · · · · ·"
-    )
+    uid = update.effective_user.id
+    await update.message.reply_text(i18n.tu(uid, "help_text"))
 
 async def mypromos_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
@@ -5938,16 +5958,16 @@ async def mypromos_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ref_discounts = db_query("SELECT id FROM ref_discounts WHERE user_id=?", (uid,))
     pts = get_points(uid)
     if not bonuses and not ref_discounts:
-        await update.message.reply_text(f"🎁 Активних бонусів немає.\n🪙 Бали: {pts}"); return
-    msg = f"🎁 АКТИВНІ БОНУСИ:\n\n"
+        await update.message.reply_text(i18n.tu(uid, "no_bonuses", pts=pts)); return
+    msg = i18n.tu(uid, "active_bonuses")
     counts = {}
     for bt, _ in bonuses:
         counts[bt] = counts.get(bt, 0) + 1
     for bt, cnt in counts.items():
         msg += f"✅ {BONUS_TYPES.get(bt, bt)} × {cnt}\n"
     if ref_discounts:
-        msg += f"✅ Реферальна знижка 1% × {len(ref_discounts)}\n"
-    msg += f"\n🪙 Бали: {pts}"
+        msg += i18n.tu(uid, "ref_discount", n=len(ref_discounts))
+    msg += i18n.tu(uid, "points_line", pts=pts)
     await update.message.reply_text(msg)
 
 async def calc_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5958,11 +5978,11 @@ async def calc_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if raw.isdigit():
             budget = int(raw)
             if budget < 1 or budget > 500000:
-                await update.message.reply_text("❌ Введіть суму від 1 до 500 000 грн."); return
+                await update.message.reply_text(i18n.tu(uid, "calc_range")); return
             await update.message.reply_text(format_calc_result(budget), parse_mode="Markdown"); return
     user_states[uid] = "WAIT_CALC_BUDGET"
     await update.message.reply_text(
-        "🧮 *UC Калькулятор*\n\nВведіть вашу суму в гривнях, і я покажу яка комбінація паків дасть максимум UC.\n\n💬 Наприклад: `500`",
+        i18n.tu(uid, "calc_intro"),
         parse_mode="Markdown",
         reply_markup=ReplyKeyboardRemove()
     )
@@ -6603,21 +6623,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state == "ADMIN_MODE" and is_admin(uid):
         _admin_touch(uid)
 
-    if text == "📄 Політика":
+    if i18n.is_btn(text, "btn_policy"):
         await policy_command(update, context); return
 
-    if text == "🌸 Відкрити Mini App":
+    if i18n.is_btn(text, "btn_miniapp"):
         webapp_url = get_miniapp_url()
+        lang = i18n.get_user_lang(uid)
         if webapp_url:
             await update.message.reply_text(
-                "🌸 Натисни кнопку нижче щоб відкрити Mini App:",
+                i18n.t(lang, "miniapp_open"),
                 reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("🌸 Відкрити Mini App", web_app=WebAppInfo(url=webapp_url))
+                    InlineKeyboardButton(i18n.t(lang, "btn_miniapp"), web_app=WebAppInfo(url=webapp_url))
                 ]])
             )
         else:
-            await update.message.reply_text("❌ Mini App тимчасово недоступний.")
+            await update.message.reply_text(i18n.t(lang, "miniapp_unavailable"))
         return
+
+    if i18n.is_btn(text, "btn_lang"):
+        await language_command(update, context); return
 
     if growth_features.get_review_pending(uid):
         result = growth_features.save_order_review(uid, text, username=(update.effective_user.username or ""))
@@ -6841,41 +6865,41 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Невірний код. Почніть заново /admin.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
         return
 
-    if text == "🛍 Магазин":
-        await update.message.reply_text("🛍 Оберіть категорію:", reply_markup=SHOP_KB); return
+    if i18n.is_btn(text, "btn_shop"):
+        await update.message.reply_text(i18n.tu(uid, "shop_choose_cat"), reply_markup=get_shop_kb(uid)); return
 
-    if text == "🔙 Назад":
-        await update.message.reply_text("Головне меню", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
+    if i18n.is_btn(text, "btn_back"):
+        await update.message.reply_text(i18n.tu(uid, "main_menu"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
 
-    if text == "⭐ Бали за зірки":
-        msg = "⭐ *Купити бали за Telegram Stars*\n\nОбери пакет — зірки спишуться з твого балансу Telegram, а бали зарахуються одразу після оплати.\n\n"
+    if i18n.is_btn(text, "btn_stars"):
+        msg = i18n.tu(uid, "stars_intro")
         for p in STARS_PACKAGES:
             msg += f"• {p['label']}\n"
         buttons = [[InlineKeyboardButton(p["label"], callback_data=f"stars_buy_{p['id']}")] for p in STARS_PACKAGES]
         await update.message.reply_text(msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)); return
 
-    if text == "🏆 Топ донатерів":
+    if i18n.is_btn(text, "btn_top"):
         rows = db_query(
             f"SELECT MAX(user) as user, chat_id, SUM({sql_amount_int('amount')}) as total "
             "FROM orders WHERE status='done' GROUP BY chat_id ORDER BY total DESC LIMIT 10"
         )
         if not rows:
-            await update.message.reply_text("🏆 Поки немає даних.\n· O ·"); return
+            await update.message.reply_text(i18n.tu(uid, "top_empty")); return
         medals = ["🥇", "🥈", "🥉"] + ["🏅"] * 7
-        msg = "🏆 ТОП-10 ДОНАТЕРІВ:\n\n"
+        msg = i18n.tu(uid, "top_title")
         for i, (user, cid, total) in enumerate(rows):
             name = user_label(user, cid)
             msg += f"{medals[i]} {name} — {total} грн\n"
         await update.message.reply_text(msg); return
 
-    if text == "🏅 Досягнення":
+    if i18n.is_btn(text, "btn_achs"):
         await achievements_command(update, context); return
 
-    if text == "🎁 Промокод":
+    if i18n.is_btn(text, "btn_promo"):
         user_states[uid] = "WAIT_PROMO_CODE"
-        await update.message.reply_text("🎁 Введіть промокод:", reply_markup=ReplyKeyboardRemove()); return
+        await update.message.reply_text(i18n.tu(uid, "promo_prompt"), reply_markup=ReplyKeyboardRemove()); return
 
-    if text == "👥 Реферал":
+    if i18n.is_btn(text, "btn_referral"):
         bot_username = context.bot.username
         ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
         stats = growth_features.get_referral_stats(uid)
@@ -6894,22 +6918,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             markup = InlineKeyboardMarkup([[InlineKeyboardButton("💸 Вивести на карту", callback_data="ref_withdraw_start")]])
         await update.message.reply_text(msg, reply_markup=markup); return
 
-    if text == "💸 Купити UC":
-        await update.message.reply_text("Оберіть пакет:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True)); return
+    if i18n.is_btn(text, "btn_buy_uc"):
+        await update.message.reply_text(i18n.tu(uid, "choose_pack"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True)); return
 
-    if text == "👑 Prime":
+    if i18n.is_btn(text, "btn_prime"):
         await update.message.reply_text("Оберіть Prime:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PACKS.keys()], resize_keyboard=True)); return
 
-    if text == "👑 Prime Plus":
+    if i18n.is_btn(text, "btn_prime_plus"):
         await update.message.reply_text("Оберіть Prime Plus:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PLUS_PACKS.keys()], resize_keyboard=True)); return
 
-    if text == "👑 Royal Pass":
+    if i18n.is_btn(text, "btn_rp"):
         await update.message.reply_text("Оберіть Royal Pass:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RP_PACKS.keys()], resize_keyboard=True)); return
 
-    if text == "🎁 Бонус Пасс":
+    if i18n.is_btn(text, "btn_bonus_pass"):
         await update.message.reply_text("Оберіть Бонус Пасс:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in BONUS_PASS_PACKS.keys()], resize_keyboard=True)); return
 
-    if text == "⭐️ Набори Підйом":
+    if i18n.is_btn(text, "btn_rise"):
         await update.message.reply_text(
             "⭐️ *Набори Підйом*\n\n"
             "⚠️ Кожний набір купується лише *1 раз*!\n"
@@ -6923,41 +6947,41 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text == "🎁 Старі подарки Telegram" or is_discontinued_tg_gift(text):
         await update.message.reply_text(
             f"❌ {DISCONTINUED_TG_GIFT_ERROR}.",
-            reply_markup=SHOP_KB,
+            reply_markup=get_shop_kb(uid),
         )
         return
 
-    if text == "💖 Підтримати бота":
+    if i18n.is_btn(text, "btn_donate"):
         btns = InlineKeyboardMarkup(
             [[InlineKeyboardButton(f"💳 {a} грн", callback_data=f"donate_amount_{a}") for a in DONATE_AMOUNTS[:3]],
              [InlineKeyboardButton(f"💳 {a} грн", callback_data=f"donate_amount_{a}") for a in DONATE_AMOUNTS[3:]],
-             [InlineKeyboardButton("✍️ Своя сума", callback_data="donate_custom")]]
+             [InlineKeyboardButton(i18n.tu(uid, "donate_custom"), callback_data="donate_custom")]]
         )
         await update.message.reply_text(
-            "💖 *Підтримати бота*\n\nОбери суму підтримки (гривнями або зірками Telegram):",
+            i18n.tu(uid, "donate_intro"),
             reply_markup=btns, parse_mode="Markdown"
         )
         return
 
-    if text == "🆘 Підтримка":
+    if i18n.is_btn(text, "btn_support"):
         await support_command(update, context); return
 
-    if text == "📋 Мої замовлення":
+    if i18n.is_btn(text, "btn_orders"):
         await history_command(update, context); return
 
-    if text == "📄 Політика":
+    if i18n.is_btn(text, "btn_policy"):
         await policy_command(update, context); return
 
-    if text == "🧮 UC Калькулятор":
+    if i18n.is_btn(text, "btn_calc"):
         await calc_command(update, context); return
 
     if state == "WAIT_CALC_BUDGET":
         raw = text.replace(" ", "").replace(",", "").replace("грн", "").replace("₴", "")
         if not raw.isdigit():
-            await update.message.reply_text("❌ Введіть число, наприклад: `500`", parse_mode="Markdown"); return
+            await update.message.reply_text(i18n.tu(uid, "calc_need_number"), parse_mode="Markdown"); return
         budget = int(raw)
         if budget < 1 or budget > 500000:
-            await update.message.reply_text("❌ Введіть суму від 1 до 500 000 грн."); return
+            await update.message.reply_text(i18n.tu(uid, "calc_range")); return
         user_states[uid] = None
         await update.message.reply_text(
             format_calc_result(budget),
@@ -7111,14 +7135,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if state is not None:
         await update.message.reply_text(
-            "⬆️ Будь ласка, введіть відповідь на попереднє запитання або натисніть /start щоб почати заново.",
+            i18n.tu(uid, "need_answer"),
             reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         )
         return
 
     if not is_admin(uid):
         await update.message.reply_text(
-            "Не розумію команду. Скористайтесь меню нижче або введіть /start.",
+            i18n.tu(uid, "unknown_cmd"),
             reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         )
 
@@ -7134,6 +7158,29 @@ async def _edit_cb_message(q, text, reply_markup=None, parse_mode=None):
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     data = q.data if q else ""
+    if data.startswith("setlang:"):
+        lang = data.split(":", 1)[1]
+        uid = q.from_user.id
+        if not i18n.is_supported_lang(lang):
+            try:
+                await q.answer("Invalid language", show_alert=True)
+            except Exception:
+                pass
+            return
+        saved = i18n.set_user_lang(uid, lang)
+        try:
+            await q.answer(i18n.t(saved, "lang_saved", lang_name=i18n.lang_name(saved)))
+        except Exception:
+            pass
+        try:
+            await context.bot.send_message(
+                uid,
+                i18n.t(saved, "lang_saved", lang_name=i18n.lang_name(saved)),
+                reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True),
+            )
+        except Exception:
+            pass
+        return
     if data.startswith("chpost_order:"):
         if not is_admin(q.from_user.id):
             return
@@ -7278,7 +7325,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "leave_review":
         user_states[q.from_user.id] = "WAIT_REVIEW"
-        await context.bot.send_message(q.from_user.id, "✍️ Напишіть ваш відгук:")
+        await context.bot.send_message(q.from_user.id, i18n.tu(q.from_user.id, "write_review"))
         return
 
     if data.startswith("donate_amount_") or data == "donate_custom":
@@ -7441,11 +7488,11 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
         shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=False)
         if "Мікс UC" in pack:
-            done_msg = f"✅ Мікс UC нараховано! 🎉\n💎 {dynamic_label(pack)}\nУсі UC вже у грі. Дякуємо! 🌸"
+            done_msg = i18n.tu(chat_id, "order_done_mix", pack=dynamic_label(pack))
         else:
-            done_msg = f"✅ {dynamic_label(pack)} нараховано! Дякуємо 🌸"
+            done_msg = i18n.tu(chat_id, "order_done", pack=dynamic_label(pack))
         share = shop_plus.share_markup(chat_id)
-        share_btn = InlineKeyboardMarkup([[InlineKeyboardButton("📣 Поділитися з кланом", url=share["inline_keyboard"][0][0]["url"])]])
+        share_btn = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.tu(chat_id, "share_clan"), url=share["inline_keyboard"][0][0]["url"])]])
         try: await context.bot.send_message(chat_id, done_msg, reply_markup=share_btn)
         except: pass
         check_achievements(chat_id)
@@ -7468,7 +7515,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not cancel_order_and_refund(order_id):
             await _edit_cb_message(q, "⚠️ Замовлення вже оброблено."); return
         log_admin_action(q.from_user.id, "ORDER_CANCELED", f"order={order_id} pack={pack} user={chat_id}")
-        try: await context.bot.send_message(chat_id, f"❌ Замовлення ({pack}) відхилено. Зверніться в підтримку.")
+        try: await context.bot.send_message(chat_id, i18n.tu(chat_id, "order_canceled", pack=pack))
         except: pass
         invalidate_user_read_cache(chat_id)
         await _edit_cb_message(q, f"❌ Замовлення {order_id} відхилено.")
@@ -7511,7 +7558,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         if _exec_rowcount(cur) != 1:
             await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
-        try: await context.bot.send_message(spin[0], "❌ Ваш запит на платне колесо відхилено. Зверніться в підтримку.")
+        try: await context.bot.send_message(spin[0], i18n.tu(spin[0], "paid_wheel_rejected"))
         except: pass
         await q.edit_message_text(f"❌ Запит #{spin_id} відхилено.\n👤 {'@'+spin[1] if spin[1] else str(spin[0])}")
         return
@@ -7633,7 +7680,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_states[q.from_user.id] = {"step": "TICKET_MSG", "category": category}
         await context.bot.send_message(
             q.from_user.id,
-            f"✍️ Ви обрали: *{category}*\n\nНапишіть ваше повідомлення (до 1000 символів):",
+            i18n.tu(q.from_user.id, "ticket_chosen", category=category),
             parse_mode="Markdown"
         )
         return
@@ -7754,6 +7801,8 @@ def main():
     app.add_handler(CommandHandler("msg", msg_command))
     app.add_handler(CommandHandler("achievements", achievements_command))
     app.add_handler(CommandHandler("profile", profile_command))
+    app.add_handler(CommandHandler("language", language_command))
+    app.add_handler(CommandHandler("lang", language_command))
     app.add_handler(CommandHandler("setprice", setprice_command))
     app.add_handler(CommandHandler("backup", backup_command))
     app.add_handler(CommandHandler("importdb", importdb_command))
@@ -7833,6 +7882,13 @@ def _configure_growth_features():
         notify_happy_hour_subscribers=growth_features.notify_happy_hour_price_subscribers,
     )
     shop_plus.ensure_schema()
+    i18n.configure(
+        db_query_one=db_query_one,
+        db_exec=db_exec,
+        created_at_now=created_at_now,
+        invalidate_user_read_cache=invalidate_user_read_cache,
+    )
+    i18n.ensure_schema()
     purge_discontinued_tg_gifts_from_cart()
     try:
         upgrade_telegram_id_columns_to_bigint(conn)

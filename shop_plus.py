@@ -2057,7 +2057,6 @@ def send_prime_renewal_reminders(now=None):
             mini = getter() or ""
         except Exception:
             mini = ""
-    markup = dm_miniapp_markup("👑 Продовжити Prime", "pack_prime")
     for order_id, chat_id, pack, completed_at, created_at in rows or []:
         months = _prime_duration_months(pack)
         remind_after = PRIME_REMINDER_DAYS.get(months)
@@ -2077,7 +2076,13 @@ def send_prime_renewal_reminders(now=None):
                 continue
         except Exception:
             continue
-        text = "Твій Prime закінчується через 2 дні — продовжити в 1 клік?"
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "prime_renew")
+            markup = dm_miniapp_markup(_i18n.tu(uid, "prime_renew_btn"), "pack_prime")
+        except Exception:
+            text = "Твій Prime закінчується через 2 дні — продовжити в 1 клік?"
+            markup = dm_miniapp_markup("👑 Продовжити Prime", "pack_prime")
         _send_markup(uid, text, markup)
         try:
             _db_exec(
@@ -2121,7 +2126,6 @@ def send_vip_renewal_reminders(now=None):
             mini = getter() or ""
         except Exception:
             mini = ""
-    markup = dm_miniapp_markup("👑 Продовжити VIP", "pack_vip")
     for user_id, tier, expires_at in rows or []:
         uid = _parse_int(user_id, 0) or 0
         exp_dt = _parse_dt(expires_at)
@@ -2144,10 +2148,16 @@ def send_vip_renewal_reminders(now=None):
             continue
         cfg = vip_tier_config(tier) or {}
         name = cfg.get("name") or "VIP"
-        text = (
-            f"Твій {name} закінчується через 2–3 дні.\n"
-            "Продовж доступ в 1 клік і збережи знижки та пріоритетну видачу 🌸"
-        )
+        try:
+            import i18n as _i18n
+            text = _i18n.tu(uid, "vip_renew", name=name)
+            markup = dm_miniapp_markup(_i18n.tu(uid, "vip_renew_btn"), "pack_vip")
+        except Exception:
+            text = (
+                f"Твій {name} закінчується через 2–3 дні.\n"
+                "Продовж доступ в 1 клік і збережи знижки та пріоритетну видачу 🌸"
+            )
+            markup = dm_miniapp_markup("👑 Продовжити VIP", "pack_vip")
         delivered = _send_markup(uid, text, markup)
         if not delivered:
             time.sleep(0.05)
@@ -2208,11 +2218,16 @@ def send_premium_renewal_reminders(now=None):
         except Exception:
             continue
         slug = startapp_slug_for_pack(pack) or "pack_premium"
-        markup = dm_miniapp_markup("💎 Продовжити Premium", slug)
-        text = (
-            f"Твій Telegram Premium на {months} міс. закінчується через 2–3 дні.\n"
-            "Продовжити підписку в 1 клік у магазині Nezuko 🌸"
-        )
+        try:
+            import i18n as _i18n
+            markup = dm_miniapp_markup(_i18n.tu(uid, "premium_renew_btn"), slug)
+            text = _i18n.tu(uid, "premium_renew", months=months)
+        except Exception:
+            markup = dm_miniapp_markup("💎 Продовжити Premium", slug)
+            text = (
+                f"Твій Telegram Premium на {months} міс. закінчується через 2–3 дні.\n"
+                "Продовжити підписку в 1 клік у магазині Nezuko 🌸"
+            )
         delivered = _send_markup(uid, text, markup)
         if not delivered:
             time.sleep(0.05)
