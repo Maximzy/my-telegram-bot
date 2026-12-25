@@ -663,7 +663,8 @@ def grant_vip(user_id, tier, days=None, source="admin", order_id=""):
         if exp_dt and exp_dt > now:
             start = exp_dt
     elif current.get("active") and int(current.get("tier") or 0) > tier:
-        return {"ok": True, "kept_higher": True, "vip": current}
+        if str(source or "") != "admin":
+            return {"ok": True, "kept_higher": True, "vip": current}
     expires = (start + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     _db_exec(
         "INSERT OR REPLACE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)",
@@ -736,7 +737,7 @@ def maybe_issue_emperor_gift(user_id, now=None):
     try:
         _db_exec(
             "INSERT OR IGNORE INTO promo_codes (code, bonus_type, bonus_value, uses_left, total_uses, created_at) VALUES (?,?,?,?,?,?)",
-            (code, "discount_custom_5", 5, 1, 1, _now()),
+            (code, "discount_custom_3", 3, 1, 1, _now()),
         )
         _db_exec(
             "INSERT OR IGNORE INTO vip_emperor_gifts (user_id, month_key, coupon_code, issued_at) VALUES (?,?,?,?)",
@@ -747,7 +748,7 @@ def maybe_issue_emperor_gift(user_id, now=None):
         return None
     _send_plain(
         user_id,
-        f"👑 VIP Імператор: ваш щомісячний подарунковий промокод −5% для друга: {code}",
+        f"👑 VIP Імператор: ваш щомісячний подарунковий промокод −3% для друга: {code}",
     )
     return code
 
@@ -766,6 +767,22 @@ def scan_emperor_gifts():
         if maybe_issue_emperor_gift(uid, now=now):
             issued += 1
     return issued
+
+
+def scan_vip_weekly_spins():
+    try:
+        rows = _db_query("SELECT user_id, expires_at FROM user_vip")
+    except Exception:
+        return 0
+    granted = 0
+    now = datetime.now()
+    for uid, expires in rows or []:
+        exp = _parse_dt(expires)
+        if not exp or now >= exp:
+            continue
+        if maybe_grant_vip_weekly_spin(uid):
+            granted += 1
+    return granted
 
 
 def maybe_grant_vip_weekly_spin(user_id):
@@ -897,7 +914,7 @@ def vip_tier_presentation(cfg):
         "Включає максимальний пріоритет видачі замовлень та обробки звернень у підтримці, "
         f"постійну персональну знижку −{cfg.get('discount_pct')}% на всі паки UC та PUBG-послуги, "
         f"+{cfg.get('points_pct')}% кешбеку балами, +{cfg.get('weekly_spins')} безкоштовні спіни щотижня "
-        "та 1 персональний подарунковий промокод −5% для друга раз на місяць."
+        "та 1 персональний подарунковий промокод −3% для друга раз на місяць."
     )
 
 
@@ -918,7 +935,7 @@ def vip_perk_lines(cfg):
     if cfg.get("support_priority"):
         lines.append("Максимальний пріоритет обробки звернень у підтримці")
     if cfg.get("monthly_gift"):
-        lines.append("1 персональний подарунковий промокод −5% для друга раз на місяць")
+        lines.append("1 персональний подарунковий промокод −3% для друга раз на місяць")
     return lines
 
 
@@ -1518,7 +1535,7 @@ def award_vip_bonus_points(order_id, user_id, amount, pack=None):
             points_per_uah = int((getter() or {}).get("points_per_uah") or 10)
         except Exception:
             points_per_uah = 10
-    bonus = max(0, int(amt * pct / 100.0) * max(1, points_per_uah))
+    bonus = max(0, int(amt * pct * max(1, points_per_uah) / 100.0))
     cap_pct = 15
     if getter:
         try:
@@ -1729,6 +1746,10 @@ def _worker_loop():
         except Exception as exc:
             logging.warning(f"emperor gift worker: {exc}")
         try:
+            scan_vip_weekly_spins()
+        except Exception as exc:
+            logging.warning(f"vip weekly spin worker: {exc}")
+        try:
             hh = get_happy_hour()
             if not hh.get("active") and _get_setting("happy_hour", ""):
                 stop_happy_hour()
@@ -1752,5 +1773,6 @@ async def job_queue_tick(context=None):
         send_prime_renewal_reminders()
         scan_completed_shop_plus()
         scan_emperor_gifts()
+        scan_vip_weekly_spins()
     except Exception as exc:
         logging.warning(f"shop_plus job tick: {exc}")

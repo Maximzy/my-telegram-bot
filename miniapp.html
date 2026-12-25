@@ -1839,19 +1839,31 @@ async function loadUserBonuses(force=false) {
 }
 
 let _userVip = null;
+function isVipPackName(packName) {
+  return /VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''));
+}
+
 function vipDiscountForPack(packName) {
   if (!_userVip || !_userVip.active) return 0;
-  if (/VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''))) return 0;
+  if (isVipPackName(packName)) return 0;
   if (String(packName || '').includes('Пасхальний') || String(packName || '').includes('Валентина')) return 0;
   return Number(_userVip.discount_pct || 0);
 }
 
 function pricedPack(packName, bonuses) {
   const base = prices[packName] || 0;
+  if (isVipPackName(packName)) return base;
   const vipPct = vipDiscountForPack(packName);
   const afterVip = vipPct > 0 ? discountedPrice(base, vipPct) : base;
   const pct = getPackDiscount(packName, bonuses);
   return pct > 0 ? discountedPrice(afterVip, pct) : afterVip;
+}
+
+function effectivePackDiscountPct(packName, bonuses) {
+  const base = prices[packName] || 0;
+  const shown = pricedPack(packName, bonuses);
+  if (!base || shown >= base) return 0;
+  return Math.max(1, Math.round(((base - shown) * 100) / base));
 }
 
 function clanAdjustedTotal(itemCount, subtotal) {
@@ -1870,29 +1882,31 @@ function clanAdjustedTotal(itemCount, subtotal) {
 
 function getPackDiscount(packName, bonuses) {
   if (!bonuses) bonuses = [];
-  const m = packName.match(/^(\d+)\s*UC/);
-  if (!m) {
-    if (bonuses.some(b => b.type === 'ref_discount')) return 1;
-    return 0;
-  }
-  const uc = parseInt(m[1]);
+  if (isVipPackName(packName)) return 0;
+  const m = String(packName || '').match(/^(\d+)\s*UC/);
+  const uc = m ? parseInt(m[1]) : 0;
   const isSmall = uc >= 30 && uc <= 660;
   const isMedium = uc >= 1800 && uc <= 8100;
+  const basePrice = prices[packName] || 0;
   let best = 0;
   for (const b of bonuses) {
-    if (isSmall && b.type?.startsWith('discount_small_')) {
+    if (m && isSmall && b.type?.startsWith('discount_small_')) {
       const pct = parseInt(b.type.split('_').pop()) || 0;
       if (pct > best) best = pct;
     }
-    if (isMedium && b.type?.startsWith('discount_medium_')) {
+    if (m && isMedium && b.type?.startsWith('discount_medium_')) {
       const pct = parseInt(b.type.split('_').pop()) || 0;
       if (pct > best) best = pct;
     }
     if (b.type?.startsWith('discount_custom_')) {
-      const minUc = b.min_uc || 0;
-      const maxUc = b.max_uc || 0;
-      if (minUc > 0 && maxUc > 0 && uc >= minUc && uc <= maxUc) {
-        const pct = parseInt(b.type.split('_')[2]) || 0;
+      const minUc = Number(b.min_uc || 0);
+      const maxUc = Number(b.max_uc || 0);
+      const minAmount = Number(b.min_amount || 0);
+      if (minAmount > 0 && basePrice < minAmount) continue;
+      const unrestricted = minUc === 0 && maxUc === 0;
+      const inRange = !!m && minUc > 0 && maxUc > 0 && uc >= minUc && uc <= maxUc;
+      if (unrestricted || inRange) {
+        const pct = parseInt(String(b.type).split('_')[2]) || 0;
         if (pct > best) best = pct;
       }
     }
@@ -2398,10 +2412,10 @@ function renderPopular() {
   const el = document.getElementById('popularList');
   el.innerHTML = keys.map(p => {
     const base = prices[p];
-    const pct = getPackDiscount(p, userBonuses);
+    const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct || vipDiscountForPack(p)}%</span></span>`
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
       : `<span class="pack-price">${base} грн</span>`;
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${esc(stripPackPrice(p))}</span>
@@ -2462,10 +2476,10 @@ function renderPackList(cat) {
   const isUcCat = String(cat || '').startsWith('uc');
   packListEl.innerHTML = riseNote + packs.map(p => {
     const base = prices[p];
-    const pct = getPackDiscount(p, userBonuses);
+    const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct || vipDiscountForPack(p)}%</span></span>`
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
       : `<span class="pack-price">${base} грн</span>`;
     const bell = isUcCat
       ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
@@ -2644,10 +2658,10 @@ async function selectPack(p) {
   if (uid) {
     if (!userBonuses.length) await loadUserBonuses();
     if (!canApplyShopNav(token)) return;
-    const bestDisc = getPackDiscount(p, userBonuses);
-    if (bestDisc > 0) {
-      const base = prices[p] || 0;
-      const dp = discountedPrice(base, bestDisc);
+    const base = prices[p] || 0;
+    const dp = pricedPack(p, userBonuses);
+    const bestDisc = effectivePackDiscountPct(p, userBonuses) || Math.max(getPackDiscount(p, userBonuses), vipDiscountForPack(p));
+    if (bestDisc > 0 && dp !== base) {
       document.getElementById('selPackPrice').innerHTML =
         '<s style="opacity:.4;font-weight:600;font-size:.72em">' + base + ' грн</s> ' +
         '<span style="color:#f9a8d4">' + dp + ' грн</span>';
@@ -2757,7 +2771,7 @@ function setMixCount(idx, delta) {
 
 function updateMixTotals() {
   const allPacks = [curPack, ...mixExtra];
-  const pct = getPackDiscount(curPack, userBonuses);
+  const pct = effectivePackDiscountPct(curPack, userBonuses);
   const curPackPrice = pricedPack(curPack, userBonuses);
   const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
   const clan = clanAdjustedTotal(allPacks.length, subtotal);
@@ -2793,7 +2807,7 @@ function goToPaymentDirect() {
   const gid = document.getElementById('gameIdInput').value.trim();
   const gnick = document.getElementById('gameNickInput').value.trim();
   const allPacks = [curPack, ...mixExtra];
-  const pct = getPackDiscount(curPack, userBonuses);
+  const pct = effectivePackDiscountPct(curPack, userBonuses);
   const curPackPrice = pricedPack(curPack, userBonuses);
   const subtotal = curPackPrice + mixExtra.reduce((s, p) => s + pricedPack(p, []), 0);
   const clan = clanAdjustedTotal(allPacks.length, subtotal);
@@ -2813,11 +2827,11 @@ function goToPaymentDirect() {
     const discLine = pct > 0
       ? `✂️ Знижка ${pct}% на перший пак · <img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки разом`
       : `<img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки в одному замовленні`;
-    document.getElementById('payDisc').textContent = discLine;
+    document.getElementById('payDisc').innerHTML = discLine;
   } else {
     mixFinalPack = ''; mixFinalAmount = 0;
     const base = prices[curPack] || 0;
-    const pct = getPackDiscount(curPack, userBonuses);
+    const pct = effectivePackDiscountPct(curPack, userBonuses);
     const dp = pricedPack(curPack, userBonuses);
         document.getElementById('payPackName').textContent = stripPackPrice(curPack);
     if (dp !== base) {
@@ -2912,11 +2926,16 @@ async function submitOrder() {
   }
   const isFlash = (Date.now() - visitTs) < 90000;
   const submitPack = mixFinalPack || curPack;
-    const submitAmount = mixFinalPack
+    const submitAmount = vipPay
+    ? (prices[curPack] || 0)
+    : mixFinalPack
     ? mixFinalAmount
-    : (() => {
-        return pricedPack(curPack, userBonuses);
-      })();
+    : pricedPack(curPack, userBonuses);
+  if (vipPay && !submitAmount) {
+    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    toast('Ціна VIP ще завантажується', 'error');
+    return;
+  }
   const _selCard = _payCards[_selectedCardIdx] || null;
   const _bankName = _selCard ? _selCard.bank_name : '';
   const payload = { user_id: uid, username: uname, pack: submitPack,
@@ -2940,7 +2959,7 @@ async function submitOrder() {
     if (r.final_price && !mixFinalPack) {
       const basePrice = prices[curPack] || 0;
       const fp = r.final_price;
-      const disc = r.discount || 0;
+      const disc = r.discount || r.vip_pct || 0;
       const donePayInfo = document.getElementById('donePayInfo');
       const donePayAmt = document.getElementById('donePayAmt');
       const donePayDisc = document.getElementById('donePayDisc');
@@ -4883,8 +4902,7 @@ async function refreshPayPoints() {
   if (!chk || !chk.checked) { _payPointsSpend = 0; return; }
   const amount = mixFinalPack ? mixFinalAmount : (() => {
     const base = prices[curPack] || 0;
-    const pct = getPackDiscount(curPack, userBonuses);
-    return pct > 0 ? discountedPrice(base, pct) : base;
+    return pricedPack(curPack, userBonuses);
   })();
   const ptsR = await api('/api/points?user_id=' + uid);
   const quote = await api('/api/points-quote', 'POST', { user_id: uid, amount, points_to_spend: ptsR.points || 0 });
@@ -6225,21 +6243,24 @@ async function buyVipPack(pack) {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
   if (!pack) { toast('Оберіть VIP рівень', 'error'); return; }
   bumpUiNav();
+  if (!prices[pack]) {
+    try {
+      const pricePayload = await api('/api/prices');
+      applyPricesPayload(pricePayload);
+    } catch (e) {}
+  }
+  const base = prices[pack] || 0;
+  if (!base) { toast('Ціна VIP ще завантажується', 'error'); return; }
   curPack = pack;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
   vipCheckoutActive = true;
   const pid = String(uid);
   const nick = 'VIP';
-  const gameId = document.getElementById('gameIdInput');
-  const gameNick = document.getElementById('gameNickInput');
-  if (gameId) gameId.value = pid;
-  if (gameNick) gameNick.value = nick;
   activateMiniTab('shop');
   ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopDone','shopTg','shopTgPay','shopGifts','shopGiftPay'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });
-  const base = prices[pack] || 0;
   const payPackName = document.getElementById('payPackName');
   const payAmt = document.getElementById('payAmt');
   const payDisc = document.getElementById('payDisc');

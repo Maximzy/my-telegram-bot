@@ -102,6 +102,8 @@ class ProdRegressionTests(unittest.TestCase):
         self.assertIn("player_nick", html)
         self.assertIn("String(uid)", body)
         self.assertIn("'VIP'", body)
+        self.assertNotIn("gameId.value", body)
+        self.assertNotIn("gameNick.value", body)
         self.assertIn("activateMiniTab('shop')", body)
         self.assertIn("showWithAnim(document.getElementById('shopPay'))", body)
         self.assertIn('onclick="backFromPay()"', html)
