@@ -1946,17 +1946,6 @@ function isVipPackName(packName) {
   return /VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''));
 }
 
-const GIFT_PACK_NAMES = [
-  '🐣 Пасхальний', '🎉 1 Квітня', '🍀 Патрика', '🌸 8 Березня',
-  '❤️ Валентина', '💝 Серце Валентина', '🧸 Новорічний', '🎄 Ялинка Новорічна'
-];
-
-function isGiftPackName(packName) {
-  const name = String(packName || '');
-  if (GIFT_PACK_NAMES.includes(name)) return true;
-  return GIFT_PACK_NAMES.some(gift => name.includes(gift) || gift.includes(name));
-}
-
 function vipDiscountForPack(packName) {
   if (!_userVip || !_userVip.active) return 0;
   if (isVipPackName(packName)) return 0;
@@ -3275,7 +3264,7 @@ function copyPaidSpinCard() {
     .catch(() => {});
 }
 
-const _receiptPreviewUrls = { pay: null, gift: null, tgPay: null };
+const _receiptPreviewUrls = { pay: null, tgPay: null };
 
 function clearReceiptInputs(prefix) {
   if (_receiptPreviewUrls[prefix]) {

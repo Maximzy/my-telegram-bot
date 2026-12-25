@@ -364,6 +364,36 @@ def is_discontinued_tg_gift(pack) -> bool:
     return str(pack or "").strip() in TG_GIFTS
 
 
+def is_sellable_cart_pack(pack) -> bool:
+    name = str(pack or "").strip()
+    return bool(name) and name in ALL_PACKS and not is_discontinued_tg_gift(name)
+
+
+def purge_discontinued_tg_gifts_from_cart() -> int:
+    """Remove leftover discontinued Telegram gift rows from carts. Orders stay untouched."""
+    names = tuple(TG_GIFTS.keys())
+    if not names:
+        return 0
+    placeholders = ",".join("?" for _ in names)
+    try:
+        result = db_exec(f"DELETE FROM cart WHERE pack IN ({placeholders})", names)
+        deleted = max(0, _exec_rowcount(result))
+    except Exception as exc:
+        logging.warning("failed to purge discontinued gift cart rows: %s", exc)
+        return 0
+    if deleted:
+        try:
+            invalidate_all_read_caches()
+        except Exception:
+            pass
+    return deleted
+
+
+def sellable_cart_count(user_id) -> int:
+    rows = db_query("SELECT pack FROM cart WHERE user_id=?", (user_id,)) or []
+    return sum(1 for row in rows if is_sellable_cart_pack(row[0]))
+
+
 def resolve_tg_order_price(pack: str):
     """Authoritative Telegram Stars / Premium price from live settings."""
     pack = str(pack or "").strip()
@@ -2308,6 +2338,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             orders2 = db_query("SELECT id, pack, status, player_id, created_at, amount, payment_bank FROM orders WHERE chat_id=? ORDER BY created_at DESC, id DESC", (target_id2,))
             points_row2 = db_query_one("SELECT points FROM user_points WHERE user_id=?", (target_id2,))
             bonuses2 = db_query("SELECT id, bonus_type, bonus_value, used, created_at FROM user_bonuses WHERE user_id=? ORDER BY id DESC", (target_id2,))
+            purge_discontinued_tg_gifts_from_cart()
             cart2 = db_query("SELECT id, pack, added_at FROM cart WHERE user_id=? ORDER BY id DESC", (target_id2,))
             achievements2 = db_query("SELECT achievement_id FROM user_achievements WHERE user_id=?", (target_id2,))
             is_banned2 = bool(db_query_one("SELECT user_id FROM banned_users WHERE user_id=?", (target_id2,)))
@@ -2326,7 +2357,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "orders": [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3], "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "payment_bank": r[6] or ""} for r in orders2],
                 "points": points_row2[0] if points_row2 else 0,
                 "bonuses": [{"id": r[0], "bonus_type": r[1], "value": r[2], "used": bool(r[3]), "created_at": (r[4] or "")[:16]} for r in bonuses2],
-                "cart": [{"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]} for r in cart2],
+                "cart": [
+                    {"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]}
+                    for r in cart2
+                    if is_sellable_cart_pack(r[1])
+                ],
                 "achievements": [r[0] for r in achievements2],
             }); return
 
@@ -2839,6 +2874,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
+            purge_discontinued_tg_gifts_from_cart()
             cached_cart = get_user_read_cache(user_id, "cart")
             if cached_cart is not None:
                 _json_response(self, cached_cart); return
@@ -2846,7 +2882,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             items = [
                 {"id": r[0], "pack": r[1], "added_at": (r[2] or "")[:16]}
                 for r in rows
-                if r[1] in ALL_PACKS
+                if is_sellable_cart_pack(r[1])
             ]
             progress = growth_features.cart_progress_for_user(user_id)
             clan = shop_plus.clan_discount_quote(len(items), progress.get("cart_total") or 0)
@@ -2859,8 +2895,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            purge_discontinued_tg_gifts_from_cart()
             rows = db_query("SELECT id, user_id, pack, added_at FROM cart ORDER BY id DESC LIMIT 200")
-            items = [{"id": r[0], "user_id": r[1], "pack": r[2], "added_at": (r[3] or "")[:16]} for r in rows]
+            items = [
+                {"id": r[0], "user_id": r[1], "pack": r[2], "added_at": (r[3] or "")[:16]}
+                for r in rows
+                if is_sellable_cart_pack(r[2])
+            ]
             _json_response(self, {"ok": True, "items": items}); return
 
         if path == "/api/notifications":
@@ -3369,8 +3410,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
             if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
                 _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR if is_discontinued_tg_gift(pack) else "Пак не знайдено"}); return
-            cart_count = db_query_one("SELECT COUNT(*) FROM cart WHERE user_id=?", (user_id,))
-            if cart_count and cart_count[0] >= 20:
+            purge_discontinued_tg_gifts_from_cart()
+            if sellable_cart_count(user_id) >= 20:
                 _json_response(self, {"ok": False, "error": "Кошик переповнений (макс. 20 позицій)"}); return
             existing = db_query_one("SELECT id FROM cart WHERE user_id=? AND pack=?", (user_id, pack))
             if existing:
@@ -3390,13 +3431,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
             added = 0
             skipped = 0
+            purge_discontinued_tg_gifts_from_cart()
             for pack in packs:
                 pack = str(pack or "")
                 if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
                     skipped += 1
                     continue
-                cart_count = db_query_one("SELECT COUNT(*) FROM cart WHERE user_id=?", (user_id,))
-                if cart_count and cart_count[0] >= 20:
+                if sellable_cart_count(user_id) >= 20:
                     skipped += 1
                     continue
                 db_exec("INSERT INTO cart (user_id, pack, added_at) VALUES (?,?,?)", (user_id, pack, created_at_now()))
@@ -5508,9 +5549,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Тут можна швидко та зручно придбати:\n"
         "• UC та Prime для PUBG Mobile\n"
         "• Telegram Premium\n"
-        "• Зірки (Stars)\n"
-        "• Старі подарунки Telegram\n\n"
-        "Telegram-послуги (Premium, зірки, подарунки) доступні тільки в Mini App.\n\n"
+        "• Зірки (Stars)\n\n"
+        "Telegram-послуги (Premium і зірки) доступні тільки в Mini App.\n\n"
         "Обери зручний спосіб:\n"
         "• Відкрити Mini App\n"
         "• Або скористатися кнопками нижче",
@@ -7557,6 +7597,7 @@ def _configure_growth_features():
         pubg_packs=PUBG_PACKS,
         get_effective_price=get_effective_price,
         get_all_effective_prices=get_all_effective_prices,
+        purge_discontinued_cart_gifts=purge_discontinued_tg_gifts_from_cart,
         invalidate_prices_cache=invalidate_prices_cache,
         is_admin=is_admin,
         trigger_price_drop_check_async=trigger_price_drop_check_async,
@@ -7587,6 +7628,7 @@ def _configure_growth_features():
         growth_settings=growth_features.growth_public_settings,
     )
     shop_plus.ensure_schema()
+    purge_discontinued_tg_gifts_from_cart()
     try:
         upgrade_telegram_id_columns_to_bigint(conn)
     except Exception as exc:
