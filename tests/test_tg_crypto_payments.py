@@ -28,8 +28,9 @@ USER_C = 884203
 USER_D = 884204
 STARS_PACK = "⭐ 100 Зірок Telegram"
 PREMIUM_PACK = "Telegram Premium 3 міс"
-GRAM_ADDR = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
-USDT_ADDR = "UQBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+GRAM_ADDR = "EQAREREREREREREREREREREREREREREREREREREREREREeYT"
+USDT_ADDR = "UQAiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIsAH"
+TRON_ADDR = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
 PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
@@ -145,10 +146,12 @@ class RateAndFragmentUnitTests(unittest.TestCase):
 
         def fake_get(url, timeout=4.5):
             calls["n"] += 1
-            if "binance.com" in url:
+            if "USDTUAH" in url:
                 return json.dumps({"symbol": "USDTUAH", "price": "42.10"})
-            if "ston.fi" in url:
-                return json.dumps({"asset": {"dex_usd_price": "0.0005"}})
+            if "tokens=ton" in url:
+                return json.dumps({"rates": {"TON": {"prices": {"USD": 0.75, "UAH": 31.5}}}})
+            if "the-open-network" in url:
+                return json.dumps({"the-open-network": {"usd": 0.75, "uah": 31.5}})
             raise TimeoutError(url)
 
         self.rates.set_fetch_impl(fake_get)
@@ -162,7 +165,7 @@ class RateAndFragmentUnitTests(unittest.TestCase):
     def test_usdt_and_gram_rounding_up(self):
         self.assertEqual(str(self.rates.round_up_usdt(4.241)), "4.25")
         self.assertEqual(str(self.rates.round_up_usdt(4.25)), "4.25")
-        self.assertEqual(str(self.rates.round_up_gram(12499.1, 0.02)), "12500")
+        self.assertEqual(str(self.rates.round_up_gram(18.741, 30)), "18.75")
         self.assertEqual(str(self.rates.round_up_gram(1.231, 40)), "1.24")
 
     def test_fragment_html_parsing_and_network_fallback(self):
@@ -197,6 +200,18 @@ class RateAndFragmentUnitTests(unittest.TestCase):
         self.fragment.reset_cache()
         missing = self.fragment.fetch_fragment_prices(force=True)
         self.assertFalse(missing["fragment_available"])
+
+        expired = {
+            "ok": True,
+            "fragment_available": True,
+            "stars": {"usd_per_star": 0.015},
+            "premium": {"3": {"usd": 11.99}, "6": {"usd": 15.99}, "12": {"usd": 28.99}},
+            "updated_at": 1,
+        }
+        self.fragment.set_persist_hooks(loader=lambda: json.dumps(expired), saver=None)
+        self.fragment.reset_cache()
+        stale = self.fragment.fetch_fragment_prices(force=True)
+        self.assertFalse(stale["fragment_available"])
 
 
 class TelegramCryptoCheckoutTests(unittest.TestCase):
@@ -279,14 +294,18 @@ class TelegramCryptoCheckoutTests(unittest.TestCase):
         self.fragment.set_fetch_impl(None)
         self.fragment.set_persist_hooks(None, None)
 
-    def _install_rate_mocks(self, usdt=40.0, gram_usd=0.0005, fail=False):
+    def _install_rate_mocks(self, usdt=40.0, gram_usd=0.75, fail=False):
         def fake_rates(url, timeout=4.5):
             if fail:
                 raise TimeoutError("offline")
-            if "binance.com" in url:
+            if "USDTUAH" in url:
                 return json.dumps({"price": str(usdt)})
-            if "ston.fi" in url:
-                return json.dumps({"asset": {"dex_usd_price": str(gram_usd)}})
+            if "TONUSDT" in url:
+                return json.dumps({"price": str(gram_usd)})
+            if "tokens=ton" in url:
+                return json.dumps({"rates": {"TON": {"prices": {"USD": gram_usd, "UAH": gram_usd * usdt}}}})
+            if "the-open-network" in url:
+                return json.dumps({"the-open-network": {"usd": gram_usd, "uah": gram_usd * usdt}})
             raise TimeoutError(url)
 
         def fake_fragment(url, timeout=4.5):
@@ -385,7 +404,7 @@ class TelegramCryptoCheckoutTests(unittest.TestCase):
         wallets = {w["code"]: w for w in payload.get("crypto_wallets") or []}
         self.assertTrue(wallets["USDT_TON"]["available"])
         self.assertEqual(wallets["USDT_TON"]["rate_uah"], 40.0)
-        self.assertAlmostEqual(wallets["GRAM"]["rate_uah"], 0.02)
+        self.assertAlmostEqual(wallets["GRAM"]["rate_uah"], 30.0)
         self.assertEqual(wallets["GRAM"]["network"], "TON")
 
     def test_crypto_unavailable_when_rates_fail_but_card_checkout_works(self):
@@ -487,8 +506,8 @@ class TelegramCryptoCheckoutTests(unittest.TestCase):
         )
         self.assertEqual(prow[0], "crypto_gram")
         self.assertEqual(prow[1], "GRAM")
-        # 555 / 0.02 = 27750 GRAM, cheap-token rounding to whole coins
-        self.assertEqual(prow[2], "27750")
+        # 555 UAH / 30 UAH per GRAM = 18.50 GRAM
+        self.assertEqual(prow[2], "18.50")
         self.assertEqual(prow[3], GRAM_ADDR)
 
         status, orders = self._admin("/api/admin/search-orders?status=pending&limit=50")
@@ -622,6 +641,45 @@ class TelegramCryptoCheckoutTests(unittest.TestCase):
         self.assertIn("Рахувати від ціни Fragment + націнка %", html)
         self.assertIn("tg_stars.png", html)
         self.assertIn("tg_premium.png", html)
+        self.assertIn('data-i18n="pay_crypto"', html)
+        self.assertIn('data-i18n="ton_network"', html)
+        self.assertIn('"pay_crypto": "💎 Crypto (GRAM / USDT TON)"', html)
+
+    def test_rejects_tron_address_unknown_method_and_nan_markup(self):
+        status, payload = self._admin(
+            "/api/admin/save-crypto-wallet",
+            method="POST",
+            body={"code": "GRAM", "address": TRON_ADDR, "enabled": True},
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertIn("TON", payload.get("error") or "")
+
+        status, payload = self._admin(
+            "/api/admin/save-crypto-wallet",
+            method="POST",
+            body={"code": "USDT_TON", "address": "not-a-wallet-address-at-all", "enabled": True},
+        )
+        self.assertEqual(status, 400, payload)
+
+        status, payload = self._admin(
+            "/api/admin/save-fragment-pricing",
+            method="POST",
+            body={"enabled": True, "markup_pct": "NaN"},
+        )
+        self.assertEqual(status, 400, payload)
+
+        status, payload = self._user(
+            "/api/submit-tg-order",
+            method="POST",
+            body={
+                "user_id": USER_ID,
+                "pack": STARS_PACK,
+                "tg_tag": "@badmethod",
+                "payment_method": "crypto_btc",
+            },
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertIn("спосіб оплати", payload.get("error") or "")
 
 
 if __name__ == "__main__":

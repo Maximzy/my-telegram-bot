@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 STARS_URL = "https://fragment.com/stars/buy"
 PREMIUM_URL = "https://fragment.com/premium/gift"
 CACHE_TTL_SEC = 5 * 60
+PERSIST_MAX_AGE_SEC = 24 * 60 * 60
 HTTP_TIMEOUT_SEC = 4.5
 USER_AGENT = "Mozilla/5.0 (compatible; NezukoUCShop/1.0; +fragment-prices)"
 
@@ -196,6 +197,10 @@ def _load_persisted():
             return None
         data = json.loads(raw) if isinstance(raw, str) else raw
         if isinstance(data, dict) and data.get("stars") and data.get("premium"):
+            updated_at = float(data.get("updated_at") or 0)
+            if updated_at <= 0 or (_now_ts() - updated_at) > PERSIST_MAX_AGE_SEC:
+                logging.info("fragment persisted cache expired")
+                return None
             data["fragment_available"] = True
             data["ok"] = True
             data["stale"] = True
@@ -218,38 +223,39 @@ def _save_persisted(snapshot):
 
 def fetch_fragment_prices(force=False):
     with _lock:
-        cached = _cache.get("snapshot")
+        cached = dict(_cache["snapshot"]) if _cache.get("snapshot") else None
         if cached and not force:
             age = _now_ts() - float(cached.get("updated_at") or 0)
             if cached.get("fragment_available") and age <= CACHE_TTL_SEC:
-                return dict(cached)
-        try:
-            stars_html = _http_get(STARS_URL)
-            premium_html = _http_get(PREMIUM_URL)
-            stars = parse_stars_html(stars_html)
-            premium = parse_premium_html(premium_html)
-            ton_usd = parse_ton_rate(stars_html) or parse_ton_rate(premium_html)
-            if not stars or not premium:
-                raise ValueError("Fragment HTML did not contain expected prices")
-            snapshot = _snapshot_from_parsed(stars, premium, ton_usd)
+                return cached
+    try:
+        stars_html = _http_get(STARS_URL)
+        premium_html = _http_get(PREMIUM_URL)
+        stars = parse_stars_html(stars_html)
+        premium = parse_premium_html(premium_html)
+        ton_usd = parse_ton_rate(stars_html) or parse_ton_rate(premium_html)
+        if not stars or not premium:
+            raise ValueError("Fragment HTML did not contain expected prices")
+        snapshot = _snapshot_from_parsed(stars, premium, ton_usd)
+        with _lock:
             _cache["snapshot"] = snapshot
-            _save_persisted(snapshot)
-            return dict(snapshot)
-        except Exception as exc:
-            logging.info("Fragment price fetch failed: %s", exc)
-            if cached and cached.get("fragment_available"):
-                stale = dict(cached)
-                stale["stale"] = True
-                stale["error"] = "Показано останній збережений курс Fragment"
-                return stale
-            persisted = _load_persisted()
-            if persisted:
+        _save_persisted(snapshot)
+        return dict(snapshot)
+    except Exception as exc:
+        logging.info("Fragment price fetch failed: %s", exc)
+        if cached and cached.get("fragment_available"):
+            stale = dict(cached)
+            stale["stale"] = True
+            stale["error"] = "Показано останній збережений курс Fragment"
+            return stale
+        persisted = _load_persisted()
+        if persisted:
+            with _lock:
                 _cache["snapshot"] = persisted
-                persisted = dict(persisted)
-                persisted["error"] = "Показано останній збережений курс Fragment"
-                return persisted
-            failed = _empty_snapshot("Fragment тимчасово недоступний. Використовуються ваші ціни в гривнях.")
-            return failed
+            persisted = dict(persisted)
+            persisted["error"] = "Показано останній збережений курс Fragment"
+            return persisted
+        return _empty_snapshot("Fragment тимчасово недоступний. Використовуються ваші ціни в гривнях.")
 
 
 def public_fragment_payload(snapshot=None):

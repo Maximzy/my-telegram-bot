@@ -542,6 +542,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 .nezuko-mood-sub{font-size:10px;color:var(--muted);margin-top:2px}
 @keyframes mood-pulse{0%,100%{opacity:1}50%{opacity:.7}}
 .mood-excited .nezuko-mood-emoji{animation:mood-pulse 1s ease-in-out infinite}
+
+.lang-card{margin:0 0 12px}
+.lang-card-title{font-size:13px;font-weight:800;margin-bottom:4px}
+.lang-card-sub{font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.45}
+.lang-switch{display:flex;gap:8px}
+.lang-pill{flex:1;min-width:0;padding:10px 6px;border-radius:12px;font-size:12px;font-weight:700;text-align:center;cursor:pointer;border:1px solid var(--border);background:var(--card2);color:var(--text);line-height:1.25}
+.lang-pill.active{border-color:rgba(255,45,120,.7);background:linear-gradient(180deg,rgba(255,168,210,.28),rgba(255,45,120,.18));box-shadow:0 0 0 1px rgba(255,45,120,.25),0 6px 16px rgba(255,45,120,.18);color:#fff}
+@media (max-width:390px){.lang-pill{font-size:11px;padding:9px 4px}}
+
 </style>
 </head>
 <body>
@@ -559,7 +568,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <div id="splash-petals"></div>
   <div id="splash-content">
     <div id="splash-logo">🌸 UC&nbsp;<span>Shop</span></div>
-    <div id="splash-sub">PUBG Mobile · Незуко Edition</div>
+    <div id="splash-sub" data-i18n="pubg_mobile_edition">PUBG Mobile · Незуко Edition</div>
     <div id="splash-bar-wrap"><div id="splash-bar"></div></div>
   </div>
 </div>
@@ -595,7 +604,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div id="prizeName" class="prize-big-name"></div>
       <div id="prizeDesc" class="prize-big-desc"></div>
     </div>
-    <button class="btn mt-16" onclick="closeModal('prizeModal')">🎉 Супер!</button>
+    <button class="btn mt-16" onclick="closeModal('prizeModal')" data-i18n="str_2">🎉 Супер!</button>
   </div>
 </div>
 
@@ -611,9 +620,9 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="receiptModal" class="modal-overlay">
   <div class="modal">
     <button class="modal-close" onclick="closeModal('receiptModal')">✕</button>
-    <div class="section-title" style="margin-top:0">🧾 Скрін чека</div>
+    <div class="section-title" style="margin-top:0" data-i18n="str_3">🧾 Скрін чека</div>
     <div id="receiptModalBody" style="text-align:center"></div>
-    <button class="btn mt-16" onclick="closeModal('receiptModal')">Закрити</button>
+    <button class="btn mt-16" onclick="closeModal('receiptModal')" data-i18n="str_4">Закрити</button>
   </div>
 </div>
 
@@ -622,8 +631,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <div class="modal">
     <div style="text-align:center;padding:8px 0 4px">
       <div style="font-size:36px;margin-bottom:8px">⭐</div>
-      <div style="font-size:16px;font-weight:800;margin-bottom:4px">Оцініть підтримку</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:18px">Як вам відповідь адміна?</div>
+      <div style="font-size:16px;font-weight:800;margin-bottom:4px" data-i18n="str_5">Оцініть підтримку</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:18px" data-i18n="str_6">Як вам відповідь адміна?</div>
       <div style="display:flex;justify-content:center;gap:2px;margin-bottom:10px">
         <button class="star-btn" onclick="selectRating(1)">★</button>
         <button class="star-btn" onclick="selectRating(2)">★</button>
@@ -632,8 +641,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="star-btn" onclick="selectRating(5)">★</button>
       </div>
       <div id="ratingLabel" style="font-size:13px;font-weight:700;color:var(--acc);min-height:22px;margin-bottom:16px"></div>
-      <button class="btn" id="submitRatingBtn" onclick="submitRating()" style="width:100%;margin-bottom:8px" disabled>Надіслати оцінку</button>
-      <button class="btn-ghost btn" onclick="skipRating()" style="width:100%;font-size:12px;color:var(--muted)">Пропустити</button>
+      <button class="btn" id="submitRatingBtn" onclick="submitRating()" style="width:100%;margin-bottom:8px" disabled data-i18n="str_7">Надіслати оцінку</button>
+      <button class="btn-ghost btn" onclick="skipRating()" style="width:100%;font-size:12px;color:var(--muted)" data-i18n="str_8">Пропустити</button>
     </div>
   </div>
 </div>
@@ -647,26 +656,26 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="nezuko-mood-card" id="nezukoMoodCard">
         <div class="nezuko-mood-emoji" id="nezukoMoodEmoji">🌸</div>
         <div>
-          <div class="nezuko-mood-text" id="nezukoMoodText">Незуко чекає на твоє замовлення!</div>
+          <div class="nezuko-mood-text" id="nezukoMoodText" data-i18n="str_9">Незуко чекає на твоє замовлення!</div>
           <div class="nezuko-mood-sub" id="nezukoMoodSub">Настрій магазину • онлайн: <span id="nezukoOnlineCnt">—</span></div>
         </div>
       </div>
       <div id="saleBanner" style="display:none;background:linear-gradient(135deg,#7c3aed,#db2777);border-radius:12px;padding:10px 14px;margin-bottom:10px;text-align:center">
-        <div style="font-size:14px;font-weight:800;color:#fff" id="saleBannerText">🎉 Акція!</div>
+        <div style="font-size:14px;font-weight:800;color:#fff" id="saleBannerText" data-i18n="str_10">🎉 Акція!</div>
         <div style="font-size:11px;color:rgba(255,255,255,.85)" id="saleBannerSub"></div>
       </div>
       <div id="happyHourBanner" style="display:none;background:linear-gradient(135deg,#b45309,#db2777);border-radius:12px;padding:10px 14px;margin-bottom:10px;text-align:center">
-        <div style="font-size:14px;font-weight:800;color:#fff" id="happyHourText">🔥 Щасливі години</div>
+        <div style="font-size:14px;font-weight:800;color:#fff" id="happyHourText" data-i18n="str_11">🔥 Щасливі години</div>
         <div style="font-size:11px;color:rgba(255,255,255,.85)" id="happyHourSub"></div>
       </div>
-      <div class="section-title">Оберіть категорію</div>
+      <div class="section-title" data-i18n="str_12">Оберіть категорію</div>
       <!-- PUBG group card -->
       <div class="group-card glow-pink-card" onclick="showGroup('pubg')" style="background:#071220">
         <img src="/nezuko_pubg_banner.png" class="banner-img" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75" draggable="false">
         <div class="banner-shimmer"></div>
         <div class="group-card-inner">
           <div class="group-card-title">🔫 PUBG Mobile</div>
-          <div class="group-card-sub">UC · Prime · RP · Бонус Пасс · Набори Підйом</div>
+          <div class="group-card-sub" data-i18n="uc_prime_rp">UC · Prime · RP · Бонус Пасс · Набори Підйом</div>
         </div>
       </div>
       <!-- Telegram group card -->
@@ -675,27 +684,27 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="banner-shimmer" style="animation-delay:2s"></div>
         <div class="group-card-inner" style="background:linear-gradient(0,rgba(0,15,50,.92) 0%,rgba(0,10,40,.3) 65%,transparent 100%)">
           <div class="group-card-title" style="color:#7ab4ff">✈️ Telegram</div>
-          <div class="group-card-sub">Зірки · Premium</div>
+          <div class="group-card-sub" data-i18n="premium">Зірки · Premium</div>
         </div>
       </div>
-      <div class="section-title">Популярне</div>
+      <div class="section-title" data-i18n="str_13">Популярне</div>
       <div id="popularList"></div>
     </div>
 
     <!-- Step 1b – Sub-categories -->
     <div id="shopSubCats" style="display:none">
-      <div class="back-btn" onclick="backFromSubCats()">← Назад</div>
+      <div class="back-btn" onclick="backFromSubCats()" data-i18n="str_14">← Назад</div>
       <div id="subCatsList"></div>
     </div>
 
     <!-- Step 2 – Pack list -->
     <div id="shopPacks" style="display:none">
-      <div class="back-btn" onclick="backToCats()">← Назад</div>
+      <div class="back-btn" onclick="backToCats()" data-i18n="str_14">← Назад</div>
       <div id="liveFeedStrip" class="live-feed"></div>
       <div id="repeatOrderCard" class="ux-card" style="display:none"></div>
       <div id="ucCalcCard" class="ux-card" style="display:none">
-        <h4>🧮 Скільки UC потрібно?</h4>
-        <input type="number" id="ucCalcInput" min="1" inputmode="numeric" placeholder="Наприклад 720" oninput="renderUcBundle()">
+        <h4 data-i18n="uc">🧮 Скільки UC потрібно?</h4>
+        <input type="number" id="ucCalcInput" min="1" inputmode="numeric" placeholder="Наприклад 720" data-i18n-placeholder="s_720" oninput="renderUcBundle()">
         <div class="calc-presets">
           <button type="button" class="chip" onclick="setUcCalcTarget(360)">360 RP</button>
           <button type="button" class="chip" onclick="setUcCalcTarget(720)">720 RP+</button>
@@ -703,41 +712,41 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <button type="button" class="chip" onclick="setUcCalcTarget(3850)">3850</button>
         </div>
         <div id="ucCalcResult" style="font-size:12px;color:var(--muted);min-height:18px;margin-bottom:8px"></div>
-        <button class="btn" id="ucCalcAddBtn" style="display:none" onclick="addUcBundleToCart()">🛒 Додати набір у кошик</button>
+        <button class="btn" id="ucCalcAddBtn" style="display:none" onclick="addUcBundleToCart()" data-i18n="str_15">🛒 Додати набір у кошик</button>
       </div>
-      <button type="button" class="btn-ghost btn" id="rpAlertBtn" style="display:none;width:100%;margin-bottom:10px" onclick="toggleNewRpAlert()">🔔 Нагадати про новий Royal Pass</button>
+      <button type="button" class="btn-ghost btn" id="rpAlertBtn" style="display:none;width:100%;margin-bottom:10px" onclick="toggleNewRpAlert()" data-i18n="royal_pass">🔔 Нагадати про новий Royal Pass</button>
       <div id="ucPriceBanner" class="uc-packs-banner">
         <img src="/uc_packs_banner.jpg" alt="PRICE UC — NEZUKO UC SHOP" draggable="false" loading="lazy">
       </div>
-      <div class="section-title" id="packTitle">UC Паки</div>
+      <div class="section-title" id="packTitle" data-i18n="uc_2">UC Паки</div>
       <div id="packList"></div>
     </div>
 
     <!-- Step 3 – Game ID input -->
     <div id="shopId" style="display:none">
-      <div class="back-btn" onclick="backToPacks()">← Назад</div>
+      <div class="back-btn" onclick="backToPacks()" data-i18n="str_14">← Назад</div>
       <div class="card">
         <div style="font-size:15px;font-weight:700;margin-bottom:3px" id="selPackName"></div>
         <div style="font-size:24px;font-weight:900;color:var(--acc)" id="selPackPrice"></div>
         <div style="font-size:11px;color:var(--success);margin-top:3px" id="discInfo"></div>
       </div>
-      <div class="section-title">Ваш ігровий ID</div>
+      <div class="section-title" data-i18n="id">Ваш ігровий ID</div>
       <div id="savedPlayerChips" class="chip-row"></div>
-      <input type="text" id="gameIdInput" placeholder="Ігровий ID PUBG Mobile" inputmode="numeric">
-      <div style="font-size:11px;color:var(--muted);margin-top:6px">Знайти ID: PUBG Mobile → Профіль → ID під ніком</div>
-      <div class="section-title" style="margin-top:14px">Ваш нік в PUBG Mobile</div>
-      <input type="text" id="gameNickInput" placeholder="Нік гравця (для перевірки ID)">
-      <div style="font-size:11px;color:var(--muted);margin-top:6px">Нік допомагає перевірити правильність ID</div>
-      <button class="btn mt-12" onclick="goToPayment()">Підтвердити →</button>
-      <button class="btn-ghost btn mt-8" id="addToCartBtn" style="width:100%;display:none" onclick="addToCart(curPack)">💾 Зберегти в кошик (купити пізніше)</button>
+      <input type="text" id="gameIdInput" placeholder="Ігровий ID PUBG Mobile" data-i18n-placeholder="id_pubg_mobile_2" inputmode="numeric">
+      <div style="font-size:11px;color:var(--muted);margin-top:6px" data-i18n="id_pubg_mobile_id">Знайти ID: PUBG Mobile → Профіль → ID під ніком</div>
+      <div class="section-title" style="margin-top:14px" data-i18n="pubg_mobile">Ваш нік в PUBG Mobile</div>
+      <input type="text" id="gameNickInput" placeholder="Нік гравця (для перевірки ID)" data-i18n-placeholder="id_5">
+      <div style="font-size:11px;color:var(--muted);margin-top:6px" data-i18n="id_2">Нік допомагає перевірити правильність ID</div>
+      <button class="btn mt-12" onclick="goToPayment()" data-i18n="str_16">Підтвердити →</button>
+      <button class="btn-ghost btn mt-8" id="addToCartBtn" style="width:100%;display:none" onclick="addToCart(curPack)" data-i18n="str_17">💾 Зберегти в кошик (купити пізніше)</button>
     </div>
 
     <!-- Step 3.5 – UC Mix -->
     <div id="shopMix" style="display:none">
-      <div class="back-btn" onclick="backMixToId()">← Назад</div>
+      <div class="back-btn" onclick="backMixToId()" data-i18n="str_14">← Назад</div>
       <div class="card">
-        <div class="section-title" style="margin-top:0">🎮 Змішати UC паки</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Обери додаткові паки — оплатиш усе разом одним переказом</div>
+        <div class="section-title" style="margin-top:0" data-i18n="uc_3">🎮 Змішати UC паки</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px" data-i18n="str_18">Обери додаткові паки — оплатиш усе разом одним переказом</div>
         <div style="font-size:13px;font-weight:600;color:var(--acc);margin-bottom:10px" id="mixBase"></div>
         <div id="mixOptions"></div>
       </div>
@@ -746,99 +755,99 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:22px;font-weight:900;color:var(--acc)" id="mixTotalUC"></div>
         <div style="font-size:18px;font-weight:700;color:var(--success);margin-top:2px" id="mixTotalPrice"></div>
       </div>
-      <button class="btn" onclick="confirmMix()">✅ Оформити замовлення →</button>
-      <button class="btn-ghost btn" style="margin-top:8px;width:100%" onclick="skipMix()">Продовжити без міксу →</button>
+      <button class="btn" onclick="confirmMix()" data-i18n="str_20">✅ Оформити замовлення →</button>
+      <button class="btn-ghost btn" style="margin-top:8px;width:100%" onclick="skipMix()" data-i18n="str_21">Продовжити без міксу →</button>
     </div>
 
     <!-- Step 4 – Payment -->
     <div id="shopPay" style="display:none">
-      <div class="back-btn" onclick="backFromPay()">← Назад</div>
+      <div class="back-btn" onclick="backFromPay()" data-i18n="str_14">← Назад</div>
       <div class="card">
-        <div class="section-title" style="margin-top:0">Замовлення</div>
+        <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
-        <div style="font-size:12px;color:var(--muted)">ID гравця: <span id="payPid"></span></div>
-        <div style="font-size:12px;color:var(--muted)">Нік: <span id="payNick"></span></div>
+        <div style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
+        <div style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
         <div id="payPointsBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
-            <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span>Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
+            <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span id="payPointsLabel">Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
           </label>
           <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
         <div id="payReferralBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
-            <input type="checkbox" id="payUseReferral" onchange="refreshPayReferral()"> <span>Сплатити реферальним балансом</span>
+            <input type="checkbox" id="payUseReferral" onchange="refreshPayReferral()"> <span data-i18n="str_24">Сплатити реферальним балансом</span>
           </label>
           <div id="payReferralAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
-          <input type="number" id="payReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" oninput="refreshPayReferral()" style="margin-top:8px;display:none">
+          <input type="number" id="payReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" data-i18n-placeholder="str_135" oninput="refreshPayReferral()" style="margin-top:8px;display:none">
           <div id="payReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
         <div class="divider"></div>
         <label id="payGiftRow" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
-          <input type="checkbox" id="payGiftToggle" onchange="toggleGiftMode()"> <span>🎁 Це подарунок другу</span>
+          <input type="checkbox" id="payGiftToggle" onchange="toggleGiftMode()"> <span data-i18n="str_25">🎁 Це подарунок другу</span>
         </label>
         <div id="payGiftBox" style="display:none;margin-top:10px">
-          <div class="section-title" style="margin-top:0">ID отримувача</div>
-          <input type="text" id="giftPlayerId" placeholder="PUBG ID друга" inputmode="numeric" oninput="syncGiftPayPid()">
-          <div class="section-title">Коротке побажання</div>
-          <input type="text" id="giftNoteInput" maxlength="120" placeholder="З днем народження, бро!">
-          <div style="font-size:11px;color:var(--muted);margin-top:6px">До 120 символів. Твій збережений ID «Основа» не зміниться.</div>
+          <div class="section-title" style="margin-top:0" data-i18n="id_4">ID отримувача</div>
+          <input type="text" id="giftPlayerId" placeholder="PUBG ID друга" data-i18n-placeholder="pubg_id" inputmode="numeric" oninput="syncGiftPayPid()">
+          <div class="section-title" data-i18n="str_26">Коротке побажання</div>
+          <input type="text" id="giftNoteInput" maxlength="120" placeholder="З днем народження, бро!" data-i18n-placeholder="str_132">
+          <div style="font-size:11px;color:var(--muted);margin-top:6px" data-i18n="s_120_id">До 120 символів. Твій збережений ID «Основа» не зміниться.</div>
         </div>
       </div>
       <div class="card">
-        <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
+        <div class="section-title" style="margin-top:0" data-i18n="str_27">💳 Оплата карткою</div>
         <div id="payCardSelector" style="margin-bottom:10px"></div>
         <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" id="payCardDisplay" onclick="copyCard()">—</div>
         <div id="payCardHolder" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
-        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyCard()">📋 Скопіювати картку</button>
-        <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyCard()">Натисніть щоб скопіювати картку</div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyCard()" data-i18n="str_28">📋 Скопіювати картку</button>
+        <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyCard()" data-i18n="str_29">Натисніть щоб скопіювати картку</div>
         <div id="payReceiptBlock" style="display:none;margin-top:12px">
-          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <div class="section-title" style="margin-top:0" data-i18n="str_30">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="str_31">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px" data-i18n="str_32">Скріншот квитанції</label>
           <input type="file" id="payReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('pay')">
           <div id="payReceiptPreview" style="display:none;margin-top:8px"></div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px" data-i18n="str_33">Або посилання на квитанцію</label>
           <input type="url" id="payReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
         </div>
       </div>
-      <button class="btn" id="payBtn" onclick="submitOrder()">✅ Я оплатив</button>
+      <button class="btn" id="payBtn" onclick="submitOrder()" data-i18n="str_34">✅ Я оплатив</button>
     </div>
 
     <!-- Step 5 – Success -->
     <div id="shopDone" style="display:none;text-align:center;padding:28px 16px">
       <img src="/nezuko_love.png" style="width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 0 18px rgba(255,100,180,.5));animation:nezuko-pop .5s cubic-bezier(.34,1.56,.64,1) both;margin-bottom:6px">
       <div style="font-size:60px;margin-bottom:10px">🎉</div>
-      <div style="font-size:20px;font-weight:800;margin-bottom:8px">Замовлення прийнято!</div>
-      <div id="donePayHint" style="font-size:13px;color:var(--muted);margin-bottom:6px">Натисніть кнопку нижче, щоб перевірити оплату та отримати UC</div>
+      <div style="font-size:20px;font-weight:800;margin-bottom:8px" data-i18n="str_35">Замовлення прийнято!</div>
+      <div id="donePayHint" style="font-size:13px;color:var(--muted);margin-bottom:6px" data-i18n="uc_4">Натисніть кнопку нижче, щоб перевірити оплату та отримати UC</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">ID: <span id="doneId" style="font-family:monospace;color:var(--acc)"></span></div>
       <div id="donePayInfo" style="display:none;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px">
-        <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Сума до сплати:</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:4px" data-i18n="str_36">Сума до сплати:</div>
         <div style="font-size:24px;font-weight:900;color:var(--acc)" id="donePayAmt"></div>
         <div style="font-size:12px;color:var(--success);margin-top:2px" id="donePayDisc"></div>
       </div>
       <div id="verifyResult" style="display:none;padding:12px;border-radius:12px;margin-bottom:12px"></div>
-      <button class="btn" id="verifyPayBtn" onclick="verifyPaymentFromMiniApp()">⏳ Перевірити оплату</button>
-      <button class="btn mt-16" onclick="resetShop()">На головну</button>
+      <button class="btn" id="verifyPayBtn" onclick="verifyPaymentFromMiniApp()" data-i18n="str_37">⏳ Перевірити оплату</button>
+      <button class="btn mt-16" onclick="resetShop()" data-i18n="str_38">На головну</button>
     </div>
 
     <!-- TG Stars / Premium – Step 1 -->
     <div id="shopTg" style="display:none">
-      <div class="back-btn" onclick="backTgToCats()">← Назад</div>
+      <div class="back-btn" onclick="backTgToCats()" data-i18n="str_14">← Назад</div>
 
       <!-- Stars section -->
       <div id="tgStarsSection">
         <div class="card" style="background:linear-gradient(135deg,#100d1e,#161228);border-color:rgba(180,130,255,.25);margin-bottom:12px">
-          <div style="font-size:18px;font-weight:800;margin-bottom:6px;display:flex;align-items:center;gap:8px"><img src="/tg_stars.png" class="tg-pack-icon" alt="" draggable="false" style="width:24px;height:24px"> Зірки Telegram</div>
+          <div style="font-size:18px;font-weight:800;margin-bottom:6px;display:flex;align-items:center;gap:8px"><img src="/tg_stars.png" class="tg-pack-icon" alt="" draggable="false" style="width:24px;height:24px"> <span data-i18n="telegram">Зірки Telegram</span></div>
           <div id="tgStarsRateDisplay" style="font-size:14px;color:#e8c840;font-weight:700">1 ⭐ = 0.81 грн</div>
           <div id="tgStarsMinHint" style="font-size:11px;color:var(--muted);margin-top:5px">Мінімальна кількість: 50 зірок</div>
         </div>
-        <div class="section-title">Кількість зірок</div>
-        <input type="number" id="starsAmountInput" placeholder="Введіть кількість (мін. 50)" min="50" step="10" inputmode="numeric" oninput="updateStarsPrice()" style="font-size:16px">
+        <div class="section-title" data-i18n="str_39">Кількість зірок</div>
+        <input type="number" id="starsAmountInput" placeholder="Введіть кількість (мін. 50)" data-i18n-placeholder="s_50" min="50" step="10" inputmode="numeric" oninput="updateStarsPrice()" style="font-size:16px">
         <div id="starsPriceCalc" style="display:none;margin-top:10px;padding:12px 16px;background:var(--card2);border-radius:14px;border:1px solid var(--border)">
-          <div style="font-size:11px;color:var(--muted);margin-bottom:2px">До сплати:</div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:2px" data-i18n="str_40">До сплати:</div>
           <div id="starsPriceValue" style="font-size:26px;font-weight:900;color:var(--acc)"></div>
         </div>
       </div>
@@ -847,93 +856,93 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div id="tgPremiumSection" style="display:none">
         <div class="card" style="background:linear-gradient(135deg,#0a1020,#101828);border-color:rgba(90,150,255,.25);margin-bottom:12px">
           <div style="font-size:18px;font-weight:800;margin-bottom:4px;display:flex;align-items:center;gap:8px"><img src="/tg_premium.png" class="tg-pack-icon" alt="" draggable="false" style="width:24px;height:24px"> Telegram Premium</div>
-          <div style="font-size:12px;color:#7ab4ff">Оберіть термін підписки</div>
+          <div style="font-size:12px;color:#7ab4ff" data-i18n="str_41">Оберіть термін підписки</div>
         </div>
-        <div class="section-title">Пакети Premium</div>
+        <div class="section-title" data-i18n="premium_2">Пакети Premium</div>
         <div id="premiumPackList"></div>
       </div>
 
       <!-- Telegram tag input (common) -->
-      <div class="section-title" style="margin-top:16px">Ваш Telegram тег</div>
-      <input type="text" id="tgTagInput" placeholder="@ваш_тег" autocomplete="off">
-      <div style="font-size:11px;color:var(--muted);margin-top:5px">Ваш @тег — на нього буде відправлено замовлення</div>
+      <div class="section-title" style="margin-top:16px" data-i18n="telegram_2">Ваш Telegram тег</div>
+      <input type="text" id="tgTagInput" placeholder="@ваш_тег" data-i18n-placeholder="str_133" autocomplete="off">
+      <div style="font-size:11px;color:var(--muted);margin-top:5px" data-i18n="str_42">Ваш @тег — на нього буде відправлено замовлення</div>
 
-      <button class="btn mt-12" onclick="goToTgPay()">Далі →</button>
+      <button class="btn mt-12" onclick="goToTgPay()" data-i18n="str_43">Далі →</button>
     </div>
 
     <!-- TG Stars / Premium – Step 2 (Payment) -->
     <div id="shopTgPay" style="display:none">
-      <div class="back-btn" onclick="backToTgStep1()">← Назад</div>
+      <div class="back-btn" onclick="backToTgStep1()" data-i18n="str_14">← Назад</div>
       <div class="card">
-        <div class="section-title" style="margin-top:0">Замовлення</div>
+        <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
         <div style="font-size:15px;font-weight:700;margin-bottom:6px" id="tgPayPackName"></div>
         <div style="font-size:12px;color:var(--muted)">Telegram тег: <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="tgPayAmt"></div>
         <div id="tgPayReferralBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
-            <input type="checkbox" id="tgPayUseReferral" onchange="refreshTgPayReferral()"> <span>Сплатити реферальним балансом</span>
+            <input type="checkbox" id="tgPayUseReferral" onchange="refreshTgPayReferral()"> <span data-i18n="str_24">Сплатити реферальним балансом</span>
           </label>
           <div id="tgPayReferralAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
-          <input type="number" id="tgPayReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" oninput="refreshTgPayReferral()" style="margin-top:8px;display:none">
+          <input type="number" id="tgPayReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" data-i18n-placeholder="str_135" oninput="refreshTgPayReferral()" style="margin-top:8px;display:none">
           <div id="tgPayReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
       </div>
       <div class="card" id="tgPayMethodCard" style="display:none">
-        <div class="section-title" style="margin-top:0">Спосіб оплати</div>
+        <div class="section-title" style="margin-top:0" data-i18n="pay_method">Спосіб оплати</div>
         <div style="display:flex;gap:8px">
-          <button type="button" class="btn btn-sm" id="tgPayMethodCardBtn" style="flex:1" onclick="selectTgPayMethod('card')">💳 Картка (UAH)</button>
-          <button type="button" class="btn-ghost btn btn-sm" id="tgPayMethodCryptoBtn" style="flex:1" onclick="selectTgPayMethod('crypto')">💎 Крипта (GRAM / USDT TON)</button>
+          <button type="button" class="btn btn-sm" id="tgPayMethodCardBtn" style="flex:1" onclick="selectTgPayMethod('card')" data-i18n="pay_card_uah">💳 Картка (UAH)</button>
+          <button type="button" class="btn-ghost btn btn-sm" id="tgPayMethodCryptoBtn" style="flex:1" onclick="selectTgPayMethod('crypto')" data-i18n="pay_crypto">💎 Крипта (GRAM / USDT TON)</button>
         </div>
       </div>
       <div class="card" id="tgPayCardBox">
-        <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
+        <div class="section-title" style="margin-top:0" data-i18n="str_27">💳 Оплата карткою</div>
         <div id="tgPayCardSelector" style="margin-bottom:10px"></div>
         <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" id="tgPayCardDisplay" onclick="copyTgCard()">—</div>
         <div id="tgPayCardHolder" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
-        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyTgCard()">📋 Скопіювати картку</button>
-        <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyTgCard()">Натисніть щоб скопіювати</div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyTgCard()" data-i18n="str_28">📋 Скопіювати картку</button>
+        <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyTgCard()" data-i18n="str_44">Натисніть щоб скопіювати</div>
         <div id="tgPayReceiptBlock" style="display:none;margin-top:12px">
-          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <div class="section-title" style="margin-top:0" data-i18n="str_30">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="str_31">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px" data-i18n="str_32">Скріншот квитанції</label>
           <input type="file" id="tgPayReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('tgPay')">
           <div id="tgPayReceiptPreview" style="display:none;margin-top:8px"></div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px" data-i18n="str_33">Або посилання на квитанцію</label>
           <input type="url" id="tgPayReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
         </div>
       </div>
       <div class="card" id="tgPayCryptoBox" style="display:none">
-        <div class="section-title" style="margin-top:0">💎 Оплата криптою</div>
+        <div class="section-title" style="margin-top:0" data-i18n="pay_crypto_title">💎 Оплата криптою</div>
         <div id="tgPayCryptoSelector" style="margin-bottom:10px"></div>
         <div id="tgPayCryptoUnavailable" style="display:none;font-size:12px;color:#e8a0a0;margin-bottom:8px;line-height:1.45"></div>
         <div id="tgPayCryptoDetails" style="display:none">
-          <div style="display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(90,170,255,.15);color:#8ec8ff;margin-bottom:8px">Мережа: TON</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Сума до сплати</div>
+          <div style="display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(90,170,255,.15);color:#8ec8ff;margin-bottom:8px" data-i18n="ton_network">Мережа: TON</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px" data-i18n="crypto_amount_lbl">Сума до сплати</div>
           <div id="tgPayCryptoAmount" style="font-size:24px;font-weight:900;color:var(--acc);margin-bottom:6px">—</div>
-          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAmount()">📋 Скопіювати суму</button>
+          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAmount()" data-i18n="copy_amount">📋 Скопіювати суму</button>
           <div id="tgPayCryptoRate" style="font-size:12px;color:var(--muted);margin-bottom:10px"></div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Адреса гаманця</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px" data-i18n="wallet_address">Адреса гаманця</div>
           <div id="tgPayCryptoAddress" style="font-size:13px;font-weight:700;word-break:break-all;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyTgCryptoAddress()">—</div>
-          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAddress()">📋 Скопіювати адресу</button>
+          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAddress()" data-i18n="copy_address">📋 Скопіювати адресу</button>
           <div id="tgPayCryptoMemo" style="display:none;font-size:12px;color:var(--muted);margin-bottom:8px"></div>
-          <div style="font-size:12px;color:#ffd166;line-height:1.45;margin-bottom:10px">Надсилайте лише в мережі TON. Не використовуйте TRC20 / ERC20 — інакше платіж може загубитися.</div>
-          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <div style="font-size:12px;color:#ffd166;line-height:1.45;margin-bottom:10px" data-i18n="ton_network_warn">Надсилайте лише в мережі TON. Не використовуйте TRC20 / ERC20 — інакше платіж може загубитися.</div>
+          <div class="section-title" style="margin-top:0" data-i18n="str_30">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="crypto_receipt_hint">Додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px" data-i18n="str_32">Скріншот квитанції</label>
           <input type="file" id="tgCryptoReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('tgCrypto')">
           <div id="tgCryptoReceiptPreview" style="display:none;margin-top:8px"></div>
-          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px" data-i18n="str_33">Або посилання на квитанцію</label>
           <input type="url" id="tgCryptoReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
-          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Хеш транзакції (необов'язково)</label>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px" data-i18n="tx_hash_optional">Хеш транзакції (необов'язково)</label>
           <input type="text" id="tgCryptoTxHash" placeholder="TX hash" autocomplete="off">
         </div>
       </div>
       <div class="card" style="background:linear-gradient(135deg,#0d1a0d,#111e11);border-color:rgba(74,222,128,.2)">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:5px">Наш акаунт (для перевірки):</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:5px" data-i18n="str_45">Наш акаунт (для перевірки):</div>
         <div id="tgShopTagDisplay" style="font-size:16px;font-weight:800;color:var(--success)"></div>
       </div>
-      <button class="btn" id="tgPayBtn" onclick="submitTgOrder()">✅ Я оплатив</button>
+      <button class="btn" id="tgPayBtn" onclick="submitTgOrder()" data-i18n="str_34">✅ Я оплатив</button>
     </div>
   </div>
 </div>
@@ -942,19 +951,19 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="tab-orders" class="tab">
   <div class="page" style="padding-top:12px">
     <div class="sub-tabs" style="margin-bottom:10px">
-      <div class="sub-tab active" onclick="switchOrdersTab(this,'orders')">📦 Замовлення</div>
-      <div class="sub-tab" onclick="switchOrdersTab(this,'cart')">🛒 Кошик</div>
+      <div class="sub-tab active" onclick="switchOrdersTab(this,'orders')" data-i18n="str_46">📦 Замовлення</div>
+      <div class="sub-tab" onclick="switchOrdersTab(this,'cart')" data-i18n="str_47">🛒 Кошик</div>
     </div>
     <div id="otab-orders">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-        <div class="section-title" style="margin:0">Всі замовлення</div>
-        <button class="btn-ghost btn btn-sm" onclick="loadOrders()">↻ Оновити</button>
+        <div class="section-title" style="margin:0" data-i18n="str_48">Всі замовлення</div>
+        <button class="btn-ghost btn btn-sm" onclick="loadOrders()" data-i18n="str_49">↻ Оновити</button>
       </div>
       <div id="ordersList"><div class="empty"><div class="spinner"></div></div></div>
     </div>
     <div id="otab-cart" style="display:none">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <div class="section-title" style="margin:0">🛒 Кошик (збережені паки)</div>
+        <div class="section-title" style="margin:0" data-i18n="str_50">🛒 Кошик (збережені паки)</div>
         <button class="btn-ghost btn btn-sm" onclick="loadCart()">↻</button>
       </div>
       <div id="cartProgress" style="display:none;margin-bottom:10px"></div>
@@ -967,69 +976,69 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="tab-services" class="tab">
   <div class="page" style="padding-top:6px">
     <div class="pill-tab-sticky">
-      <div class="pill-tab-bar" id="svcCatBar" role="tablist" aria-label="Категорії сервісів">
-        <div class="pill-tab active" data-svc-cat="games">Бонуси й ігри</div>
-        <div class="pill-tab" data-svc-cat="promo">Промо й реферали</div>
-        <div class="pill-tab" data-svc-cat="community">Спільнота</div>
-        <div class="pill-tab" data-svc-cat="info">Підтримка й інфо</div>
-        <div class="pill-tab" data-svc-cat="all">Усі</div>
+      <div class="pill-tab-bar" id="svcCatBar" role="tablist" aria-label="Категорії сервісів" data-i18n-aria="str_140">
+        <div class="pill-tab active" data-svc-cat="games" data-i18n="str_51">Бонуси й ігри</div>
+        <div class="pill-tab" data-svc-cat="promo" data-i18n="str_52">Промо й реферали</div>
+        <div class="pill-tab" data-svc-cat="community" data-i18n="str_53">Спільнота</div>
+        <div class="pill-tab" data-svc-cat="info" data-i18n="str_54">Підтримка й інфо</div>
+        <div class="pill-tab" data-svc-cat="all" data-i18n="str_55">Усі</div>
       </div>
       <div class="sub-tabs pill-tab-bar pill-tab-bar-inner" id="svcTabs">
-        <div class="sub-tab pill-tab active" data-svc="bonus">🎁 Бонуси</div>
-        <div class="sub-tab pill-tab" data-svc="referral">👥 Реферал</div>
-        <div class="sub-tab pill-tab" data-svc="wheel">🎰 Рулетка</div>
-        <div class="sub-tab pill-tab" data-svc="top">🏆 Топ</div>
-        <div class="sub-tab pill-tab" data-svc="reviews">🌟 Відгуки</div>
+        <div class="sub-tab pill-tab active" data-svc="bonus" data-i18n="str_56">🎁 Бонуси</div>
+        <div class="sub-tab pill-tab" data-svc="referral" data-i18n="str_57">👥 Реферал</div>
+        <div class="sub-tab pill-tab" data-svc="wheel" data-i18n="str_58">🎰 Рулетка</div>
+        <div class="sub-tab pill-tab" data-svc="top" data-i18n="str_59">🏆 Топ</div>
+        <div class="sub-tab pill-tab" data-svc="reviews" data-i18n="str_60">🌟 Відгуки</div>
         <div class="sub-tab pill-tab" data-svc="points"><img src="/points_coin.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:3px"> Бали</div>
-        <div class="sub-tab pill-tab" data-svc="support">🆘 Підтримка</div>
-        <div class="sub-tab pill-tab" data-svc="calc">🧮 Калькулятор</div>
-        <div class="sub-tab pill-tab" data-svc="policy">📄 Політика</div>
-        <div class="sub-tab pill-tab" data-svc="help">ℹ️ Допомога</div>
+        <div class="sub-tab pill-tab" data-svc="support" data-i18n="str_62">🆘 Підтримка</div>
+        <div class="sub-tab pill-tab" data-svc="calc" data-i18n="str_63">🧮 Калькулятор</div>
+        <div class="sub-tab pill-tab" data-svc="policy" data-i18n="str_64">📄 Політика</div>
+        <div class="sub-tab pill-tab" data-svc="help" data-i18n="str_65">ℹ️ Допомога</div>
       </div>
     </div>
 
     <!-- Bonus -->
     <div class="svc" id="svc-bonus">
-      <div class="section-title">Активувати промокод</div>
+      <div class="section-title" data-i18n="str_66">Активувати промокод</div>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="text" id="promoCode" placeholder="Введіть промокод" style="text-transform:uppercase;flex:1" oninput="this.value=this.value.toUpperCase()">
+        <input type="text" id="promoCode" placeholder="Введіть промокод" data-i18n-placeholder="str_134" style="text-transform:uppercase;flex:1" oninput="this.value=this.value.toUpperCase()">
         <button class="btn btn-sm" onclick="activatePromo()">→</button>
       </div>
-      <div class="section-title">Активні бонуси</div>
+      <div class="section-title" data-i18n="str_67">Активні бонуси</div>
       <div id="bonusList"><div class="empty"><div class="spinner"></div></div></div>
       <div id="freeUcSection"></div>
     </div>
 
     <!-- Referral -->
     <div class="svc" id="svc-referral" style="display:none">
-      <div class="section-title">Ваше реферальне посилання</div>
+      <div class="section-title" data-i18n="str_68">Ваше реферальне посилання</div>
       <div class="card" style="cursor:pointer" onclick="copyRef()">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:5px">📋 Натисніть щоб скопіювати</div>
-        <div id="refLinkEl" style="font-size:12px;word-break:break-all;color:var(--acc)">Завантаження...</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:5px" data-i18n="str_69">📋 Натисніть щоб скопіювати</div>
+        <div id="refLinkEl" style="font-size:12px;word-break:break-all;color:var(--acc)" data-i18n="str_70">Завантаження...</div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
-        <div class="stat-box"><div class="stat-val" id="refInv">—</div><div class="stat-lbl">Запрошено</div></div>
-        <div class="stat-box"><div class="stat-val" id="refBal">—</div><div class="stat-lbl">Баланс (грн)</div></div>
-        <div class="stat-box"><div class="stat-val" id="refEarned">—</div><div class="stat-lbl">Зароблено всього (грн)</div></div>
+        <div class="stat-box"><div class="stat-val" id="refInv">—</div><div class="stat-lbl" data-i18n="str_71">Запрошено</div></div>
+        <div class="stat-box"><div class="stat-val" id="refBal">—</div><div class="stat-lbl" data-i18n="str_72">Баланс (грн)</div></div>
+        <div class="stat-box"><div class="stat-val" id="refEarned">—</div><div class="stat-lbl" data-i18n="str_73">Зароблено всього (грн)</div></div>
       </div>
       <div class="card mt-12" style="position:relative">
-        <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як це працює?</div>
-        <div id="refRules" style="font-size:12px;color:var(--muted);line-height:1.6">Запроси друга за своїм посиланням. З перших оплачених замовлень друга ти отримуєш відсоток від маржі в гривнях. Вивід на картку після мінімального балансу.</div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px" data-i18n="str_74">Як це працює?</div>
+        <div id="refRules" style="font-size:12px;color:var(--muted);line-height:1.6" data-i18n="str_75">Запроси друга за своїм посиланням. З перших оплачених замовлень друга ти отримуєш відсоток від маржі в гривнях. Вивід на картку після мінімального балансу.</div>
       </div>
       <div class="card mt-12">
-        <div style="font-size:13px;font-weight:600;margin-bottom:8px">💸 Вивести на карту</div>
-        <div id="refWithdrawHint" style="font-size:12px;color:var(--muted);margin-bottom:8px">Завантаження...</div>
-        <input type="text" id="refCardInput" inputmode="numeric" maxlength="23" placeholder="16 цифр картки" autocomplete="off">
-        <button class="btn" id="refWithdrawBtn" onclick="submitReferralWithdraw()" style="margin-top:10px" disabled>Вивести на карту</button>
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px" data-i18n="str_76">💸 Вивести на карту</div>
+        <div id="refWithdrawHint" style="font-size:12px;color:var(--muted);margin-bottom:8px" data-i18n="str_70">Завантаження...</div>
+        <input type="text" id="refCardInput" inputmode="numeric" maxlength="23" placeholder="16 цифр картки" data-i18n-placeholder="s_16" autocomplete="off">
+        <button class="btn" id="refWithdrawBtn" onclick="submitReferralWithdraw()" style="margin-top:10px" disabled data-i18n="str_77">Вивести на карту</button>
       </div>
-      <div class="section-title">Останні заявки на вивід</div>
-      <div id="refWithdrawList"><div class="empty">Поки немає заявок</div></div>
+      <div class="section-title" data-i18n="str_78">Останні заявки на вивід</div>
+      <div id="refWithdrawList"><div class="empty" data-i18n="str_79">Поки немає заявок</div></div>
     </div>
 
     <!-- Wheel -->
     <div class="svc" id="svc-wheel" style="display:none">
-      <div class="section-title">🎰 Безкоштовна рулетка</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Раз на 24 години — безкоштовно!</div>
+      <div class="section-title" data-i18n="str_80">🎰 Безкоштовна рулетка</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px" data-i18n="s_24">Раз на 24 години — безкоштовно!</div>
 
       <div class="wheel-wrap" id="fwWrap">
         <div class="wheel-ptr"></div>
@@ -1038,18 +1047,18 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="wheel-tape" id="fwTape"></div>
       </div>
       <div class="prizes-legend" id="freeLegend"></div>
-      <button class="spin-btn" id="freeSpinBtn" onclick="doFreeSpin()">🎰 Крутити (безкоштовно)</button>
+      <button class="spin-btn" id="freeSpinBtn" onclick="doFreeSpin()" data-i18n="str_81">🎰 Крутити (безкоштовно)</button>
       <div class="cooldown-text" id="freeCooldown"></div>
       <div id="channelGateBox" class="card" style="display:none;margin-top:10px">
-        <div style="font-size:13px;font-weight:700;margin-bottom:6px">Підпишись на канал магазину</div>
-        <div id="channelGateText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Щоб крутити безкоштовне колесо, підпишись на канал.</div>
-        <button class="btn" style="margin-bottom:8px" onclick="openShopChannel()">Підписатися на канал</button>
-        <button class="btn-ghost btn" onclick="recheckChannelSub()">✅ Перевірити підписку</button>
+        <div style="font-size:13px;font-weight:700;margin-bottom:6px" data-i18n="str_82">Підпишись на канал магазину</div>
+        <div id="channelGateText" style="font-size:12px;color:var(--muted);margin-bottom:8px" data-i18n="str_83">Щоб крутити безкоштовне колесо, підпишись на канал.</div>
+        <button class="btn" style="margin-bottom:8px" onclick="openShopChannel()" data-i18n="str_84">Підписатися на канал</button>
+        <button class="btn-ghost btn" onclick="recheckChannelSub()" data-i18n="str_85">✅ Перевірити підписку</button>
       </div>
 
       <div class="divider" style="margin:20px 0"></div>
 
-      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платна рулетка</div>
+      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> <span data-i18n="paid_wheel_title">Платна рулетка</span></div>
       <div id="paidWheelHint" style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
 
       <div class="wheel-wrap" id="pwWrap">
@@ -1060,42 +1069,42 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       </div>
       <div class="prizes-legend" id="paidLegend"></div>
       <div class="card" style="margin:10px 0">
-        <div style="font-size:13px;font-weight:600;margin-bottom:6px">Як отримати?</div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px" data-i18n="str_87">Як отримати?</div>
         <div id="paidWheelHow" style="font-size:12px;color:var(--muted);line-height:1.6">1. Натисни кнопку нижче<br>2. Оплати 40 грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!</div>
       </div>
       <button class="btn-purple" id="paidSpinOrderBtn" onclick="reqPaidSpin()"><img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> Замовити платне колесо (40 грн)</button>
 
       <!-- Платна рулетка — екран оплати -->
       <div id="paidSpinPay" style="display:none;margin-top:12px">
-        <div class="back-btn" onclick="cancelPaidSpinPay()">← Назад</div>
+        <div class="back-btn" onclick="cancelPaidSpinPay()" data-i18n="str_14">← Назад</div>
         <div class="card">
-          <div class="section-title" style="margin-top:0;display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платне колесо</div>
-          <div style="font-size:14px;margin-bottom:4px">Вартість: <span id="paidWheelCost" style="font-weight:800;color:var(--acc)">40 грн</span></div>
-          <div style="font-size:12px;color:var(--muted)">Адмін отримає запит і крутне колесо особисто</div>
+          <div class="section-title" style="margin-top:0;display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> <span data-i18n="paid_wheel_name">Платне колесо</span></div>
+          <div style="font-size:14px;margin-bottom:4px"><span data-i18n="cost_lbl">Вартість:</span> <span id="paidWheelCost" style="font-weight:800;color:var(--acc)" data-i18n="s_40">40 грн</span></div>
+          <div style="font-size:12px;color:var(--muted)" data-i18n="str_90">Адмін отримає запит і крутне колесо особисто</div>
         </div>
         <div class="card">
-          <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
+          <div class="section-title" style="margin-top:0" data-i18n="str_27">💳 Оплата карткою</div>
           <div id="paidSpinCardNumber" style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyPaidSpinCard()">4874 0700 2036 7247</div>
-          <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyPaidSpinCard()">Натисніть щоб скопіювати картку</div>
+          <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyPaidSpinCard()" data-i18n="str_29">Натисніть щоб скопіювати картку</div>
         </div>
-        <button class="btn-purple" id="paidSpinConfirmBtn" onclick="submitPaidSpin()">✅ Я оплатив</button>
+        <button class="btn-purple" id="paidSpinConfirmBtn" onclick="submitPaidSpin()" data-i18n="str_34">✅ Я оплатив</button>
       </div>
     </div>
 
     <!-- Top -->
     <div class="svc" id="svc-top" style="display:none">
-      <div class="section-title">🏆 Топ-10 Донатерів</div>
+      <div class="section-title" data-i18n="s_10">🏆 Топ-10 Донатерів</div>
       <div id="topList"><div class="empty"><div class="spinner"></div></div></div>
     </div>
 
     <!-- Reviews -->
     <div class="svc" id="svc-reviews" style="display:none">
-      <div class="section-title">Написати відгук</div>
-      <textarea id="reviewTxt" rows="3" placeholder="Напишіть відгук..." style="resize:none"></textarea>
+      <div class="section-title" data-i18n="str_91">Написати відгук</div>
+      <textarea id="reviewTxt" rows="3" placeholder="Напишіть відгук..." data-i18n-placeholder="str_136" style="resize:none"></textarea>
       <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-        <button class="btn" style="flex:1" onclick="sendReview()">Надіслати</button>
+        <button class="btn" style="flex:1" onclick="sendReview()" data-i18n="str_92">Надіслати</button>
       </div>
-      <div class="section-title">Останні відгуки</div>
+      <div class="section-title" data-i18n="str_93">Останні відгуки</div>
       <div id="reviewsList"><div class="empty"><div class="spinner"></div></div></div>
     </div>
 
@@ -1103,7 +1112,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="svc" id="svc-points" style="display:none">
       <div class="pts-balance">
         <div class="pts-bal-val" id="ptsBalance">0 <img src="/points_coin.png" style="width:36px;height:36px;object-fit:contain;vertical-align:middle"></div>
-        <div class="pts-bal-lbl">Ваші бали</div>
+        <div class="pts-bal-lbl" data-i18n="str_94">Ваші бали</div>
       </div>
       <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/points_coin.png" style="width:16px;height:16px;object-fit:contain"> Магазин балів</div>
       <div id="ptsItems"></div>
@@ -1115,43 +1124,43 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div id="ticketListView">
         <div class="card" style="text-align:center;padding:16px">
           <div style="font-size:36px;margin-bottom:6px">🆘</div>
-          <div style="font-size:16px;font-weight:800;margin-bottom:4px">Підтримка 24/7</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Менеджер відповідає цілодобово, без вихідних</div>
-          <a href="https://t.me/Manager_Nezuko" target="_blank"><button class="btn btn-sm">💬 Написати @Manager_Nezuko</button></a>
+          <div style="font-size:16px;font-weight:800;margin-bottom:4px" data-i18n="s_24_7">Підтримка 24/7</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:12px" data-i18n="str_96">Менеджер відповідає цілодобово, без вихідних</div>
+          <a href="https://t.me/Manager_Nezuko" target="_blank"><button class="btn btn-sm" data-i18n="manager_nezuko">💬 Написати @Manager_Nezuko</button></a>
         </div>
         <div class="card mt-8">
-          <div class="section-title" style="margin-top:0">🎫 Створити тікет</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Оберіть категорію:</div>
+          <div class="section-title" style="margin-top:0" data-i18n="str_97">🎫 Створити тікет</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px" data-i18n="str_98">Оберіть категорію:</div>
           <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:12px">
-            <div class="ticket-cat" data-cat="💬 Питання/Спілкування" onclick="selectTicketCat(this)">💬 Питання/Спілкування</div>
-            <div class="ticket-cat" data-cat="🐛 Баг" onclick="selectTicketCat(this)">🐛 Баг</div>
-            <div class="ticket-cat" data-cat="📦 Проблема з замовленням" onclick="selectTicketCat(this)">📦 Проблема з замовленням</div>
-            <div class="ticket-cat" data-cat="💳 Питання по оплаті" onclick="selectTicketCat(this)">💳 Питання по оплаті</div>
+            <div class="ticket-cat" data-cat="💬 Питання/Спілкування" onclick="selectTicketCat(this)" data-i18n="str_99">💬 Питання/Спілкування</div>
+            <div class="ticket-cat" data-cat="🐛 Баг" onclick="selectTicketCat(this)" data-i18n="str_100">🐛 Баг</div>
+            <div class="ticket-cat" data-cat="📦 Проблема з замовленням" onclick="selectTicketCat(this)" data-i18n="str_101">📦 Проблема з замовленням</div>
+            <div class="ticket-cat" data-cat="💳 Питання по оплаті" onclick="selectTicketCat(this)" data-i18n="str_102">💳 Питання по оплаті</div>
           </div>
-          <textarea id="ticketMsg" placeholder="Опишіть ваше питання або проблему..." style="width:100%;min-height:90px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px;color:var(--text);font-size:13px;resize:none;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
-          <button class="btn mt-8" onclick="submitTicket()" style="width:100%">📨 Надіслати тікет</button>
+          <textarea id="ticketMsg" placeholder="Опишіть ваше питання або проблему..." data-i18n-placeholder="str_137" style="width:100%;min-height:90px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px;color:var(--text);font-size:13px;resize:none;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
+          <button class="btn mt-8" onclick="submitTicket()" style="width:100%" data-i18n="str_103">📨 Надіслати тікет</button>
         </div>
         <div class="card mt-8">
-          <div class="section-title" style="margin-top:0">📋 Мої тікети</div>
-          <div id="ticketsList"><div class="empty">Завантаження...</div></div>
+          <div class="section-title" style="margin-top:0" data-i18n="str_104">📋 Мої тікети</div>
+          <div id="ticketsList"><div class="empty" data-i18n="str_70">Завантаження...</div></div>
         </div>
       </div>
       <!-- CHAT VIEW (hidden) -->
       <div id="ticketChatView" style="display:none">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-          <button class="btn-ghost btn btn-sm" onclick="closeTicketChat()">← Назад</button>
+          <button class="btn-ghost btn btn-sm" onclick="closeTicketChat()" data-i18n="str_14">← Назад</button>
           <div style="flex:1;min-width:0">
             <div id="ticketChatTitle" style="font-size:13px;font-weight:700;color:var(--acc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
             <div id="ticketChatStatus" style="font-size:11px;color:var(--muted)"></div>
           </div>
-          <button id="closeTktBtn" class="btn-danger btn btn-sm" style="font-size:11px;white-space:nowrap;flex-shrink:0" onclick="closeMyTicket()">❌ Закрити тікет</button>
+          <button id="closeTktBtn" class="btn-danger btn btn-sm" style="font-size:11px;white-space:nowrap;flex-shrink:0" onclick="closeMyTicket()" data-i18n="str_105">❌ Закрити тікет</button>
         </div>
         <div id="ticketChatMessages" style="max-height:360px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:10px;background:var(--card2);margin-bottom:10px"></div>
         <div id="ticketInputArea" style="display:flex;gap:8px">
-          <textarea id="ticketReplyInput" placeholder="Написати повідомлення..." style="flex:1;min-height:55px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:8px;color:var(--text);font-size:13px;resize:none;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
+          <textarea id="ticketReplyInput" placeholder="Написати повідомлення..." data-i18n-placeholder="str_138" style="flex:1;min-height:55px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:8px;color:var(--text);font-size:13px;resize:none;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
           <button class="btn btn-sm" style="align-self:flex-end;white-space:nowrap" onclick="sendUserTicketMsg()">📨</button>
         </div>
-        <div id="ticketClosedMsg" style="display:none;text-align:center;padding:12px;color:var(--muted);font-size:13px;background:var(--card2);border-radius:10px">⬜ Цей тікет закрито</div>
+        <div id="ticketClosedMsg" style="display:none;text-align:center;padding:12px;color:var(--muted);font-size:13px;background:var(--card2);border-radius:10px" data-i18n="str_106">⬜ Цей тікет закрито</div>
       </div>
     </div>
 
@@ -1161,20 +1170,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="svc" id="svc-calc" style="display:none">
       <div class="card" style="text-align:center;padding:20px 16px 16px">
         <div style="font-size:40px;margin-bottom:8px">🧮</div>
-        <div style="font-size:17px;font-weight:800;margin-bottom:4px">UC Калькулятор</div>
+        <div style="font-size:17px;font-weight:800;margin-bottom:4px" data-i18n="uc_5">UC Калькулятор</div>
         <div style="font-size:12px;color:var(--muted);line-height:1.6">Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="number" id="calcBudget" placeholder="Ваш бюджет (грн)" min="1" max="500000" inputmode="numeric" style="flex:1" onkeydown="if(event.key==='Enter')runCalc()">
+        <input type="number" id="calcBudget" placeholder="Ваш бюджет (грн)" data-i18n-placeholder="str_139" min="1" max="500000" inputmode="numeric" style="flex:1" onkeydown="if(event.key==='Enter')runCalc()">
         <button class="btn" style="width:auto;padding:12px 20px;flex-shrink:0;border-radius:14px" onclick="runCalc()">→</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:11px">
-        <span class="calc-chip" onclick="setCalcBudget(100)">100 грн</span>
-        <span class="calc-chip" onclick="setCalcBudget(200)">200 грн</span>
-        <span class="calc-chip" onclick="setCalcBudget(500)">500 грн</span>
-        <span class="calc-chip" onclick="setCalcBudget(1000)">1 000 грн</span>
-        <span class="calc-chip" onclick="setCalcBudget(2000)">2 000 грн</span>
-        <span class="calc-chip" onclick="setCalcBudget(5000)">5 000 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(100)" data-i18n="s_100">100 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(200)" data-i18n="s_200">200 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(500)" data-i18n="s_500_2">500 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(1000)" data-i18n="s_1_000">1 000 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(2000)" data-i18n="s_2_000">2 000 грн</span>
+        <span class="calc-chip" onclick="setCalcBudget(5000)" data-i18n="s_5_000">5 000 грн</span>
       </div>
       <div id="calcResult" style="margin-top:16px"></div>
     </div>
@@ -1188,22 +1197,22 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <!-- Help -->
     <div class="svc" id="svc-help" style="display:none">
       <div class="card">
-        <div style="font-size:16px;font-weight:800;margin-bottom:12px">ℹ️ Як купити UC</div>
+        <div style="font-size:16px;font-weight:800;margin-bottom:12px" data-i18n="uc_6">ℹ️ Як купити UC</div>
         <div style="font-size:13px;line-height:2">
-          <span style="color:var(--acc);font-weight:700">1.</span> Вкладка «🛍 Магазин» → Категорія<br>
-          <span style="color:var(--acc);font-weight:700">2.</span> Обери потрібний пакет<br>
-          <span style="color:var(--acc);font-weight:700">3.</span> Введи ігровий ID PUBG Mobile<br>
-          <span style="color:var(--acc);font-weight:700">4.</span> Оплати і натисни «✅ Я оплатив»<br>
-          <span style="color:var(--acc);font-weight:700">5.</span> UC нараховуються протягом кількох хвилин
+          <span style="color:var(--acc);font-weight:700">1.</span> <span data-i18n="help_step_1">Вкладка «🛍 Магазин» → Категорія</span><br>
+          <span style="color:var(--acc);font-weight:700">2.</span> <span data-i18n="help_step_2">Обери потрібний пакет</span><br>
+          <span style="color:var(--acc);font-weight:700">3.</span> <span data-i18n="help_step_3">Введи ігровий ID PUBG Mobile</span><br>
+          <span style="color:var(--acc);font-weight:700">4.</span> <span data-i18n="help_step_4">Оплати і натисни «✅ Я оплатив»</span><br>
+          <span style="color:var(--acc);font-weight:700">5.</span> <span data-i18n="help_step_5">UC нараховуються протягом кількох хвилин</span>
         </div>
       </div>
       <div class="card">
-        <div style="font-size:13px;font-weight:600;margin-bottom:5px">🎁 Промокоди та бонуси</div>
-        <div style="font-size:12px;color:var(--muted)">Активуй промокоди в розділі «Бонуси». Знижки застосовуються автоматично при покупці. Збирай бали та обмінюй на призи!</div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:5px" data-i18n="str_110">🎁 Промокоди та бонуси</div>
+        <div style="font-size:12px;color:var(--muted)" data-i18n="str_111">Активуй промокоди в розділі «Бонуси». Знижки застосовуються автоматично при покупці. Збирай бали та обмінюй на призи!</div>
       </div>
       <div class="card" style="position:relative">
-        <div style="font-size:13px;font-weight:600;margin-bottom:5px">🏅 Досягнення</div>
-        <div style="font-size:12px;color:var(--muted)">Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!</div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:5px" data-i18n="str_112">🏅 Досягнення</div>
+        <div style="font-size:12px;color:var(--muted)" data-i18n="str_113">Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!</div>
       </div>
     </div>
   </div>
@@ -1213,7 +1222,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <div id="tab-profile" class="tab">
   <div class="page" style="padding-top:6px">
     <div class="pill-tab-sticky">
-      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю">
+      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю" data-i18n-aria="str_141">
         <div class="pill-tab active" data-ptab="profile">Профіль</div>
         <div class="pill-tab" data-ptab="achs">Досягнення <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
         <div class="pill-tab" data-ptab="vip">VIP</div>
@@ -1221,14 +1230,25 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     </div>
 
     <div class="ptab active" id="ptab-profile">
+
+    <div class="card lang-card" id="langCard">
+      <div class="lang-card-title" data-i18n="ui_language">Мова інтерфейсу</div>
+      <div class="lang-card-sub" data-i18n="ui_language_sub">Mini App і бот використовуватимуть обрану мову.</div>
+      <div class="lang-switch" id="langSwitch" role="group" aria-label="Мова інтерфейсу" data-i18n-aria="ui_language">
+        <button type="button" class="lang-pill active" data-lang="uk" onclick="setLanguage('uk')">🇺🇦 Українська</button>
+        <button type="button" class="lang-pill" data-lang="ru" onclick="setLanguage('ru')">🇷🇺 Русский</button>
+        <button type="button" class="lang-pill" data-lang="en" onclick="setLanguage('en')">🇬🇧 English</button>
+      </div>
+    </div>
+
     <div class="profile-banner" style="position:relative">
       <div class="profile-avatar">🌸</div>
-      <div class="profile-name" id="pName">Гравець</div>
+      <div class="profile-name" id="pName" data-i18n="str_116">Гравець</div>
       <div class="profile-mini" id="pId">ID: —</div>
       <div class="profile-stats-row">
         <div class="pstat"><div class="pstat-val" style="color:var(--pts)" id="pPoints">0</div><div class="pstat-lbl" style="display:flex;align-items:center;justify-content:center;gap:2px"><img src="/points_coin.png" style="width:13px;height:13px;object-fit:contain"> балів</div></div>
-        <div class="pstat" style="cursor:pointer" onclick="openProfilePane('achs')"><div class="pstat-val" style="color:var(--acc)" id="pAchs">0</div><div class="pstat-lbl">🏅 досягнень</div></div>
-        <div class="pstat"><div class="pstat-val" style="color:#60a5fa" id="pDays">0</div><div class="pstat-lbl">📆 днів</div></div>
+        <div class="pstat" style="cursor:pointer" onclick="openProfilePane('achs')"><div class="pstat-val" style="color:var(--acc)" id="pAchs">0</div><div class="pstat-lbl" data-i18n="str_118">🏅 досягнень</div></div>
+        <div class="pstat"><div class="pstat-val" style="color:#60a5fa" id="pDays">0</div><div class="pstat-lbl" data-i18n="str_119">📆 днів</div></div>
       </div>
     </div>
 
@@ -1245,17 +1265,17 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     </div>
 
     <div class="card" id="leaderboardCard" style="margin-bottom:12px">
-      <div style="font-size:13px;font-weight:800;margin-bottom:6px">🏆 Топ покупців місяця</div>
-      <div id="leaderboardBody" style="font-size:12px;color:var(--muted)">Завантаження...</div>
+      <div style="font-size:13px;font-weight:800;margin-bottom:6px" data-i18n="str_120">🏆 Топ покупців місяця</div>
+      <div id="leaderboardBody" style="font-size:12px;color:var(--muted)" data-i18n="str_70">Завантаження...</div>
     </div>
 
     <div class="card" id="checkinCard" style="margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <div>
-          <div style="font-size:13px;font-weight:700">🔥 Стрік заходів</div>
-          <div id="checkinText" style="font-size:12px;color:var(--muted);margin-top:3px">Заходь щодня й отримуй бонус</div>
+          <div style="font-size:13px;font-weight:700" data-i18n="str_121">🔥 Стрік заходів</div>
+          <div id="checkinText" style="font-size:12px;color:var(--muted);margin-top:3px" data-i18n="str_122">Заходь щодня й отримуй бонус</div>
         </div>
-        <button class="btn btn-sm" id="checkinBtn" onclick="doCheckin()">Відмітитись</button>
+        <button class="btn btn-sm" id="checkinBtn" onclick="doCheckin()" data-i18n="str_123">Відмітитись</button>
       </div>
       <div style="height:8px;background:var(--card2);border-radius:8px;margin-top:10px;overflow:hidden">
         <div id="checkinBar" style="height:100%;width:0;background:linear-gradient(90deg,var(--acc),#ffd166)"></div>
@@ -1263,32 +1283,32 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     </div>
 
     <div class="stats-grid">
-      <div class="stat-box"><div class="stat-val" id="pSpent">0</div><div class="stat-lbl">💰 грн витрачено</div></div>
-      <div class="stat-box"><div class="stat-val" id="pOrds">0</div><div class="stat-lbl">📦 замовлень</div></div>
+      <div class="stat-box"><div class="stat-val" id="pSpent">0</div><div class="stat-lbl" data-i18n="str_124">💰 грн витрачено</div></div>
+      <div class="stat-box"><div class="stat-val" id="pOrds">0</div><div class="stat-lbl" data-i18n="str_125">📦 замовлень</div></div>
       <div class="stat-box"><div class="stat-val" id="pUC">0</div><div class="stat-lbl" style="display:flex;align-items:center;justify-content:center;gap:3px"><img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain"> UC донатовано</div></div>
-      <div class="stat-box"><div class="stat-val" style="font-size:13px" id="pSince">—</div><div class="stat-lbl">📅 в магазині з</div></div>
+      <div class="stat-box"><div class="stat-val" style="font-size:13px" id="pSince">—</div><div class="stat-lbl" data-i18n="str_126">📅 в магазині з</div></div>
     </div>
     <div style="display:flex;justify-content:flex-end;margin:2px 0 8px">
-      <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px">🔍 Профіль гравця</button>
+      <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px" data-i18n="str_127">🔍 Профіль гравця</button>
     </div>
     </div>
 
     <div class="ptab" id="ptab-achs">
     <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 2px">
-      <div class="section-title" style="margin:0">🏅 Досягнення</div>
-      <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px">🔍 Профіль гравця</button>
+      <div class="section-title" style="margin:0" data-i18n="str_112">🏅 Досягнення</div>
+      <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px" data-i18n="str_127">🔍 Профіль гравця</button>
     </div>
     <div id="achGrid" class="ach-grid"></div>
     </div>
 
     <div class="ptab" id="ptab-vip">
     <div class="card" id="vipCard" style="margin-bottom:12px">
-      <div style="font-size:14px;font-weight:800;margin-bottom:6px">VIP-програма Nezuko UC Shop</div>
-      <div id="vipIntroText" style="font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:8px">Офіційна програма лояльності для постійних клієнтів магазину.</div>
-      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Оберіть рівень і оформіть VIP через стандартну оплату замовлення.</div>
+      <div style="font-size:14px;font-weight:800;margin-bottom:6px" data-i18n="vip_nezuko_uc_shop">VIP-програма Nezuko UC Shop</div>
+      <div id="vipIntroText" style="font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:8px" data-i18n="str_128">Офіційна програма лояльності для постійних клієнтів магазину.</div>
+      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px" data-i18n="vip">Оберіть рівень і оформіть VIP через стандартну оплату замовлення.</div>
       <div id="vipTiers"></div>
       <details id="vipTermsBox" style="margin-top:10px">
-        <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#ffd166">Умови та правила VIP-програми</summary>
+        <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#ffd166" data-i18n="vip_2">Умови та правила VIP-програми</summary>
         <div id="vipTermsBody" style="font-size:12px;color:var(--muted);line-height:1.55;margin-top:8px"></div>
       </details>
     </div>
@@ -1991,15 +2011,1276 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <!-- Bottom nav -->
 <nav class="bottom-nav">
-  <div class="nav-item active" data-tab="shop"><div class="nav-icon">🛍</div><span>Магазин</span></div>
-  <div class="nav-item" data-tab="orders"><div class="nav-icon">📦</div><span>Замовлення</span></div>
-  <div class="nav-item" data-tab="services"><div class="nav-icon">🎁</div><span>Сервіси</span></div>
-  <div class="nav-item" data-tab="profile"><div class="nav-icon">👤</div><span>Профіль</span></div>
-  <div class="nav-item" data-tab="admin" id="navAdmin" style="display:none"><div class="nav-icon">⚙️</div><span class="nav-badge" id="adminTicketBadge"></span><span>Адмін</span></div>
+  <div class="nav-item active" data-tab="shop"><div class="nav-icon">🛍</div><span data-i18n="str_129">Магазин</span></div>
+  <div class="nav-item" data-tab="orders"><div class="nav-icon">📦</div><span data-i18n="str_22">Замовлення</span></div>
+  <div class="nav-item" data-tab="services"><div class="nav-icon">🎁</div><span data-i18n="str_130">Сервіси</span></div>
+  <div class="nav-item" data-tab="profile"><div class="nav-icon">👤</div><span data-i18n="str_114">Профіль</span></div>
+  <div class="nav-item" data-tab="admin" id="navAdmin" style="display:none"><div class="nav-icon">⚙️</div><span class="nav-badge" id="adminTicketBadge"></span><span data-i18n="str_131">Адмін</span></div>
 </nav>
 
 <script>
 'use strict';
+const I18N = {
+  "uk": {
+    "ui_language": "Мова інтерфейсу",
+    "ui_language_sub": "Mini App і бот використовуватимуть обрану мову.",
+    "lang_saved": "Мову збережено",
+    "lang_save_failed": "Не вдалося зберегти мову",
+    "server_error": "Помилка сервера ({status})",
+    "network_error": "Помилка мережі. Перевірте з'єднання.",
+    "pubg_mobile_edition": "PUBG Mobile · Незуко Edition",
+    "str": "онлайн",
+    "str_2": "🎉 Супер!",
+    "str_3": "🧾 Скрін чека",
+    "str_4": "Закрити",
+    "str_5": "Оцініть підтримку",
+    "str_6": "Як вам відповідь адміна?",
+    "str_7": "Надіслати оцінку",
+    "str_8": "Пропустити",
+    "str_9": "Незуко чекає на твоє замовлення!",
+    "str_10": "🎉 Акція!",
+    "str_11": "🔥 Щасливі години",
+    "str_12": "Оберіть категорію",
+    "uc_prime_rp": "UC · Prime · RP · Бонус Пасс · Набори Підйом",
+    "premium": "Зірки · Premium",
+    "str_13": "Популярне",
+    "str_14": "← Назад",
+    "uc": "🧮 Скільки UC потрібно?",
+    "str_15": "🛒 Додати набір у кошик",
+    "royal_pass": "🔔 Нагадати про новий Royal Pass",
+    "uc_2": "UC Паки",
+    "id": "Ваш ігровий ID",
+    "id_pubg_mobile_id": "Знайти ID: PUBG Mobile → Профіль → ID під ніком",
+    "pubg_mobile": "Ваш нік в PUBG Mobile",
+    "id_2": "Нік допомагає перевірити правильність ID",
+    "str_16": "Підтвердити →",
+    "str_17": "💾 Зберегти в кошик (купити пізніше)",
+    "uc_3": "🎮 Змішати UC паки",
+    "str_18": "Обери додаткові паки — оплатиш усе разом одним переказом",
+    "str_19": "Разом у замовленні:",
+    "str_20": "✅ Оформити замовлення →",
+    "str_21": "Продовжити без міксу →",
+    "str_22": "Замовлення",
+    "id_3": "ID гравця:",
+    "str_23": "Нік:",
+    "str_24": "Сплатити реферальним балансом",
+    "str_25": "🎁 Це подарунок другу",
+    "id_4": "ID отримувача",
+    "str_26": "Коротке побажання",
+    "s_120_id": "До 120 символів. Твій збережений ID «Основа» не зміниться.",
+    "str_27": "💳 Оплата карткою",
+    "str_28": "📋 Скопіювати картку",
+    "str_29": "Натисніть щоб скопіювати картку",
+    "str_30": "📎 Підтвердження оплати",
+    "str_31": "Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.",
+    "str_32": "Скріншот квитанції",
+    "str_33": "Або посилання на квитанцію",
+    "str_34": "✅ Я оплатив",
+    "str_35": "Замовлення прийнято!",
+    "uc_4": "Натисніть кнопку нижче, щоб перевірити оплату та отримати UC",
+    "str_36": "Сума до сплати:",
+    "str_37": "⏳ Перевірити оплату",
+    "str_38": "На головну",
+    "telegram": "Зірки Telegram",
+    "str_39": "Кількість зірок",
+    "str_40": "До сплати:",
+    "str_41": "Оберіть термін підписки",
+    "premium_2": "Пакети Premium",
+    "telegram_2": "Ваш Telegram тег",
+    "str_42": "Ваш @тег — на нього буде відправлено замовлення",
+    "str_43": "Далі →",
+    "telegram_3": "Telegram тег:",
+    "str_44": "Натисніть щоб скопіювати",
+    "str_45": "Наш акаунт (для перевірки):",
+    "str_46": "📦 Замовлення",
+    "str_47": "🛒 Кошик",
+    "str_48": "Всі замовлення",
+    "str_49": "↻ Оновити",
+    "str_50": "🛒 Кошик (збережені паки)",
+    "str_51": "Бонуси й ігри",
+    "str_52": "Промо й реферали",
+    "str_53": "Спільнота",
+    "str_54": "Підтримка й інфо",
+    "str_55": "Усі",
+    "str_56": "🎁 Бонуси",
+    "str_57": "👥 Реферал",
+    "str_58": "🎰 Рулетка",
+    "str_59": "🏆 Топ",
+    "str_60": "🌟 Відгуки",
+    "str_61": "Бали",
+    "str_62": "🆘 Підтримка",
+    "str_63": "🧮 Калькулятор",
+    "str_64": "📄 Політика",
+    "str_65": "ℹ️ Допомога",
+    "str_66": "Активувати промокод",
+    "str_67": "Активні бонуси",
+    "str_68": "Ваше реферальне посилання",
+    "str_69": "📋 Натисніть щоб скопіювати",
+    "str_70": "Завантаження...",
+    "str_71": "Запрошено",
+    "str_72": "Баланс (грн)",
+    "str_73": "Зароблено всього (грн)",
+    "str_74": "Як це працює?",
+    "str_75": "Запроси друга за своїм посиланням. З перших оплачених замовлень друга ти отримуєш відсоток від маржі в гривнях. Вивід на картку після мінімального балансу.",
+    "str_76": "💸 Вивести на карту",
+    "str_77": "Вивести на карту",
+    "str_78": "Останні заявки на вивід",
+    "str_79": "Поки немає заявок",
+    "str_80": "🎰 Безкоштовна рулетка",
+    "s_24": "Раз на 24 години — безкоштовно!",
+    "str_81": "🎰 Крутити (безкоштовно)",
+    "str_82": "Підпишись на канал магазину",
+    "str_83": "Щоб крутити безкоштовне колесо, підпишись на канал.",
+    "str_84": "Підписатися на канал",
+    "str_85": "✅ Перевірити підписку",
+    "str_86": "Платна рулетка",
+    "str_87": "Як отримати?",
+    "str_88": "Платне колесо",
+    "str_89": "Вартість:",
+    "str_90": "Адмін отримає запит і крутне колесо особисто",
+    "s_10": "🏆 Топ-10 Донатерів",
+    "str_91": "Написати відгук",
+    "str_92": "Надіслати",
+    "str_93": "Останні відгуки",
+    "str_94": "Ваші бали",
+    "str_95": "Магазин балів",
+    "s_24_7": "Підтримка 24/7",
+    "str_96": "Менеджер відповідає цілодобово, без вихідних",
+    "manager_nezuko": "💬 Написати @Manager_Nezuko",
+    "str_97": "🎫 Створити тікет",
+    "str_98": "Оберіть категорію:",
+    "str_99": "💬 Питання/Спілкування",
+    "str_100": "🐛 Баг",
+    "str_101": "📦 Проблема з замовленням",
+    "str_102": "💳 Питання по оплаті",
+    "str_103": "📨 Надіслати тікет",
+    "str_104": "📋 Мої тікети",
+    "str_105": "❌ Закрити тікет",
+    "str_106": "⬜ Цей тікет закрито",
+    "uc_5": "UC Калькулятор",
+    "uc_6": "ℹ️ Як купити UC",
+    "str_107": "Вкладка «🛍 Магазин» → Категорія",
+    "str_108": "Обери потрібний пакет",
+    "id_pubg_mobile": "Введи ігровий ID PUBG Mobile",
+    "str_109": "Оплати і натисни «✅ Я оплатив»",
+    "uc_7": "UC нараховуються протягом кількох хвилин",
+    "str_110": "🎁 Промокоди та бонуси",
+    "str_111": "Активуй промокоди в розділі «Бонуси». Знижки застосовуються автоматично при покупці. Збирай бали та обмінюй на призи!",
+    "str_112": "🏅 Досягнення",
+    "str_113": "Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!",
+    "str_114": "Профіль",
+    "str_115": "Досягнення",
+    "str_116": "Гравець",
+    "str_117": "балів",
+    "str_118": "🏅 досягнень",
+    "str_119": "📆 днів",
+    "str_120": "🏆 Топ покупців місяця",
+    "str_121": "🔥 Стрік заходів",
+    "str_122": "Заходь щодня й отримуй бонус",
+    "str_123": "Відмітитись",
+    "str_124": "💰 грн витрачено",
+    "str_125": "📦 замовлень",
+    "uc_8": "UC донатовано",
+    "str_126": "📅 в магазині з",
+    "str_127": "🔍 Профіль гравця",
+    "vip_nezuko_uc_shop": "VIP-програма Nezuko UC Shop",
+    "str_128": "Офіційна програма лояльності для постійних клієнтів магазину.",
+    "vip": "Оберіть рівень і оформіть VIP через стандартну оплату замовлення.",
+    "vip_2": "Умови та правила VIP-програми",
+    "str_129": "Магазин",
+    "str_130": "Сервіси",
+    "str_131": "Адмін",
+    "s_720": "Наприклад 720",
+    "id_pubg_mobile_2": "Ігровий ID PUBG Mobile",
+    "id_5": "Нік гравця (для перевірки ID)",
+    "pubg_id": "PUBG ID друга",
+    "str_132": "З днем народження, бро!",
+    "s_50": "Введіть кількість (мін. 50)",
+    "str_133": "@ваш_тег",
+    "str_134": "Введіть промокод",
+    "s_16": "16 цифр картки",
+    "str_135": "Сума з балансу, грн",
+    "str_136": "Напишіть відгук...",
+    "str_137": "Опишіть ваше питання або проблему...",
+    "str_138": "Написати повідомлення...",
+    "str_139": "Ваш бюджет (грн)",
+    "str_140": "Категорії сервісів",
+    "str_141": "Розділи профілю",
+    "str_142": "Помилка сервера",
+    "str_143": "Замовлення виконано",
+    "str_144": "Замовлення відхилено",
+    "str_145": "Відповідь на тікет",
+    "str_146": "Тікет закрито",
+    "str_147": "Сповіщення",
+    "id_6": "Введіть правильний ігровий ID",
+    "pubg_mobile_2": "Введіть ваш нік в PUBG Mobile",
+    "str_148": "Картку скопійовано!",
+    "str_149": "Можна додати лише зображення квитанції",
+    "s_2": "Скріншот завеликий. Максимум 2 МБ",
+    "str_150": "Не вдалося завантажити скріншот. Спробуйте ще раз.",
+    "http_https": "Посилання на квитанцію має починатися з http:// або https://",
+    "str_151": "Додайте скріншот квитанції або посилання на чек",
+    "str_152": "Не вдалося завантажити скріншот",
+    "str_153": "Адмін перевірить квитанцію і підтвердить замовлення",
+    "str_154": "Відправляємо...",
+    "id_7": "Введіть ID отримувача подарунка",
+    "vip_3": "Ціна VIP ще завантажується",
+    "str_155": "Замовлення створено",
+    "str_156": "Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.",
+    "str_157": "Помилка",
+    "str_158": "Для цієї картки оплату перевіряє адмін за квитанцією",
+    "str_159": "Замовлення не знайдено",
+    "str_160": "⏳ Перевіряємо...",
+    "uc_9": "✅ Оплата підтверджено! UC буде нараховано найближчим часом.",
+    "str_161": "✅ Перевірено",
+    "str_162": "❌ Платіж не знайдено. Спробуйте через хвилину.",
+    "str_163": "Помилка мережі. Спробуйте ще раз.",
+    "telegram_4": "Введіть ваш Telegram тег (@тег)",
+    "premium_3": "Оберіть пакет Premium",
+    "str_164": "Помилка даних",
+    "telegram_5": "Відкрийте через Telegram",
+    "str_165": "💾 Збережено в кошику!",
+    "str_166": "Видалено з кошика",
+    "str_167": "🛒 Кошик порожній",
+    "str_168": "Зберігай паки кнопкою «В кошик» у магазині",
+    "str_169": "Замовлень ще немає",
+    "str_170": "⏳ Очікує",
+    "str_171": "✅ Виконано",
+    "str_172": "❌ Відхилено",
+    "id_8": "+ Додати ID",
+    "str_173": "Мітка (Основа, Твінк, Друг)",
+    "str_174": "Твінк",
+    "str_175": "Основа",
+    "id_9": "ID збережено",
+    "id_10": "ID видалено",
+    "rp": "🔔 Нагадування про новий RP увімкнено",
+    "str_176": "Сповіщення про знижку увімкнено",
+    "str_177": "Сповіщення вимкнено",
+    "royal_pass_2": "Нагадаємо про новий Royal Pass",
+    "str_178": "Нагадування вимкнено",
+    "str_179": "Минуле замовлення підставлено",
+    "str_180": "Пак минулого замовлення зараз недоступний",
+    "uc_10": "Введи бажану кількість UC",
+    "str_181": "Не вдалося підібрати набір",
+    "str_182": "Спочатку підбери набір",
+    "str_183": "Набір додано в кошик",
+    "str_184": "Активних бонусів немає",
+    "id_5_16": "Ігровий ID (5–16 цифр)",
+    "pubg_mobile_3": "Нік в PUBG Mobile",
+    "id_11": "Невірний ігровий ID",
+    "str_185": "Введіть ваш нік",
+    "telegram_6": "Ваш @тег Telegram (без @)",
+    "str_186": "Введіть коректний @тег",
+    "str_187": "Очікує виплати",
+    "str_188": "Виплачено",
+    "str_189": "Відхилено",
+    "s_16_2": "Номер картки має містити 16 цифр",
+    "str_190": "Невірний номер картки — перевірте цифри",
+    "str_191": "Не вдалося створити заявку",
+    "str_192": "Посилання скопійовано!",
+    "str_193": "🎰 Можна крутити!",
+    "str_194": "🎰 Є повторний прокрут!",
+    "str_195": "🌀 Крутимо...",
+    "str_196": "Запит надіслано! Адмін скоро крутне колесо 🎰",
+    "str_197": "Не пощастило 😅 Спробуй знову!",
+    "str_198": "Кнопка з'явиться в боті для отримання!",
+    "str_199": "Знижка зарахована до ваших бонусів!",
+    "str_200": "Поки немає даних",
+    "str_201": "Відгуків ще немає",
+    "str_202": "Введіть суму в гривнях",
+    "s_500_000": "Максимум 500 000 грн",
+    "str_203": "Помилка завантаження цін",
+    "str_204": "Немає доступних паків",
+    "str_205": "Помилка розрахунку",
+    "str_206": "Відгук занадто короткий",
+    "s_500": "Максимум 500 символів",
+    "str_207": "Заховано",
+    "str_208": "Не вдалось завантажити політику.",
+    "str_209": "✅ Оформити за реферальний баланс",
+    "str_210": "Сьогодні вже є",
+    "str_211": "Відмітку зараховано",
+    "str_212": "Напишіть повідомлення",
+    "s_1000": "Повідомлення занадто довге (макс 1000)",
+    "str_213": "Тікетів поки немає 👌",
+    "str_214": "🟡 Очікує відповіді",
+    "str_215": "✅ Є нова відповідь",
+    "str_216": "⬜ Закрито",
+    "str_217": "🕐 Очікування",
+    "str_218": "👤 Ви",
+    "str_219": "😞 Погано",
+    "str_220": "😐 Так собі",
+    "str_221": "🙂 Нормально",
+    "str_222": "😊 Добре",
+    "str_223": "🤩 Відмінно!",
+    "str_224": "⭐ Дякуємо за оцінку!",
+    "str_225": "🔍 Пошук профілю",
+    "str_226": "Немає досягнень",
+    "str_227": "Діє до",
+    "str_228": "Поки немає даних за цей місяць",
+    "vip_4": "Оберіть VIP рівень",
+    "str_229": "Щоб крутити безкоштовне колесо, підпишись на канал магазину.",
+    "str_230": "Потрібна підписка на канал",
+    "str_231": "Підписку підтверджено",
+    "str_232": "Підписку ще не видно",
+    "str_233": "грн",
+    "str_234": "Набір Підйом",
+    "str_235": "⭐️ Набір Підйом",
+    "str_236": "Бонус Пасс",
+    "vip_5": "VIP Сквад",
+    "vip_6": "VIP Завойовник",
+    "vip_7": "VIP Імператор",
+    "vip_8": "👑 VIP доступ",
+    "str_237": "Сповістити про знижку",
+    "str_238": "Купити зараз",
+    "str_239": "Збережено:",
+    "str_240": "Видалити",
+    "str_241": "Настрій магазину • онлайн:",
+    "str_242": "Введіть бюджет — я знайду найвигіднішу комбінацію паків",
+    "s_100": "100 грн",
+    "s_200": "200 грн",
+    "s_500_2": "500 грн",
+    "s_1_000": "1 000 грн",
+    "s_2_000": "2 000 грн",
+    "s_5_000": "5 000 грн",
+    "s_40": "40 грн",
+    "currency": "грн",
+    "uc_choose_size": "🎮 UC — Оберіть розмір",
+    "size_small": "Малі",
+    "size_medium": "Середні",
+    "size_large": "Великі",
+    "rise_packs": "Набори Підйом",
+    "player_id_lbl": "ID гравця:",
+    "nick_lbl": "Нік:",
+    "spend_points": "Списати бали (ліміт {cap}% від суми)",
+    "receipt_badge": " · квитанція",
+    "autocheck_badge": " · автоперевірка",
+    "gift_badge": "🎁 ПОДАРУНОК",
+    "help_step_1": "Вкладка «🛍 Магазин» → Категорія",
+    "help_step_2": "Обери потрібний пакет",
+    "help_step_3": "Введи ігровий ID PUBG Mobile",
+    "help_step_4": "Оплати і натисни «✅ Я оплатив»",
+    "help_step_5": "UC нараховуються протягом кількох хвилин",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Мінімальна кількість: {n} зірок",
+    "stars_min_input": "Введіть кількість (мін. {n})",
+    "stars_min_toast": "Мінімум {n} зірок",
+    "stars_max_toast": "Максимум {n} зірок",
+    "paid_wheel_hint": "{n} {cur} — Адмін особисто крутить після оплати!",
+    "paid_wheel_how": "1. Натисни кнопку нижче<br>2. Оплати {n} {cur} на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!",
+    "paid_wheel_order": "Замовити платне колесо ({n} {cur})",
+    "discount_save": "✂️ Знижка {pct}% — економія {save} {cur}",
+    "sending": "Відправляємо...",
+    "checking": "⏳ Перевіряємо...",
+    "verified": "✅ Перевірено",
+    "check_pay": "⏳ Перевірити оплату",
+    "i_paid": "✅ Я оплатив",
+    "ref_full_pay": "✅ Оформити за реферальний баланс",
+    "paid_wheel_title": "Платна рулетка",
+    "paid_wheel_name": "Платне колесо",
+    "cost_lbl": "Вартість:",
+    "pay_method": "Спосіб оплати",
+    "pay_card_uah": "💳 Картка (UAH)",
+    "pay_crypto": "💎 Крипта (GRAM / USDT TON)",
+    "pay_crypto_title": "💎 Оплата криптою",
+    "ton_network": "Мережа: TON",
+    "crypto_amount_lbl": "Сума до сплати",
+    "copy_amount": "📋 Скопіювати суму",
+    "wallet_address": "Адреса гаманця",
+    "copy_address": "📋 Скопіювати адресу",
+    "ton_network_warn": "Надсилайте лише в мережі TON. Не використовуйте TRC20 / ERC20 — інакше платіж може загубитися.",
+    "crypto_receipt_hint": "Додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.",
+    "tx_hash_optional": "Хеш транзакції (необов'язково)",
+    "crypto_unavailable": "Криптооплата тимчасово недоступна. Спробуйте оплату карткою.",
+    "crypto_temp_unavailable": "тимчасово недоступно",
+    "amount_copied": "Суму скопійовано!",
+    "address_copied": "Адресу скопійовано!",
+    "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
+    "crypto_memo_hint": "Memo / коментар: {memo}"
+  },
+  "ru": {
+    "ui_language": "Язык интерфейса",
+    "ui_language_sub": "Mini App и бот будут использовать выбранный язык.",
+    "lang_saved": "Язык сохранён",
+    "lang_save_failed": "Не удалось сохранить язык",
+    "server_error": "Ошибка сервера ({status})",
+    "network_error": "Ошибка сети. Проверьте соединение.",
+    "pubg_mobile_edition": "PUBG Mobile · Незуко Edition",
+    "str": "онлайн",
+    "str_2": "🎉 Супер!",
+    "str_3": "🧾 Скрин чека",
+    "str_4": "Закрыть",
+    "str_5": "Оцените поддержку",
+    "str_6": "Как вам ответ админа?",
+    "str_7": "Отправить оценку",
+    "str_8": "Пропустить",
+    "str_9": "Незуко ждёт твой заказ!",
+    "str_10": "🎉 Акция!",
+    "str_11": "🔥 Счастливые часы",
+    "str_12": "Выберите категорию",
+    "uc_prime_rp": "UC · Prime · RP · Бонус Пасс · Наборы Подъём",
+    "premium": "Звёзды · Premium",
+    "str_13": "Популярное",
+    "str_14": "← Назад",
+    "uc": "🧮 Сколько UC нужно?",
+    "str_15": "🛒 Добавить набор в корзину",
+    "royal_pass": "🔔 Напомнить о новом Royal Pass",
+    "uc_2": "UC Паки",
+    "id": "Ваш игровой ID",
+    "id_pubg_mobile_id": "Найти ID: PUBG Mobile → Профиль → ID под ником",
+    "pubg_mobile": "Ваш ник в PUBG Mobile",
+    "id_2": "Ник помогает проверить правильность ID",
+    "str_16": "Подтвердить →",
+    "str_17": "💾 Сохранить в корзину (купить позже)",
+    "uc_3": "🎮 Смешать UC паки",
+    "str_18": "Выбери дополнительные паки — оплатишь всё вместе одним переводом",
+    "str_19": "Всего в заказе:",
+    "str_20": "✅ Оформить заказ →",
+    "str_21": "Продолжить без микса →",
+    "str_22": "Заказ",
+    "id_3": "ID игрока:",
+    "str_23": "Ник:",
+    "str_24": "Оплатить реферальным балансом",
+    "str_25": "🎁 Это подарок другу",
+    "id_4": "ID получателя",
+    "str_26": "Короткое пожелание",
+    "s_120_id": "До 120 символов. Твой сохранённый ID «Основа» не изменится.",
+    "str_27": "💳 Оплата картой",
+    "str_28": "📋 Скопировать карту",
+    "str_29": "Нажмите, чтобы скопировать карту",
+    "str_30": "📎 Подтверждение оплаты",
+    "str_31": "Для этой карты добавьте скриншот квитанции или ссылку на чек. Можно отправить оба.",
+    "str_32": "Скриншот квитанции",
+    "str_33": "Или ссылка на квитанцию",
+    "str_34": "✅ Я оплатил",
+    "str_35": "Заказ принят!",
+    "uc_4": "Нажмите кнопку ниже, чтобы проверить оплату и получить UC",
+    "str_36": "Сумма к оплате:",
+    "str_37": "⏳ Проверить оплату",
+    "str_38": "На главную",
+    "telegram": "Звёзды Telegram",
+    "str_39": "Количество звёзд",
+    "str_40": "К оплате:",
+    "str_41": "Выберите срок подписки",
+    "premium_2": "Пакеты Premium",
+    "telegram_2": "Ваш Telegram тег",
+    "str_42": "Ваш @тег — на него будет отправлен заказ",
+    "str_43": "Далее →",
+    "telegram_3": "Telegram тег:",
+    "str_44": "Нажмите, чтобы скопировать",
+    "str_45": "Наш аккаунт (для проверки):",
+    "str_46": "📦 Заказы",
+    "str_47": "🛒 Корзина",
+    "str_48": "Все заказы",
+    "str_49": "↻ Обновить",
+    "str_50": "🛒 Корзина (сохранённые паки)",
+    "str_51": "Бонусы и игры",
+    "str_52": "Промо и рефералы",
+    "str_53": "Сообщество",
+    "str_54": "Поддержка и инфо",
+    "str_55": "Все",
+    "str_56": "🎁 Бонусы",
+    "str_57": "👥 Реферал",
+    "str_58": "🎰 Рулетка",
+    "str_59": "🏆 Топ",
+    "str_60": "🌟 Отзывы",
+    "str_61": "Баллы",
+    "str_62": "🆘 Поддержка",
+    "str_63": "🧮 Калькулятор",
+    "str_64": "📄 Политика",
+    "str_65": "ℹ️ Помощь",
+    "str_66": "Активировать промокод",
+    "str_67": "Активные бонусы",
+    "str_68": "Ваша реферальная ссылка",
+    "str_69": "📋 Нажмите, чтобы скопировать",
+    "str_70": "Загрузка...",
+    "str_71": "Приглашено",
+    "str_72": "Баланс (грн)",
+    "str_73": "Заработано всего (грн)",
+    "str_74": "Как это работает?",
+    "str_75": "Пригласи друга по своей ссылке. С первых оплаченных заказов друга ты получаешь процент от маржи в гривнах. Вывод на карту после минимального баланса.",
+    "str_76": "💸 Вывести на карту",
+    "str_77": "Вывести на карту",
+    "str_78": "Последние заявки на вывод",
+    "str_79": "Пока нет заявок",
+    "str_80": "🎰 Бесплатная рулетка",
+    "s_24": "Раз в 24 часа — бесплатно!",
+    "str_81": "🎰 Крутить (бесплатно)",
+    "str_82": "Подпишись на канал магазина",
+    "str_83": "Чтобы крутить бесплатное колесо, подпишись на канал.",
+    "str_84": "Подписаться на канал",
+    "str_85": "✅ Проверить подписку",
+    "str_86": "Платная рулетка",
+    "str_87": "Как получить?",
+    "str_88": "Платное колесо",
+    "str_89": "Стоимость:",
+    "str_90": "Админ получит запрос и крутанёт колесо лично",
+    "s_10": "🏆 Топ-10 донатеров",
+    "str_91": "Написать отзыв",
+    "str_92": "Отправить",
+    "str_93": "Последние отзывы",
+    "str_94": "Ваши баллы",
+    "str_95": "Магазин баллов",
+    "s_24_7": "Поддержка 24/7",
+    "str_96": "Менеджер отвечает круглосуточно, без выходных",
+    "manager_nezuko": "💬 Написать @Manager_Nezuko",
+    "str_97": "🎫 Создать тикет",
+    "str_98": "Выберите категорию:",
+    "str_99": "💬 Вопрос/Общение",
+    "str_100": "🐛 Баг",
+    "str_101": "📦 Проблема с заказом",
+    "str_102": "💳 Вопрос по оплате",
+    "str_103": "📨 Отправить тикет",
+    "str_104": "📋 Мои тикеты",
+    "str_105": "❌ Закрыть тикет",
+    "str_106": "⬜ Этот тикет закрыт",
+    "uc_5": "UC Калькулятор",
+    "uc_6": "ℹ️ Как купить UC",
+    "str_107": "Вкладка «🛍 Магазин» → Категория",
+    "str_108": "Выбери нужный пакет",
+    "id_pubg_mobile": "Введи игровой ID PUBG Mobile",
+    "str_109": "Оплати и нажми «✅ Я оплатил»",
+    "uc_7": "UC начисляются в течение нескольких минут",
+    "str_110": "🎁 Промокоды и бонусы",
+    "str_111": "Активируй промокоды в разделе «Бонусы». Скидки применяются автоматически при покупке. Собирай баллы и обменивай на призы!",
+    "str_112": "🏅 Достижения",
+    "str_113": "Выполняй разные действия, чтобы получать уникальные награды. Некоторые достижения секретные — попробуй найти!",
+    "str_114": "Профиль",
+    "str_115": "Достижения",
+    "str_116": "Игрок",
+    "str_117": "баллов",
+    "str_118": "🏅 достижений",
+    "str_119": "📆 дней",
+    "str_120": "🏆 Топ покупателей месяца",
+    "str_121": "🔥 Стрик заходов",
+    "str_122": "Заходи каждый день и получай бонус",
+    "str_123": "Отметиться",
+    "str_124": "💰 грн потрачено",
+    "str_125": "📦 заказов",
+    "uc_8": "UC задоначено",
+    "str_126": "📅 в магазине с",
+    "str_127": "🔍 Профиль игрока",
+    "vip_nezuko_uc_shop": "VIP-программа Nezuko UC Shop",
+    "str_128": "Официальная программа лояльности для постоянных клиентов магазина.",
+    "vip": "Выберите уровень и оформите VIP через стандартную оплату заказа.",
+    "vip_2": "Условия и правила VIP-программы",
+    "str_129": "Магазин",
+    "str_130": "Сервисы",
+    "str_131": "Админ",
+    "s_720": "Например 720",
+    "id_pubg_mobile_2": "Игровой ID PUBG Mobile",
+    "id_5": "Ник игрока (для проверки ID)",
+    "pubg_id": "PUBG ID друга",
+    "str_132": "С днём рождения, бро!",
+    "s_50": "Введите количество (мин. 50)",
+    "str_133": "@ваш_тег",
+    "str_134": "Введите промокод",
+    "s_16": "16 цифр карты",
+    "str_135": "Сумма с баланса, грн",
+    "str_136": "Напишите отзыв...",
+    "str_137": "Опишите ваш вопрос или проблему...",
+    "str_138": "Написать сообщение...",
+    "str_139": "Ваш бюджет (грн)",
+    "str_140": "Категории сервисов",
+    "str_141": "Разделы профиля",
+    "str_142": "Ошибка сервера",
+    "str_143": "Заказ выполнен",
+    "str_144": "Заказ отклонён",
+    "str_145": "Ответ на тикет",
+    "str_146": "Тикет закрыт",
+    "str_147": "Уведомление",
+    "id_6": "Введите правильный игровой ID",
+    "pubg_mobile_2": "Введите ваш ник в PUBG Mobile",
+    "str_148": "Карта скопирована!",
+    "str_149": "Можно добавить только изображение квитанции",
+    "s_2": "Скриншот слишком большой. Максимум 2 МБ",
+    "str_150": "Не удалось загрузить скриншот. Попробуйте ещё раз.",
+    "http_https": "Ссылка на квитанцию должна начинаться с http:// или https://",
+    "str_151": "Добавьте скриншот квитанции или ссылку на чек",
+    "str_152": "Не удалось загрузить скриншот",
+    "str_153": "Админ проверит квитанцию и подтвердит заказ",
+    "str_154": "Отправляем...",
+    "id_7": "Введите ID получателя подарка",
+    "vip_3": "Цена VIP ещё загружается",
+    "str_155": "Заказ создан",
+    "str_156": "Заказ полностью оплачен реферальным балансом. Админ выполнит его в ближайшее время.",
+    "str_157": "Ошибка",
+    "str_158": "Для этой карты оплату проверяет админ по квитанции",
+    "str_159": "Заказ не найден",
+    "str_160": "⏳ Проверяем...",
+    "uc_9": "✅ Оплата подтверждена! UC будет начислено в ближайшее время.",
+    "str_161": "✅ Проверено",
+    "str_162": "❌ Платёж не найден. Попробуйте через минуту.",
+    "str_163": "Ошибка сети. Попробуйте ещё раз.",
+    "telegram_4": "Введите ваш Telegram тег (@тег)",
+    "premium_3": "Выберите пакет Premium",
+    "str_164": "Ошибка данных",
+    "telegram_5": "Откройте через Telegram",
+    "str_165": "💾 Сохранено в корзине!",
+    "str_166": "Удалено из корзины",
+    "str_167": "🛒 Корзина пуста",
+    "str_168": "Сохраняй паки кнопкой «В корзину» в магазине",
+    "str_169": "Заказов ещё нет",
+    "str_170": "⏳ Ожидает",
+    "str_171": "✅ Выполнен",
+    "str_172": "❌ Отклонён",
+    "id_8": "+ Добавить ID",
+    "str_173": "Метка (Основа, Твинк, Друг)",
+    "str_174": "Твинк",
+    "str_175": "Основа",
+    "id_9": "ID сохранён",
+    "id_10": "ID удалён",
+    "rp": "🔔 Напоминание о новом RP включено",
+    "str_176": "Уведомление о скидке включено",
+    "str_177": "Уведомление выключено",
+    "royal_pass_2": "Напомним о новом Royal Pass",
+    "str_178": "Напоминание выключено",
+    "str_179": "Прошлый заказ подставлен",
+    "str_180": "Пак прошлого заказа сейчас недоступен",
+    "uc_10": "Введи желаемое количество UC",
+    "str_181": "Не удалось подобрать набор",
+    "str_182": "Сначала подбери набор",
+    "str_183": "Набор добавлен в корзину",
+    "str_184": "Активных бонусов нет",
+    "id_5_16": "Игровой ID (5–16 цифр)",
+    "pubg_mobile_3": "Ник в PUBG Mobile",
+    "id_11": "Неверный игровой ID",
+    "str_185": "Введите ваш ник",
+    "telegram_6": "Ваш @тег Telegram (без @)",
+    "str_186": "Введите корректный @тег",
+    "str_187": "Ожидает выплаты",
+    "str_188": "Выплачено",
+    "str_189": "Отклонено",
+    "s_16_2": "Номер карты должен содержать 16 цифр",
+    "str_190": "Неверный номер карты — проверьте цифры",
+    "str_191": "Не удалось создать заявку",
+    "str_192": "Ссылка скопирована!",
+    "str_193": "🎰 Можно крутить!",
+    "str_194": "🎰 Есть повторный прокрут!",
+    "str_195": "🌀 Крутим...",
+    "str_196": "Запрос отправлен! Админ скоро крутанёт колесо 🎰",
+    "str_197": "Не повезло 😅 Попробуй снова!",
+    "str_198": "Кнопка появится в боте для получения!",
+    "str_199": "Скидка зачислена в ваши бонусы!",
+    "str_200": "Пока нет данных",
+    "str_201": "Отзывов ещё нет",
+    "str_202": "Введите сумму в гривнах",
+    "s_500_000": "Максимум 500 000 грн",
+    "str_203": "Ошибка загрузки цен",
+    "str_204": "Нет доступных паков",
+    "str_205": "Ошибка расчёта",
+    "str_206": "Отзыв слишком короткий",
+    "s_500": "Максимум 500 символов",
+    "str_207": "Скрыто",
+    "str_208": "Не удалось загрузить политику.",
+    "str_209": "✅ Оформить за реферальный баланс",
+    "str_210": "Сегодня уже есть",
+    "str_211": "Отметку засчитано",
+    "str_212": "Напишите сообщение",
+    "s_1000": "Сообщение слишком длинное (макс. 1000)",
+    "str_213": "Тикетов пока нет 👌",
+    "str_214": "🟡 Ожидает ответа",
+    "str_215": "✅ Есть новый ответ",
+    "str_216": "⬜ Закрыт",
+    "str_217": "🕐 Ожидание",
+    "str_218": "👤 Вы",
+    "str_219": "😞 Плохо",
+    "str_220": "😐 Так себе",
+    "str_221": "🙂 Нормально",
+    "str_222": "😊 Хорошо",
+    "str_223": "🤩 Отлично!",
+    "str_224": "⭐ Спасибо за оценку!",
+    "str_225": "🔍 Поиск профиля",
+    "str_226": "Нет достижений",
+    "str_227": "Действует до",
+    "str_228": "Пока нет данных за этот месяц",
+    "vip_4": "Выберите VIP уровень",
+    "str_229": "Чтобы крутить бесплатное колесо, подпишись на канал магазина.",
+    "str_230": "Нужна подписка на канал",
+    "str_231": "Подписка подтверждена",
+    "str_232": "Подписку ещё не видно",
+    "str_233": "грн",
+    "str_234": "Набор Подъём",
+    "str_235": "⭐️ Набор Подъём",
+    "str_236": "Бонус Пасс",
+    "vip_5": "VIP Сквад",
+    "vip_6": "VIP Завоеватель",
+    "vip_7": "VIP Император",
+    "vip_8": "👑 VIP доступ",
+    "str_237": "Уведомить о скидке",
+    "str_238": "Купить сейчас",
+    "str_239": "Сохранено:",
+    "str_240": "Удалить",
+    "str_241": "Настроение магазина • онлайн:",
+    "str_242": "Введите бюджет — я найду самую выгодную комбинацию паков",
+    "s_100": "100 грн",
+    "s_200": "200 грн",
+    "s_500_2": "500 грн",
+    "s_1_000": "1 000 грн",
+    "s_2_000": "2 000 грн",
+    "s_5_000": "5 000 грн",
+    "s_40": "40 грн",
+    "currency": "грн",
+    "uc_choose_size": "🎮 UC — Выберите размер",
+    "size_small": "Малые",
+    "size_medium": "Средние",
+    "size_large": "Большие",
+    "rise_packs": "Наборы Подъём",
+    "player_id_lbl": "ID игрока:",
+    "nick_lbl": "Ник:",
+    "spend_points": "Списать баллы (лимит {cap}% от суммы)",
+    "receipt_badge": " · квитанция",
+    "autocheck_badge": " · автопроверка",
+    "gift_badge": "🎁 ПОДАРОК",
+    "help_step_1": "Вкладка «🛍 Магазин» → Категория",
+    "help_step_2": "Выбери нужный пакет",
+    "help_step_3": "Введи игровой ID PUBG Mobile",
+    "help_step_4": "Оплати и нажми «✅ Я оплатил»",
+    "help_step_5": "UC начисляются в течение нескольких минут",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Минимальное количество: {n} звёзд",
+    "stars_min_input": "Введите количество (мин. {n})",
+    "stars_min_toast": "Минимум {n} звёзд",
+    "stars_max_toast": "Максимум {n} звёзд",
+    "paid_wheel_hint": "{n} {cur} — Админ лично крутит после оплаты!",
+    "paid_wheel_how": "1. Нажми кнопку ниже<br>2. Оплати {n} {cur} на карту админа<br>3. Админ подтвердит и крутанёт колесо<br>4. Приз придёт автоматически!",
+    "paid_wheel_order": "Заказать платное колесо ({n} {cur})",
+    "discount_save": "✂️ Скидка {pct}% — экономия {save} {cur}",
+    "sending": "Отправляем...",
+    "checking": "⏳ Проверяем...",
+    "verified": "✅ Проверено",
+    "check_pay": "⏳ Проверить оплату",
+    "i_paid": "✅ Я оплатил",
+    "ref_full_pay": "✅ Оформить за реферальный баланс",
+    "paid_wheel_title": "Платная рулетка",
+    "paid_wheel_name": "Платное колесо",
+    "cost_lbl": "Стоимость:",
+    "pay_method": "Способ оплаты",
+    "pay_card_uah": "💳 Карта (UAH)",
+    "pay_crypto": "💎 Крипта (GRAM / USDT TON)",
+    "pay_crypto_title": "💎 Оплата криптой",
+    "ton_network": "Сеть: TON",
+    "crypto_amount_lbl": "Сумма к оплате",
+    "copy_amount": "📋 Скопировать сумму",
+    "wallet_address": "Адрес кошелька",
+    "copy_address": "📋 Скопировать адрес",
+    "ton_network_warn": "Отправляйте только в сети TON. Не используйте TRC20 / ERC20 — иначе платёж может потеряться.",
+    "crypto_receipt_hint": "Добавьте скриншот квитанции или ссылку на чек. Можно отправить оба.",
+    "tx_hash_optional": "Хеш транзакции (необязательно)",
+    "crypto_unavailable": "Криптооплата временно недоступна. Попробуйте оплату картой.",
+    "crypto_temp_unavailable": "временно недоступно",
+    "amount_copied": "Сумма скопирована!",
+    "address_copied": "Адрес скопирован!",
+    "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
+    "crypto_memo_hint": "Memo / комментарий: {memo}"
+  },
+  "en": {
+    "ui_language": "Interface language",
+    "ui_language_sub": "The Mini App and the bot will use the selected language.",
+    "lang_saved": "Language saved",
+    "lang_save_failed": "Could not save language",
+    "server_error": "Server error ({status})",
+    "network_error": "Network error. Check your connection.",
+    "pubg_mobile_edition": "PUBG Mobile · Nezuko Edition",
+    "str": "online",
+    "str_2": "🎉 Great!",
+    "str_3": "🧾 Receipt screenshot",
+    "str_4": "Close",
+    "str_5": "Rate support",
+    "str_6": "How was the admin reply?",
+    "str_7": "Send rating",
+    "str_8": "Skip",
+    "str_9": "Nezuko is waiting for your order!",
+    "str_10": "🎉 Sale!",
+    "str_11": "🔥 Happy hours",
+    "str_12": "Choose a category",
+    "uc_prime_rp": "UC · Prime · RP · Bonus Pass · Rise packs",
+    "premium": "Stars · Premium",
+    "str_13": "Popular",
+    "str_14": "← Back",
+    "uc": "🧮 How much UC do you need?",
+    "str_15": "🛒 Add bundle to cart",
+    "royal_pass": "🔔 Remind me about the new Royal Pass",
+    "uc_2": "UC packs",
+    "id": "Your game ID",
+    "id_pubg_mobile_id": "Find ID: PUBG Mobile → Profile → ID under the nickname",
+    "pubg_mobile": "Your PUBG Mobile nickname",
+    "id_2": "The nickname helps verify the ID",
+    "str_16": "Confirm →",
+    "str_17": "💾 Save to cart (buy later)",
+    "uc_3": "🎮 Mix UC packs",
+    "str_18": "Choose extra packs — pay for everything in one transfer",
+    "str_19": "Total in the order:",
+    "str_20": "✅ Place order →",
+    "str_21": "Continue without mix →",
+    "str_22": "Order",
+    "id_3": "Player ID:",
+    "str_23": "Nickname:",
+    "str_24": "Pay with referral balance",
+    "str_25": "🎁 This is a gift for a friend",
+    "id_4": "Recipient ID",
+    "str_26": "Short note",
+    "s_120_id": "Up to 120 characters. Your saved “Main” ID will not change.",
+    "str_27": "💳 Card payment",
+    "str_28": "📋 Copy card",
+    "str_29": "Tap to copy the card",
+    "str_30": "📎 Payment confirmation",
+    "str_31": "For this card, add a receipt screenshot or a receipt link. You can send both.",
+    "str_32": "Receipt screenshot",
+    "str_33": "Or a receipt link",
+    "str_34": "✅ I paid",
+    "str_35": "Order received!",
+    "uc_4": "Tap the button below to check payment and receive UC",
+    "str_36": "Amount due:",
+    "str_37": "⏳ Check payment",
+    "str_38": "Back to home",
+    "telegram": "Telegram Stars",
+    "str_39": "Number of Stars",
+    "str_40": "Amount due:",
+    "str_41": "Choose a subscription term",
+    "premium_2": "Premium packs",
+    "telegram_2": "Your Telegram tag",
+    "str_42": "Your @tag — the order will be sent there",
+    "str_43": "Next →",
+    "telegram_3": "Telegram tag:",
+    "str_44": "Tap to copy",
+    "str_45": "Our account (for verification):",
+    "str_46": "📦 Orders",
+    "str_47": "🛒 Cart",
+    "str_48": "All orders",
+    "str_49": "↻ Refresh",
+    "str_50": "🛒 Cart (saved packs)",
+    "str_51": "Bonuses and games",
+    "str_52": "Promos and referrals",
+    "str_53": "Community",
+    "str_54": "Support and info",
+    "str_55": "All",
+    "str_56": "🎁 Bonuses",
+    "str_57": "👥 Referral",
+    "str_58": "🎰 Wheel",
+    "str_59": "🏆 Top",
+    "str_60": "🌟 Reviews",
+    "str_61": "Points",
+    "str_62": "🆘 Support",
+    "str_63": "🧮 Calculator",
+    "str_64": "📄 Policy",
+    "str_65": "ℹ️ Help",
+    "str_66": "Activate promo code",
+    "str_67": "Active bonuses",
+    "str_68": "Your referral link",
+    "str_69": "📋 Tap to copy",
+    "str_70": "Loading...",
+    "str_71": "Invited",
+    "str_72": "Balance (UAH)",
+    "str_73": "Total earned (UAH)",
+    "str_74": "How does it work?",
+    "str_75": "Invite a friend with your link. From your friend’s first paid orders you receive a percentage of the margin in hryvnias. Withdrawal to a card is available after the minimum balance.",
+    "str_76": "💸 Withdraw to card",
+    "str_77": "Withdraw to card",
+    "str_78": "Recent withdrawal requests",
+    "str_79": "No requests yet",
+    "str_80": "🎰 Free wheel",
+    "s_24": "Once every 24 hours — free!",
+    "str_81": "🎰 Spin (free)",
+    "str_82": "Subscribe to the shop channel",
+    "str_83": "To spin the free wheel, subscribe to the channel.",
+    "str_84": "Subscribe to the channel",
+    "str_85": "✅ Check subscription",
+    "str_86": "Paid wheel",
+    "str_87": "How to get it?",
+    "str_88": "Paid wheel",
+    "str_89": "Price:",
+    "str_90": "The admin will receive the request and spin the wheel personally",
+    "s_10": "🏆 Top 10 donors",
+    "str_91": "Write a review",
+    "str_92": "Send",
+    "str_93": "Latest reviews",
+    "str_94": "Your points",
+    "str_95": "Points shop",
+    "s_24_7": "Support 24/7",
+    "str_96": "The manager replies around the clock, including weekends",
+    "manager_nezuko": "💬 Message @Manager_Nezuko",
+    "str_97": "🎫 Create a ticket",
+    "str_98": "Choose a category:",
+    "str_99": "💬 Question/Chat",
+    "str_100": "🐛 Bug",
+    "str_101": "📦 Order problem",
+    "str_102": "💳 Payment question",
+    "str_103": "📨 Send ticket",
+    "str_104": "📋 My tickets",
+    "str_105": "❌ Close ticket",
+    "str_106": "⬜ This ticket is closed",
+    "uc_5": "UC Calculator",
+    "uc_6": "ℹ️ How to buy UC",
+    "str_107": "“🛍 Shop” tab → Category",
+    "str_108": "Choose the pack you need",
+    "id_pubg_mobile": "Enter your PUBG Mobile game ID",
+    "str_109": "Pay and tap “✅ I paid”",
+    "uc_7": "UC is credited within a few minutes",
+    "str_110": "🎁 Promo codes and bonuses",
+    "str_111": "Activate promo codes in the Bonuses section. Discounts apply automatically at checkout. Collect points and exchange them for prizes!",
+    "str_112": "🏅 Achievements",
+    "str_113": "Complete different actions to earn unique rewards. Some achievements are secret — try to find them!",
+    "str_114": "Profile",
+    "str_115": "Achievements",
+    "str_116": "Player",
+    "str_117": "points",
+    "str_118": "🏅 achievements",
+    "str_119": "📆 days",
+    "str_120": "🏆 Top buyers of the month",
+    "str_121": "🔥 Check-in streak",
+    "str_122": "Check in every day and get a bonus",
+    "str_123": "Check in",
+    "str_124": "💰 UAH spent",
+    "str_125": "📦 orders",
+    "uc_8": "UC donated",
+    "str_126": "📅 in the shop since",
+    "str_127": "🔍 Player profile",
+    "vip_nezuko_uc_shop": "Nezuko UC Shop VIP program",
+    "str_128": "Official loyalty program for regular shop customers.",
+    "vip": "Choose a tier and purchase VIP through the standard order payment.",
+    "vip_2": "VIP program terms and rules",
+    "str_129": "Shop",
+    "str_130": "Services",
+    "str_131": "Admin",
+    "s_720": "For example 720",
+    "id_pubg_mobile_2": "PUBG Mobile game ID",
+    "id_5": "Player nickname (to verify ID)",
+    "pubg_id": "Friend’s PUBG ID",
+    "str_132": "Happy birthday, bro!",
+    "s_50": "Enter amount (min. 50)",
+    "str_133": "@your_tag",
+    "str_134": "Enter promo code",
+    "s_16": "16 card digits",
+    "str_135": "Amount from balance, UAH",
+    "str_136": "Write a review...",
+    "str_137": "Describe your question or problem...",
+    "str_138": "Write a message...",
+    "str_139": "Your budget (UAH)",
+    "str_140": "Service categories",
+    "str_141": "Profile sections",
+    "str_142": "Server error",
+    "str_143": "Order completed",
+    "str_144": "Order canceled",
+    "str_145": "Ticket reply",
+    "str_146": "Ticket closed",
+    "str_147": "Notification",
+    "id_6": "Enter a valid game ID",
+    "pubg_mobile_2": "Enter your PUBG Mobile nickname",
+    "str_148": "Card copied!",
+    "str_149": "Only a receipt image can be added",
+    "s_2": "Screenshot is too large. Maximum 2 MB",
+    "str_150": "Could not upload the screenshot. Please try again.",
+    "http_https": "The receipt link must start with http:// or https://",
+    "str_151": "Add a receipt screenshot or a receipt link",
+    "str_152": "Could not upload the screenshot",
+    "str_153": "The admin will check the receipt and confirm the order",
+    "str_154": "Sending...",
+    "id_7": "Enter the gift recipient ID",
+    "vip_3": "VIP price is still loading",
+    "str_155": "Order created",
+    "str_156": "The order is fully paid with referral balance. The admin will fulfill it shortly.",
+    "str_157": "Error",
+    "str_158": "For this card, the admin verifies payment using the receipt",
+    "str_159": "Order not found",
+    "str_160": "⏳ Checking...",
+    "uc_9": "✅ Payment confirmed! UC will be credited shortly.",
+    "str_161": "✅ Checked",
+    "str_162": "❌ Payment not found. Try again in a minute.",
+    "str_163": "Network error. Please try again.",
+    "telegram_4": "Enter your Telegram tag (@tag)",
+    "premium_3": "Choose a Premium pack",
+    "str_164": "Invalid data",
+    "telegram_5": "Open via Telegram",
+    "str_165": "💾 Saved to cart!",
+    "str_166": "Removed from cart",
+    "str_167": "🛒 Cart is empty",
+    "str_168": "Save packs with the “Add to cart” button in the shop",
+    "str_169": "No orders yet",
+    "str_170": "⏳ Pending",
+    "str_171": "✅ Completed",
+    "str_172": "❌ Canceled",
+    "id_8": "+ Add ID",
+    "str_173": "Label (Main, Twink, Friend)",
+    "str_174": "Twink",
+    "str_175": "Main",
+    "id_9": "ID saved",
+    "id_10": "ID deleted",
+    "rp": "🔔 New RP reminder enabled",
+    "str_176": "Price-drop alert enabled",
+    "str_177": "Alert disabled",
+    "royal_pass_2": "We will remind you about the new Royal Pass",
+    "str_178": "Reminder disabled",
+    "str_179": "Previous order filled in",
+    "str_180": "The pack from the previous order is currently unavailable",
+    "uc_10": "Enter the UC amount you want",
+    "str_181": "Could not build a bundle",
+    "str_182": "Build a bundle first",
+    "str_183": "Bundle added to cart",
+    "str_184": "No active bonuses",
+    "id_5_16": "Game ID (5–16 digits)",
+    "pubg_mobile_3": "PUBG Mobile nickname",
+    "id_11": "Invalid game ID",
+    "str_185": "Enter your nickname",
+    "telegram_6": "Your Telegram @tag (without @)",
+    "str_186": "Enter a valid @tag",
+    "str_187": "Pending payout",
+    "str_188": "Paid",
+    "str_189": "Rejected",
+    "s_16_2": "Card number must contain 16 digits",
+    "str_190": "Invalid card number — check the digits",
+    "str_191": "Could not create the request",
+    "str_192": "Link copied!",
+    "str_193": "🎰 Ready to spin!",
+    "str_194": "🎰 Extra spin available!",
+    "str_195": "🌀 Spinning...",
+    "str_196": "Request sent! The admin will spin the wheel soon 🎰",
+    "str_197": "No luck 😅 Try again!",
+    "str_198": "A button will appear in the bot to claim it!",
+    "str_199": "The discount was added to your bonuses!",
+    "str_200": "No data yet",
+    "str_201": "No reviews yet",
+    "str_202": "Enter an amount in hryvnias",
+    "s_500_000": "Maximum 500,000 UAH",
+    "str_203": "Could not load prices",
+    "str_204": "No packs available",
+    "str_205": "Calculation error",
+    "str_206": "Review is too short",
+    "s_500": "Maximum 500 characters",
+    "str_207": "Hidden",
+    "str_208": "Could not load the policy.",
+    "str_209": "✅ Pay with referral balance",
+    "str_210": "Already checked in today",
+    "str_211": "Check-in saved",
+    "str_212": "Write a message",
+    "s_1000": "Message is too long (max 1000)",
+    "str_213": "No tickets yet 👌",
+    "str_214": "🟡 Waiting for a reply",
+    "str_215": "✅ New reply",
+    "str_216": "⬜ Closed",
+    "str_217": "🕐 Waiting",
+    "str_218": "👤 You",
+    "str_219": "😞 Poor",
+    "str_220": "😐 Okay",
+    "str_221": "🙂 Fine",
+    "str_222": "😊 Good",
+    "str_223": "🤩 Excellent!",
+    "str_224": "⭐ Thanks for the rating!",
+    "str_225": "🔍 Search profile",
+    "str_226": "No achievements",
+    "str_227": "Valid until",
+    "str_228": "No data for this month yet",
+    "vip_4": "Choose a VIP tier",
+    "str_229": "To spin the free wheel, subscribe to the shop channel.",
+    "str_230": "Channel subscription required",
+    "str_231": "Subscription confirmed",
+    "str_232": "Subscription is not visible yet",
+    "str_233": "UAH",
+    "str_234": "Rise pack",
+    "str_235": "⭐️ Rise pack",
+    "str_236": "Bonus Pass",
+    "vip_5": "VIP Squad",
+    "vip_6": "VIP Conqueror",
+    "vip_7": "VIP Emperor",
+    "vip_8": "👑 VIP access",
+    "str_237": "Notify about a discount",
+    "str_238": "Buy now",
+    "str_239": "Saved:",
+    "str_240": "Delete",
+    "str_241": "Shop mood • online:",
+    "str_242": "Enter a budget — I will find the best pack combination",
+    "s_100": "100 UAH",
+    "s_200": "200 UAH",
+    "s_500_2": "500 UAH",
+    "s_1_000": "1,000 UAH",
+    "s_2_000": "2,000 UAH",
+    "s_5_000": "5,000 UAH",
+    "s_40": "40 UAH",
+    "currency": "UAH",
+    "uc_choose_size": "🎮 UC — Choose a size",
+    "size_small": "Small",
+    "size_medium": "Medium",
+    "size_large": "Large",
+    "rise_packs": "Rise packs",
+    "player_id_lbl": "Player ID:",
+    "nick_lbl": "Nickname:",
+    "spend_points": "Spend points (limit {cap}% of the amount)",
+    "receipt_badge": " · receipt",
+    "autocheck_badge": " · auto-check",
+    "gift_badge": "🎁 GIFT",
+    "help_step_1": "“🛍 Shop” tab → Category",
+    "help_step_2": "Choose the pack you need",
+    "help_step_3": "Enter your PUBG Mobile game ID",
+    "help_step_4": "Pay and tap “✅ I paid”",
+    "help_step_5": "UC is credited within a few minutes",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Minimum amount: {n} Stars",
+    "stars_min_input": "Enter amount (min. {n})",
+    "stars_min_toast": "Minimum {n} Stars",
+    "stars_max_toast": "Maximum {n} Stars",
+    "paid_wheel_hint": "{n} {cur} — The admin spins personally after payment!",
+    "paid_wheel_how": "1. Tap the button below<br>2. Pay {n} {cur} to the admin card<br>3. The admin will confirm and spin the wheel<br>4. The prize arrives automatically!",
+    "paid_wheel_order": "Order a paid wheel ({n} {cur})",
+    "discount_save": "✂️ Discount {pct}% — save {save} {cur}",
+    "sending": "Sending...",
+    "checking": "⏳ Checking...",
+    "verified": "✅ Checked",
+    "check_pay": "⏳ Check payment",
+    "i_paid": "✅ I paid",
+    "ref_full_pay": "✅ Pay with referral balance",
+    "paid_wheel_title": "Paid wheel",
+    "paid_wheel_name": "Paid wheel",
+    "cost_lbl": "Price:",
+    "pay_method": "Payment method",
+    "pay_card_uah": "💳 Card (UAH)",
+    "pay_crypto": "💎 Crypto (GRAM / USDT TON)",
+    "pay_crypto_title": "💎 Pay with crypto",
+    "ton_network": "Network: TON",
+    "crypto_amount_lbl": "Amount to send",
+    "copy_amount": "📋 Copy amount",
+    "wallet_address": "Wallet address",
+    "copy_address": "📋 Copy address",
+    "ton_network_warn": "Send only on the TON network. Do not use TRC20 / ERC20 — the payment may be lost.",
+    "crypto_receipt_hint": "Add a receipt screenshot or a receipt link. You can send both.",
+    "tx_hash_optional": "Transaction hash (optional)",
+    "crypto_unavailable": "Crypto payment is temporarily unavailable. Please pay by card.",
+    "crypto_temp_unavailable": "temporarily unavailable",
+    "amount_copied": "Amount copied!",
+    "address_copied": "Address copied!",
+    "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
+    "crypto_memo_hint": "Memo / comment: {memo}"
+  }
+};
+
+const I18N_LANGS = ['uk','ru','en'];
+const I18N_STORE = 'nezuko_lang';
+let currentLang = 'uk';
+try {
+  const savedLang = localStorage.getItem(I18N_STORE);
+  if (I18N_LANGS.includes(savedLang)) currentLang = savedLang;
+} catch (e) {}
+const UK_TO_KEY = {};
+Object.keys(I18N.uk).forEach(k => { UK_TO_KEY[I18N.uk[k]] = k; });
+
+function t(key, vars) {
+  const pack = I18N[currentLang] || I18N.uk;
+  let text = (pack && pack[key]) || I18N.uk[key] || '';
+  if (!text) return '';
+  if (vars) {
+    Object.keys(vars).forEach(name => {
+      text = text.split('{' + name + '}').join(String(vars[name]));
+    });
+  }
+  return text;
+}
+function tx(msg) {
+  if (msg == null) return msg;
+  const raw = String(msg);
+  const key = UK_TO_KEY[raw];
+  return key ? t(key) : raw;
+}
+function currencyLabel() {
+  return t('currency') || 'грн';
+}
+function money(amount) {
+  return String(amount) + ' ' + currencyLabel();
+}
+function refreshStarsHints() {
+  const rateEl = document.getElementById('tgStarsRateDisplay');
+  if (rateEl) rateEl.textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
+  const minHint = document.getElementById('tgStarsMinHint');
+  if (minHint) minHint.textContent = t('stars_min', {n: tgStarsMin});
+  const starsInput = document.getElementById('starsAmountInput');
+  if (starsInput) starsInput.placeholder = t('stars_min_input', {n: tgStarsMin});
+}
+function refreshCheckoutLabels() {
+  const cap = document.getElementById('payPointsCap');
+  const label = document.getElementById('payPointsLabel');
+  if (label) {
+    const capVal = cap ? cap.textContent : '15';
+    label.innerHTML = t('spend_points', {cap: capVal}).replace(String(capVal), '<span id="payPointsCap">' + capVal + '</span>');
+  }
+  const payBtn = document.getElementById('payBtn');
+  if (payBtn && !payBtn.disabled) payBtn.textContent = paySubmitLabel('pay');
+  const tgPayBtn = document.getElementById('tgPayBtn');
+  if (tgPayBtn && !tgPayBtn.disabled) tgPayBtn.textContent = paySubmitLabel('tg');
+  const verifyBtn = document.getElementById('verifyPayBtn');
+  if (verifyBtn && !verifyBtn.disabled && verifyBtn.style.display !== 'none') verifyBtn.textContent = t('check_pay');
+}
+function applyI18n(root) {
+  const scope = root || document;
+  document.documentElement.lang = currentLang;
+  scope.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    const val = t(key);
+    if (val && el.children.length === 0) el.textContent = val;
+  });
+  scope.querySelectorAll('[data-i18n-html]').forEach(el => {
+    const key = el.getAttribute('data-i18n-html');
+    const val = t(key);
+    if (val) el.innerHTML = val;
+  });
+  scope.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    const key = el.getAttribute('data-i18n-placeholder');
+    const val = t(key);
+    if (val) el.setAttribute('placeholder', val);
+  });
+  scope.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    const key = el.getAttribute('data-i18n-aria');
+    const val = t(key);
+    if (val) el.setAttribute('aria-label', val);
+  });
+  document.querySelectorAll('.lang-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
+  });
+  const profilePill = document.querySelector('[data-ptab="profile"]');
+  if (profilePill && profilePill.childNodes.length) {
+    const label = t(UK_TO_KEY['Профіль'] || 'str_114');
+    if (label) profilePill.childNodes[0].nodeValue = label;
+  }
+}
+function refreshLocalizedViews() {
+  applyI18n();
+  try { if (typeof loadPolicy === 'function' && document.getElementById('svc-policy') && document.getElementById('svc-policy').style.display !== 'none') loadPolicy(); } catch (e) {}
+  try { if (typeof loadOrders === 'function' && document.getElementById('tab-orders') && document.getElementById('tab-orders').classList.contains('active')) loadOrders(); } catch (e) {}
+  try { if (typeof loadCart === 'function' && document.getElementById('otab-cart') && document.getElementById('otab-cart').style.display !== 'none') loadCart(); } catch (e) {}
+  try { if (typeof loadProfile === 'function' && document.getElementById('tab-profile') && document.getElementById('tab-profile').classList.contains('active')) loadProfile(); } catch (e) {}
+  try { if (typeof renderPopular === 'function') renderPopular(); } catch (e) {}
+  try { if (typeof renderPackList === 'function' && curCat && document.getElementById('shopPacks') && document.getElementById('shopPacks').style.display !== 'none') renderPackList(curCat); } catch (e) {}
+  try {
+    const sub = document.getElementById('shopSubCats');
+    if (sub && sub.style.display !== 'none') {
+      if (typeof shopSubView !== 'undefined' && shopSubView === 'uc_sizes' && typeof showUCSizes === 'function') showUCSizes();
+      else if (typeof curGroup !== 'undefined' && curGroup && typeof showGroup === 'function') showGroup(curGroup);
+    }
+  } catch (e) {}
+  try { if (typeof applyPaidWheelPrice === 'function') applyPaidWheelPrice(paidWheelPrice); } catch (e) {}
+  try { if (typeof refreshStarsHints === 'function') refreshStarsHints(); } catch (e) {}
+  try { if (typeof refreshCheckoutLabels === 'function') refreshCheckoutLabels(); } catch (e) {}
+  try { if (typeof renderPayCardSelector === 'function') renderPayCardSelector(); } catch (e) {}
+  try { if (typeof renderTgPayMethodUi === 'function' && document.getElementById('shopTgPay') && document.getElementById('shopTgPay').style.display !== 'none') renderTgPayMethodUi(); } catch (e) {}
+}
+async function setLanguage(lang) {
+  if (!I18N_LANGS.includes(lang)) return;
+  currentLang = lang;
+  try { localStorage.setItem(I18N_STORE, lang); } catch (e) {}
+  applyI18n();
+  refreshLocalizedViews();
+  if (!uid) { toast(t('lang_saved'), 'success'); return; }
+  const r = await api('/api/user/language', 'POST', { lang });
+  if (r && r.ok) toast(t('lang_saved'), 'success');
+  else toast((r && r.error) || t('lang_save_failed'), 'error');
+}
+function syncLanguageFromServer(lang) {
+  if (!I18N_LANGS.includes(lang) || lang === currentLang) {
+    applyI18n();
+    return;
+  }
+  currentLang = lang;
+  try { localStorage.setItem(I18N_STORE, lang); } catch (e) {}
+  applyI18n();
+  refreshLocalizedViews();
+}
+
 // ─── INIT ────────────────────────────────────────────────────────────────────
 const tg = window.Telegram?.WebApp;
 if (tg) { tg.ready(); tg.expand(); tg.setHeaderColor?.('#070711'); tg.setBackgroundColor?.('#070711'); }
@@ -2184,14 +3465,14 @@ async function api(path, method = 'GET', body = null) {
       try { data = JSON.parse(text); } catch (je) { data = null; }
     }
     if (!data || typeof data !== 'object') {
-      return { ok: false, error: `Помилка сервера (${r.status})` };
+      return { ok: false, error: t('server_error', {status: r.status}) };
     }
     if (!r.ok && data.ok !== false) {
       data.ok = false;
-      if (!data.error) data.error = `Помилка сервера (${r.status})`;
+      if (!data.error) data.error = t('server_error', {status: r.status});
     }
     return data;
-  } catch (e) { return { ok: false, error: 'Помилка мережі. Перевірте з\'єднання.' }; }
+  } catch (e) { return { ok: false, error: t('network_error') }; }
 }
 
 // ─── TOAST ───────────────────────────────────────────────────────────────────
@@ -2199,14 +3480,14 @@ let toastTimer;
 function toast(msg, type = 'info', dur = 3200) {
   clearTimeout(toastTimer);
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  el.textContent = tx(msg);
   el.className = `toast ${type} show`;
   toastTimer = setTimeout(() => el.classList.remove('show'), dur);
 }
 
 // ─── PUSH NOTIFICATIONS ──────────────────────────────────────────────────────
 const PN_ICONS = { order_done: '✅', order_canceled: '❌', ticket_reply: '🎫', ticket_closed: '⬜' };
-const PN_TITLES = { order_done: 'Замовлення виконано', order_canceled: 'Замовлення відхилено', ticket_reply: 'Відповідь на тікет', ticket_closed: 'Тікет закрито' };
+const PN_TITLES = { get order_done(){return t(UK_TO_KEY['Замовлення виконано']);}, get order_canceled(){return t(UK_TO_KEY['Замовлення відхилено']);}, get ticket_reply(){return t(UK_TO_KEY['Відповідь на тікет']);}, get ticket_closed(){return t(UK_TO_KEY['Тікет закрито']);} };
 
 function showPushNotif(message, type) {
   const wrap = document.getElementById('pnWrap');
@@ -2732,13 +4013,13 @@ function applyPaidWheelPrice(price) {
   if (!n || n < 1) return;
   paidWheelPrice = n;
   const hint = document.getElementById('paidWheelHint');
-  if (hint) hint.textContent = `${n} грн — Адмін особисто крутить після оплати!`;
+  if (hint) hint.textContent = t('paid_wheel_hint', {n, cur: currencyLabel()});
   const how = document.getElementById('paidWheelHow');
-  if (how) how.innerHTML = `1. Натисни кнопку нижче<br>2. Оплати ${n} грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!`;
+  if (how) how.innerHTML = t('paid_wheel_how', {n, cur: currencyLabel()});
   const btn = document.getElementById('paidSpinOrderBtn');
-  if (btn) btn.innerHTML = `<img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> Замовити платне колесо (${n} грн)`;
+  if (btn) btn.innerHTML = `<img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> ${t('paid_wheel_order', {n, cur: currencyLabel()})}`;
   const cost = document.getElementById('paidWheelCost');
-  if (cost) cost.textContent = `${n} грн`;
+  if (cost) cost.textContent = money(n);
 }
 
 function applyPricesPayload(r) {
@@ -2807,7 +4088,7 @@ async function refreshShopPrices(force=true) {
       tgStarsMax = tgCfg.stars_max || tgStarsMax;
       if (tgCfg.premium_packs && tgCfg.premium_packs.length) tgPremiumPacks = tgCfg.premium_packs;
       const rateEl = document.getElementById('tgStarsRateDisplay');
-      if (rateEl) rateEl.textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      if (rateEl) rateEl.textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
       const minHint = document.getElementById('tgStarsMinHint');
       if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
       const starsInput = document.getElementById('starsAmountInput');
@@ -2832,8 +4113,8 @@ function renderPopular() {
     const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
-      : `<span class="pack-price">${base} грн</span>`;
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${money(shown)}</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+      : `<span class="pack-price">${money(base)}</span>`;
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${esc(stripPackPrice(p))}</span>
        ${priceHtml}
@@ -2872,11 +4153,28 @@ const CAT_LABEL = {
   bonuspass: '<img src="/bonus_pass.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс',
   vip: '👑 VIP доступ'
 };
+function localizedCatLabel(cat) {
+  const names = {
+    uc: t('uc_2') || 'UC Паки',
+    uc_small: 'UC — ' + t('size_small') + ' (30–660)',
+    uc_medium: 'UC — ' + t('size_medium') + ' (1800–8100)',
+    uc_large: 'UC — ' + t('size_large') + ' (16200–81000)',
+    prime: 'Prime',
+    primeplus: 'Prime Plus',
+    rise: t('rise_packs'),
+    rp: 'Royal Pass (RP)',
+    rpplus: 'Royal Pass Plus (RP+)',
+    bonuspass: t('str_236') || 'Бонус Пасс',
+    vip: t('vip_8') || '👑 VIP доступ'
+  };
+  const icon = (CAT_LABEL[cat] || '').match(/^<img[^>]*>/);
+  return (icon ? icon[0] + ' ' : '') + (names[cat] || cat);
+}
 
 function renderPackList(cat) {
   if (curCat !== cat) return;
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
-  document.getElementById('packTitle').innerHTML = CAT_LABEL[cat];
+  document.getElementById('packTitle').innerHTML = localizedCatLabel(cat);
   const riseNote = cat === 'rise'
     ? `<div class="card" style="margin-bottom:10px;padding:12px 14px;border-color:rgba(255,209,102,.3);background:linear-gradient(135deg,#1a1000,#201600)">
         <div style="font-size:13px;font-weight:700;color:#ffd166;margin-bottom:4px">⚠️ Важливо!</div>
@@ -2896,8 +4194,8 @@ function renderPackList(cat) {
     const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
-      : `<span class="pack-price">${base} грн</span>`;
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${money(shown)}</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+      : `<span class="pack-price">${money(base)}</span>`;
     const bell = isUcCat
       ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
       : '';
@@ -2966,7 +4264,7 @@ function showGroup(group) {
         </div>
         <div class="category-card subcat-card" style="grid-column:1/-1;background:linear-gradient(135deg,#1a1000,#251a00);border-color:rgba(255,209,102,.2)" onclick="showPacks('rise')">
           <div class="subcat-icon"><img src="/crate_icon.png" style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 10px rgba(255,150,0,.55))"></div>
-          <div class="subcat-label" style="color:#ffd166">Набори Підйом</div>
+          <div class="subcat-label" style="color:#ffd166" data-i18n="rise_packs">Набори Підйом</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('rp')">
           <div class="subcat-icon"><img src="/rp.png" class="pass-icon" draggable="false"></div>
@@ -2978,7 +4276,7 @@ function showGroup(group) {
         </div>
         <div class="category-card subcat-card" onclick="showPacks('bonuspass')">
           <div class="subcat-icon"><img src="/bonus_pass.png" class="pass-icon" draggable="false"></div>
-          <div class="subcat-label">Бонус Пасс</div>
+          <div class="subcat-label" data-i18n="str_236">Бонус Пасс</div>
         </div>
       </div>`;
   } else {
@@ -2987,7 +4285,7 @@ function showGroup(group) {
       <div class="category-grid" style="margin-bottom:10px">
         <div class="category-card subcat-card" style="background:linear-gradient(135deg,#120d22,#1a1030);border-color:rgba(180,130,255,.2)" onclick="showTgShop('stars')">
           <div class="subcat-icon"><img src="/tg_stars.png" class="tg-cat-icon" alt="" draggable="false" style="filter:drop-shadow(0 0 14px rgba(255,210,80,.7))"></div>
-          <div class="subcat-label" style="color:#e8c840">Зірки Telegram</div>
+          <div class="subcat-label" style="color:#e8c840" data-i18n="telegram">Зірки Telegram</div>
         </div>
         <div class="category-card subcat-card" style="background:linear-gradient(135deg,#0a1020,#111830);border-color:rgba(90,150,255,.2)" onclick="showTgShop('premium')">
           <div class="subcat-icon"><img src="/tg_premium.png" class="tg-cat-icon" alt="" draggable="false" style="filter:drop-shadow(0 0 14px rgba(90,150,255,.7))"></div>
@@ -2997,6 +4295,7 @@ function showGroup(group) {
   }
   document.getElementById('shopCats').style.display = 'none';
   showWithAnim(document.getElementById('shopSubCats'));
+  applyI18n(document.getElementById('shopSubCats'));
 }
 
 function showUCSizes() {
@@ -3006,29 +4305,30 @@ function showUCSizes() {
   document.getElementById('shopPacks').style.display = 'none';
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
-    <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
+    <div class="section-title" style="margin-top:4px" data-i18n="uc_choose_size">🎮 UC — Оберіть розмір</div>
     <div class="uc-packs-banner" style="display:block">
       <img src="/uc_packs_banner.jpg" alt="PRICE UC — NEZUKO UC SHOP" draggable="false" loading="lazy">
     </div>
     <div class="category-grid" style="margin-bottom:10px">
       <div class="category-card subcat-card" onclick="showPacks('uc_small')" style="background:linear-gradient(135deg,#0d1a0d,#152015);border-color:rgba(80,200,80,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 12px rgba(80,200,80,.6))">🟢</div>
-        <div class="subcat-label" style="color:#6de06d">Малі</div>
+        <div class="subcat-label" style="color:#6de06d" data-i18n="size_small">Малі</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">30 – 660 UC</div>
       </div>
       <div class="category-card subcat-card" onclick="showPacks('uc_medium')" style="background:linear-gradient(135deg,#0d1020,#151830);border-color:rgba(80,140,255,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 12px rgba(80,140,255,.6))">🔵</div>
-        <div class="subcat-label" style="color:#7ab4ff">Середні</div>
+        <div class="subcat-label" style="color:#7ab4ff" data-i18n="size_medium">Середні</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">1800 – 8100 UC</div>
       </div>
       <div class="category-card subcat-card" style="grid-column:1/-1" onclick="showPacks('uc_large')" style="background:linear-gradient(135deg,#12001a,#200028);border-color:rgba(180,80,255,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 14px rgba(180,80,255,.7))">💎</div>
-        <div class="subcat-label" style="color:#c084fc">Великі</div>
+        <div class="subcat-label" style="color:#c084fc" data-i18n="size_large">Великі</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">16200 – 81000 UC</div>
       </div>
     </div>`;
   document.getElementById('shopCats').style.display = 'none';
   showWithAnim(document.getElementById('shopSubCats'));
+  applyI18n(document.getElementById('shopSubCats'));
 }
 
 function backFromSubCats() {
@@ -3066,7 +4366,8 @@ async function selectPack(p) {
   const token = bumpUiNav();
   curPack = p;
   document.getElementById('selPackName').textContent = stripPackPrice(p);
-  document.getElementById('selPackPrice').textContent = (prices[p] || 0) + ' грн';
+  const formatMoney = (typeof money === 'function') ? money : (n) => String(n) + ' грн';
+  document.getElementById('selPackPrice').textContent = formatMoney(prices[p] || 0);
   document.getElementById('discInfo').textContent = '';
   if (uid) {
     if (!userBonuses.length) await loadUserBonuses();
@@ -3076,10 +4377,12 @@ async function selectPack(p) {
     const bestDisc = effectivePackDiscountPct(p, userBonuses);
     if (bestDisc > 0 && dp !== base) {
       document.getElementById('selPackPrice').innerHTML =
-        '<s style="opacity:.4;font-weight:600;font-size:.72em">' + base + ' грн</s> ' +
-        '<span style="color:#f9a8d4">' + dp + ' грн</span>';
+        '<s style="opacity:.4;font-weight:600;font-size:.72em">' + formatMoney(base) + '</s> ' +
+        '<span style="color:#f9a8d4">' + formatMoney(dp) + '</span>';
       document.getElementById('discInfo').innerHTML =
-        '✂️ Знижка ' + bestDisc + '% — економія ' + (base - dp) + ' грн';
+        (typeof t === 'function')
+          ? t('discount_save', {pct: bestDisc, save: base - dp, cur: (typeof currencyLabel === 'function' ? currencyLabel() : 'грн')})
+          : ('✂️ Знижка ' + bestDisc + '% — економія ' + (base - dp) + ' грн');
     }
   }
   if (!canApplyShopNav(token)) return;
@@ -3254,7 +4557,7 @@ function goToPaymentDirect() {
     mixFinalPack = `🎮 Мікс UC: ${ucLabels.join(' + ')} (${totalUC} UC)`;
     mixFinalAmount = totalPrice;
     document.getElementById('payPackName').textContent = mixFinalPack;
-    document.getElementById('payAmt').textContent = totalPrice + ' грн';
+    document.getElementById('payAmt').textContent = money(totalPrice);
     const discLine = pct > 0
       ? `✂️ Знижка ${pct}% на перший пак · <img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки разом`
       : `<img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки в одному замовленні`;
@@ -3266,10 +4569,10 @@ function goToPaymentDirect() {
     const dp = pricedPack(curPack, userBonuses);
         document.getElementById('payPackName').textContent = stripPackPrice(curPack);
     if (dp !== base) {
-      document.getElementById('payAmt').innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + dp + ' грн';
-      document.getElementById('payDisc').innerHTML = (pct > 0 ? '✂️ Знижка ' + pct + '% — ' : '') + 'платіть <b>' + dp + ' грн</b>';
+      document.getElementById('payAmt').innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + money(dp);
+      document.getElementById('payDisc').innerHTML = (pct > 0 ? '✂️ ' + t('discount_save', {pct, save: base - dp, cur: currencyLabel()}) : money(dp));
     } else {
-      document.getElementById('payAmt').textContent = base + ' грн';
+      document.getElementById('payAmt').textContent = money(base);
       document.getElementById('payDisc').textContent = '';
     }
   }
@@ -3325,7 +4628,7 @@ function _renderCardSelectorTo(selectorId, displayId, prefix) {
     sel.innerHTML = cards.map((c, i) => {
       const fmt = String(c.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
       const active = i === _selectedCardIdx;
-      const badge = cardRequiresReceipt(c) ? ' · квитанція' : ' · автоперевірка';
+      const badge = cardRequiresReceipt(c) ? t('receipt_badge') : t('autocheck_badge');
       return `<div onclick="selectPayCard(${i})" style="padding:9px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--acc)' : 'var(--border)'};background:${active ? 'rgba(255,200,100,.07)' : 'var(--card2)'};transition:border .15s,background .15s">
         <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(c.bank_name)}${badge}</div>
         <div style="font-size:15px;font-weight:700;color:var(--acc);letter-spacing:2px">${fmt}</div>
@@ -3518,21 +4821,21 @@ function applyDonePayUi(needsManual) {
   const hint = document.getElementById('donePayHint');
   if (needsManual) {
     if (verifyBtn) verifyBtn.style.display = 'none';
-    if (hint) hint.textContent = 'Адмін перевірить квитанцію і підтвердить замовлення';
+    if (hint) hint.textContent = tx('Адмін перевірить квитанцію і підтвердить замовлення');
   } else {
     if (verifyBtn) {
       verifyBtn.style.display = '';
       verifyBtn.disabled = false;
-      verifyBtn.textContent = '⏳ Перевірити оплату';
+      verifyBtn.textContent = t('check_pay');
     }
-    if (hint) hint.textContent = 'Натисніть кнопку нижче, щоб перевірити оплату та отримати UC';
+    if (hint) hint.textContent = tx('Натисніть кнопку нижче, щоб перевірити оплату та отримати UC');
   }
 }
 
 async function submitOrder() {
   const token = currentUiNav();
   const btn = document.getElementById('payBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const vipPay = !!vipCheckoutActive;
   const giftOn = !vipPay && !!document.getElementById('payGiftToggle')?.checked;
   const buyerPid = document.getElementById('gameIdInput')?.value.trim() || '';
@@ -3540,7 +4843,7 @@ async function submitOrder() {
   const gid = vipPay ? String(uid) : (giftOn ? giftPid : document.getElementById('payPid').textContent);
   const gnick = vipPay ? 'VIP' : document.getElementById('payNick').textContent;
   if (giftOn && (!gid || gid.length < 5)) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast('Введіть ID отримувача подарунка', 'error');
     return;
   }
@@ -3552,7 +4855,7 @@ async function submitOrder() {
     ? mixFinalAmount
     : pricedPack(curPack, userBonuses);
   if (vipPay && !submitAmount) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast('Ціна VIP ще завантажується', 'error');
     return;
   }
@@ -3590,10 +4893,10 @@ async function submitOrder() {
       const donePayAmt = document.getElementById('donePayAmt');
       const donePayDisc = document.getElementById('donePayDisc');
       if (disc > 0 && fp !== basePrice) {
-        donePayAmt.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + basePrice + '</s> ' + fp + ' грн';
-        donePayDisc.innerHTML = '✂️ Знижка ' + disc + '% — платіть <b>' + fp + ' грн</b>';
+        donePayAmt.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + basePrice + '</s> ' + money(fp);
+        donePayDisc.innerHTML = t('discount_save', {pct: disc, save: basePrice - fp, cur: currencyLabel()});
       } else {
-        donePayAmt.textContent = fp + ' грн';
+        donePayAmt.textContent = money(fp);
         donePayDisc.textContent = '';
       }
       donePayInfo.style.display = 'block';
@@ -3623,7 +4926,7 @@ async function verifyPaymentFromMiniApp() {
   const resultDiv = document.getElementById('verifyResult');
   const orderId = document.getElementById('doneId').textContent.trim();
   if (!orderId) { toast('Замовлення не знайдено', 'error'); return; }
-  btn.disabled = true; btn.textContent = '⏳ Перевіряємо...';
+  btn.disabled = true; btn.textContent = t('checking');
   resultDiv.style.display = 'none';
   try {
     const r = await api('/api/verify-payment', 'POST', { order_id: orderId });
@@ -3633,13 +4936,13 @@ async function verifyPaymentFromMiniApp() {
       resultDiv.style.background = 'rgba(76,175,80,.15)';
       resultDiv.style.color = '#4CAF50';
       resultDiv.innerHTML = r.message || '✅ Оплата підтверджено! UC буде нараховано найближчим часом.';
-      btn.textContent = '✅ Перевірено';
+      btn.textContent = t('verified');
       btn.disabled = true;
     } else {
       resultDiv.style.background = 'rgba(255,152,0,.15)';
       resultDiv.style.color = '#FF9800';
       resultDiv.innerHTML = r.message || '❌ Платіж не знайдено. Спробуйте через хвилину.';
-      btn.disabled = false; btn.textContent = '⏳ Перевірити оплату';
+      btn.disabled = false; btn.textContent = t('check_pay');
     }
   } catch {
     if (!canApplyShopNav(token, 'shopDone')) return;
@@ -3647,7 +4950,7 @@ async function verifyPaymentFromMiniApp() {
     resultDiv.style.background = 'rgba(244,67,54,.15)';
     resultDiv.style.color = '#F44336';
     resultDiv.textContent = 'Помилка мережі. Спробуйте ще раз.';
-    btn.disabled = false; btn.textContent = '⏳ Перевірити оплату';
+    btn.disabled = false; btn.textContent = t('check_pay');
   }
 }
 
@@ -3710,13 +5013,13 @@ async function showTgShop(cat) {
       tgStarsMax = r.stars_max || 100000;
       tgShopTag = r.shop_tag || '';
       if (r.premium_packs && r.premium_packs.length > 0) tgPremiumPacks = r.premium_packs;
-      document.getElementById('tgStarsRateDisplay').textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      document.getElementById('tgStarsRateDisplay').textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
       const minHint = document.getElementById('tgStarsMinHint');
-      if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
+      if (minHint) minHint.textContent = t('stars_min', {n: tgStarsMin});
       const starsInput = document.getElementById('starsAmountInput');
       if (starsInput) {
         starsInput.min = String(tgStarsMin);
-        starsInput.placeholder = `Введіть кількість (мін. ${tgStarsMin})`;
+        starsInput.placeholder = t('stars_min_input', {n: tgStarsMin});
       }
     }
   } catch(e) {}
@@ -3756,7 +5059,7 @@ function updateStarsPrice() {
   const calc = document.getElementById('starsPriceCalc');
   if (amt >= tgStarsMin && amt <= tgStarsMax) {
     const price = Math.ceil(amt * tgStarsRate);
-    document.getElementById('starsPriceValue').textContent = price + ' грн';
+    document.getElementById('starsPriceValue').textContent = money(price);
     calc.style.display = '';
   } else {
     calc.style.display = 'none';
@@ -3770,8 +5073,8 @@ function goToTgPay() {
   let packName, amount;
   if (curTgCat === 'stars') {
     const amt = parseInt(document.getElementById('starsAmountInput').value) || 0;
-    if (amt < tgStarsMin) { toast(`Мінімум ${tgStarsMin} зірок`, 'error'); return; }
-    if (amt > tgStarsMax) { toast(`Максимум ${tgStarsMax} зірок`, 'error'); return; }
+    if (amt < tgStarsMin) { toast(t('stars_min_toast', {n: tgStarsMin}), 'error'); return; }
+    if (amt > tgStarsMax) { toast(t('stars_max_toast', {n: tgStarsMax}), 'error'); return; }
     tgStarsAmount = amt;
     packName = `⭐ ${amt} Зірок Telegram`;
     amount = Math.ceil(amt * tgStarsRate);
@@ -3783,7 +5086,7 @@ function goToTgPay() {
   document.getElementById('tgPayPackName').textContent = packName;
   document.getElementById('tgPayTag').textContent = tgTag;
   setTgPayBasePayable(amount);
-  document.getElementById('tgPayAmt').textContent = amount + ' грн';
+  document.getElementById('tgPayAmt').textContent = money(amount);
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
   loadPayCards();
@@ -3819,13 +5122,6 @@ function selectedTgCryptoWallet() {
 function ceilCryptoAmount(raw, currency, rateUah) {
   const value = Number(raw) || 0;
   if (value <= 0) return '0';
-  if (String(currency) === 'USDT_TON' || String(currency) === 'USDT') {
-    const rounded = Math.ceil((value - 1e-12) * 100) / 100;
-    return Math.max(0.01, rounded).toFixed(2);
-  }
-  if (Number(rateUah) > 0 && Number(rateUah) < 1) {
-    return String(Math.max(1, Math.ceil(value - 1e-12)));
-  }
   const rounded = Math.ceil((value - 1e-12) * 100) / 100;
   return Math.max(0.01, rounded).toFixed(2);
 }
@@ -3856,13 +5152,13 @@ function refreshTgCryptoQuote() {
   if (addrEl) addrEl.textContent = wallet.address || '—';
   if (memoEl) {
     memoEl.style.display = wallet.memo ? '' : 'none';
-    memoEl.textContent = wallet.memo ? `Memo / коментар: ${wallet.memo}` : '';
+    memoEl.textContent = wallet.memo ? t('crypto_memo_hint', {memo: wallet.memo}) : '';
   }
   if (!wallet.available) {
     if (details) details.style.display = 'none';
     if (unavail) {
       unavail.style.display = '';
-      unavail.textContent = wallet.unavailable_message || 'Криптооплата тимчасово недоступна. Спробуйте оплату карткою.';
+      unavail.textContent = tx(wallet.unavailable_message) || t('crypto_unavailable');
     }
     return;
   }
@@ -3902,7 +5198,7 @@ function refreshTgCryptoQuote() {
   if (amountEl) amountEl.textContent = display;
   if (rateEl) {
     const unit = wallet.code === 'GRAM' ? 'GRAM' : 'USDT';
-    rateEl.textContent = rate > 0 ? `1 ${unit} ≈ ${rate.toFixed(2)} грн` : '';
+    rateEl.textContent = rate > 0 ? t('crypto_rate_note', {unit, rate: rate.toFixed(2), cur: currencyLabel()}) : '';
   }
 }
 
@@ -3911,10 +5207,10 @@ function renderTgCryptoSelector() {
   if (!sel) return;
   sel.innerHTML = (_tgCryptoWallets || []).map(w => {
     const active = String(w.code) === String(_tgSelectedCrypto);
-    const status = w.available ? '' : ' · тимчасово недоступно';
+    const status = w.available ? '' : ` · ${t('crypto_temp_unavailable')}`;
     return `<div onclick="selectTgCryptoWallet('${esc(w.code)}')" style="padding:9px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--acc)' : 'var(--border)'};background:${active ? 'rgba(255,200,100,.07)' : 'var(--card2)'}">
       <div style="font-size:13px;font-weight:700">${esc(w.label)}${status}</div>
-      <div style="font-size:11px;color:var(--muted)">Мережа: TON</div>
+      <div style="font-size:11px;color:var(--muted)">${esc(t('ton_network'))}</div>
     </div>`;
   }).join('');
   refreshTgCryptoQuote();
@@ -3966,7 +5262,7 @@ function copyTgCryptoAmount() {
   const text = String(document.getElementById('tgPayCryptoAmount')?.textContent || '').replace(/[^\d.]/g, '');
   if (!text) return;
   navigator.clipboard?.writeText(text)
-    .then(() => toast('Суму скопійовано!', 'success'))
+    .then(() => toast(t('amount_copied'), 'success'))
     .catch(() => {});
 }
 
@@ -3975,7 +5271,7 @@ function copyTgCryptoAddress() {
   const addr = String(wallet?.address || document.getElementById('tgPayCryptoAddress')?.textContent || '').trim();
   if (!addr || addr === '—') return;
   navigator.clipboard?.writeText(addr)
-    .then(() => toast('Адресу скопійовано!', 'success'))
+    .then(() => toast(t('address_copied'), 'success'))
     .catch(() => {});
 }
 
@@ -3986,7 +5282,7 @@ async function submitTgOrder() {
   const amount = _tgPayBaseAmount || parseInt(String(document.getElementById('tgPayAmt').textContent || '').replace(/[^\d.]/g, ''), 10) || 0;
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const cryptoPay = _tgPayMethod === 'crypto' && !checkoutFullyCoveredByReferral('tg');
   const proof = await collectReceiptProof(cryptoPay ? 'tgCrypto' : 'tgPay');
   if (!proof.ok) {
@@ -4003,7 +5299,7 @@ async function submitTgOrder() {
     const wallet = selectedTgCryptoWallet();
     if (!wallet || !wallet.available) {
       btn.disabled = false; btn.textContent = paySubmitLabel('tg');
-      toast((wallet && wallet.unavailable_message) || 'Криптооплата тимчасово недоступна. Спробуйте оплату карткою.', 'error');
+      toast(tx((wallet && wallet.unavailable_message) || '') || t('crypto_unavailable'), 'error');
       return;
     }
     tgPayload.payment_method = wallet.payment_method;
@@ -4050,22 +5346,23 @@ async function addToCart(pack) {
 async function loadCart() {
   const el = document.getElementById('cartList');
   if (!el) return;
-  if (!uid) { el.innerHTML = '<div class="empty">Відкрийте через Telegram</div>'; return; }
+  if (!uid) { el.innerHTML = '<div class="empty" data-i18n="telegram_5">Відкрийте через Telegram</div>'; return; }
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/cart?user_id=${uid}`);
   const items = r.items || [];
   renderCartProgress(r.progress, r.clan);
   if (!items.length) {
-    el.innerHTML = '<div class="empty">🛒 Кошик порожній<br><span style="font-size:11px;color:var(--muted)">Зберігай паки кнопкою «В кошик» у магазині</span></div>';
+    el.innerHTML = '<div class="empty"><span data-i18n="str_167">🛒 Кошик порожній</span><br><span style="font-size:11px;color:var(--muted)" data-i18n="str_168">Зберігай паки кнопкою «В кошик» у магазині</span></div>';
+    applyI18n(el);
     return;
   }
   el.innerHTML = items.map(item => `
     <div class="order-card">
       <div style="font-size:13px;font-weight:600;margin-bottom:4px">${esc(stripPackPrice(item.pack))}</div>
-      <div style="font-size:20px;font-weight:800;color:var(--acc);margin-bottom:6px">${prices[item.pack] || '?'} грн</div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Збережено: ${esc(item.added_at)}</div>
+      <div style="font-size:20px;font-weight:800;color:var(--acc);margin-bottom:6px">${prices[item.pack] != null ? money(prices[item.pack]) : '?'}</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">${t('str_239')} ${esc(item.added_at)}</div>
       <div style="display:flex;gap:8px">
-        <button class="btn btn-sm" style="flex:1" onclick="buyFromCart('${esc(item.pack)}')">💳 Купити зараз</button>
+        <button class="btn btn-sm" style="flex:1" onclick="buyFromCart('${esc(item.pack)}')">💳 ${t('str_238')}</button>
         <button class="btn-ghost btn btn-sm" onclick="removeFromCart(${item.id})">🗑</button>
       </div>
     </div>`).join('');
@@ -4138,19 +5435,20 @@ async function loadOrders() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/all-orders?user_id=' + uid);
   const orders = r.orders || [];
-  if (!orders.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">📦</div>Замовлень ще немає</div>'; return; }
+  if (!orders.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">📦</div><span data-i18n="str_169">Замовлень ще немає</span></div>'; applyI18n(el); return; }
   const cls = { pending: 's-pending', done: 's-done', canceled: 's-canceled' };
-  const lbl = { pending: '⏳ Очікує', done: '✅ Виконано', canceled: '❌ Відхилено' };
+  const lbl = { pending: tx('⏳ Очікує'), done: tx('✅ Виконано'), canceled: tx('❌ Відхилено') };
   el.innerHTML = orders.map(o => `
     <div class="order-card">
       <div class="order-header">
         <span class="order-id">#${esc(o.id)}</span>
         <span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span>
       </div>
-      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">🎁 ПОДАРУНОК</span>' : ''}</div>
-      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн з реф. балансу` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
+      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
+      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${money(o.amount)}${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} ${currencyLabel()}` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
+  applyI18n(el);
 }
 
 // ─── BUYER UX: saved IDs, repeat, calculator, feed, alerts ─────────────
@@ -4255,7 +5553,7 @@ function renderSavedPlayerChips() {
     return `<button type="button" class="chip${active}" onclick="fillSavedPlayer('${esc(p.player_id)}')">${esc(p.label || 'ID')} · ${esc(p.player_id)}</button>` +
       `<button type="button" class="chip ghost" onclick="deleteSavedPlayer('${esc(p.player_id)}')" title="Видалити">✕</button>`;
   }).join('');
-  box.innerHTML = chips + `<button type="button" class="chip" onclick="addSavedPlayerPrompt()">+ Додати ID</button>`;
+  box.innerHTML = chips + `<button type="button" class="chip" onclick="addSavedPlayerPrompt()" data-i18n="id_8">+ Додати ID</button>`;
 }
 
 function fillSavedPlayer(pid) {
@@ -4494,7 +5792,7 @@ async function loadBonuses() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/bonuses?user_id=' + uid);
   const bonuses = r.bonuses || [];
-  if (!bonuses.length) el.innerHTML = '<div class="empty">Активних бонусів немає</div>';
+  if (!bonuses.length) el.innerHTML = '<div class="empty" data-i18n="str_184">Активних бонусів немає</div>';
   else {
     el.innerHTML = bonuses.map(b => `
     <div class="card" style="margin-bottom:8px;padding:12px 14px">
@@ -4608,7 +5906,7 @@ async function loadReferral() {
   const items = r.withdrawals || [];
   if (list) {
     if (!items.length) {
-      list.innerHTML = '<div class="empty">Поки немає заявок</div>';
+      list.innerHTML = '<div class="empty" data-i18n="str_79">Поки немає заявок</div>';
     } else {
       list.innerHTML = items.map(item => (
         `<div class="card" style="margin-bottom:8px">
@@ -4821,9 +6119,9 @@ async function submitPaidSpin() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
   const token = currentUiNav();
   const btn = document.getElementById('paidSpinConfirmBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const r = await api('/api/wheel/spin-paid', 'POST', { user_id: uid, username: uname });
-  btn.disabled = false; btn.textContent = '✅ Я оплатив';
+  btn.disabled = false; btn.textContent = paySubmitLabel('tg');
   if (r.ok) {
     if (isUiNavCurrent(token) && isScreenVisible('paidSpinPay')) {
       document.getElementById('paidSpinPay').style.display = 'none';
@@ -4853,7 +6151,7 @@ async function loadTop() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/top');
   const top = r.top || [];
-  if (!top.length) { el.innerHTML = '<div class="empty">Поки немає даних</div>'; return; }
+  if (!top.length) { el.innerHTML = '<div class="empty" data-i18n="str_200">Поки немає даних</div>'; return; }
   const medals = ['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣','🔟'];
   el.innerHTML = top.map((t, i) => `
     <div class="top-row">
@@ -4869,7 +6167,7 @@ async function loadReviews() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/reviews');
   const revs = r.reviews || [];
-  if (!revs.length) { el.innerHTML = '<div class="empty">Відгуків ще немає</div>'; return; }
+  if (!revs.length) { el.innerHTML = '<div class="empty" data-i18n="str_201">Відгуків ще немає</div>'; return; }
   el.innerHTML = revs.map(rv => `
     <div class="card" style="margin-bottom:8px;padding:12px 14px">
       <div style="font-size:11px;font-weight:700;color:var(--acc);margin-bottom:4px">${esc(rv.user)}</div>
@@ -4890,14 +6188,14 @@ async function runCalc() {
   resEl.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   try {
     const r = await api('/api/prices');
-    if (!r.ok) { resEl.innerHTML = '<div class="empty">Помилка завантаження цін</div>'; return; }
+    if (!r.ok) { resEl.innerHTML = '<div class="empty" data-i18n="str_203">Помилка завантаження цін</div>'; return; }
     // Build UC packs list (only packs with UC amount in name, no Prime/Rise/Gift)
     const ucPacks = [];
     for (const [name, price] of Object.entries(r.prices)) {
       const m = name.match(/^(\d+)\s*UC/);
       if (m && price > 0) ucPacks.push({ name, uc: parseInt(m[1]), price });
     }
-    if (!ucPacks.length) { resEl.innerHTML = '<div class="empty">Немає доступних паків</div>'; return; }
+    if (!ucPacks.length) { resEl.innerHTML = '<div class="empty" data-i18n="str_204">Немає доступних паків</div>'; return; }
     // Filter to packs that fit individually
     const affordable = ucPacks.filter(p => p.price <= budget);
     if (!affordable.length) {
@@ -4945,7 +6243,7 @@ async function runCalc() {
     resEl.querySelectorAll('.calc-row').forEach((el, i) => {
       setTimeout(() => { el.style.opacity = '1'; el.style.transform = 'translateY(0)'; }, i * 70 + 30);
     });
-  } catch(e) { resEl.innerHTML = '<div class="empty">Помилка розрахунку</div>'; }
+  } catch(e) { resEl.innerHTML = '<div class="empty" data-i18n="str_205">Помилка розрахунку</div>'; }
 }
 
 async function sendReview() {
@@ -5000,6 +6298,7 @@ async function loadProfile() {
       api('/api/achievements?user_id=' + uid),
     ]);
     if (r.ok) {
+      if (r.lang) syncLanguageFromServer(r.lang);
       document.getElementById('pPoints').textContent = r.points || 0;
       document.getElementById('pAchs').textContent = r.achievements || 0;
       setPillBadge('profileAchsBadge', r.achievements || 0);
@@ -5054,7 +6353,7 @@ function showAch(a) {
     <div style="font-size:13px;color:var(--muted);margin-bottom:8px">${esc(a.earned ? a.desc : a.hint)}</div>
     ${a.earned ? `<div style="font-size:11px;color:var(--muted)">${a.count} гравців отримали · ${a.percent}%</div>
     <div style="font-size:11px;color:var(--muted);margin-top:3px">Отримано: ${a.granted_at}</div>` : ''}
-    <button class="btn mt-12" onclick="closeModal('achModal')">Закрити</button>`;
+    <button class="btn mt-12" onclick="closeModal('achModal')" data-i18n="str_4">Закрити</button>`;
   openModal('achModal');
 }
 
@@ -5152,12 +6451,13 @@ async function loadAOrders() {
         ${esc(o.user)} · ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''}<br>
         ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.crypto_label ? ` · <span style="color:#8ec8ff;font-weight:600">${esc(o.crypto_label)}</span>` : (o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : '')}
         ${o.crypto_wallet_address ? `<br>📬 ${esc(o.crypto_wallet_address)}` : ''}
+        ${o.crypto_memo ? `<br>📝 ${esc(o.crypto_memo)}` : ''}
         ${o.crypto_tx_hash ? `<br>🔗 TX: ${esc(o.crypto_tx_hash)}` : ''}
         ${o.receipt_url ? `<br>📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}
       </div>
-      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
+      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')" data-i18n="str_3">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
-        <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
+        <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')" data-i18n="str_171">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
       </div>` : ''}
       ${o.status === 'done' ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="postOrderToChannel('${esc(o.id)}')">📢 В канал</button>` : ''}
@@ -5198,8 +6498,8 @@ async function loadAStats() {
   if (!r.ok) { el.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
   el.innerHTML = `
     <div class="stats-grid">
-      <div class="stat-box"><div class="stat-val" style="color:var(--success)">${r.done}</div><div class="stat-lbl">✅ Виконано</div></div>
-      <div class="stat-box"><div class="stat-val" style="color:var(--err)">${r.canceled}</div><div class="stat-lbl">❌ Відхилено</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:var(--success)">${r.done}</div><div class="stat-lbl" data-i18n="str_171">✅ Виконано</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:var(--err)">${r.canceled}</div><div class="stat-lbl" data-i18n="str_172">❌ Відхилено</div></div>
       <div class="stat-box"><div class="stat-val" style="color:var(--warn)">${r.pending}</div><div class="stat-lbl">⏳ Очікують</div></div>
       <div class="stat-box"><div class="stat-val" style="color:var(--pts)">${r.users}</div><div class="stat-lbl">👥 Користувачів</div></div>
       <div class="stat-box"><div class="stat-val" style="color:var(--acc)">${r.open_tickets ?? 0}</div><div class="stat-lbl">🎫 Відкриті тікети</div></div>
@@ -5211,7 +6511,7 @@ async function loadAStats() {
 async function loadPolicy() {
   const el = document.getElementById('policyContent');
   if (!el) return;
-  const r = await api('/api/policy');
+  const r = await api('/api/policy?lang=' + encodeURIComponent(currentLang));
   if (r.ok) {
     const text = (r.policy || '').replace(/\\_/g, '_');
     const html = text
@@ -5222,12 +6522,12 @@ async function loadPolicy() {
       .replace(/\n/g,'<br>');
     el.innerHTML = `<div style="font-size:13px;line-height:1.9">${html}</div>`;
   } else {
-    el.innerHTML = '<div style="color:var(--muted);font-size:13px">Не вдалось завантажити політику.</div>';
+    el.innerHTML = '<div style="color:var(--muted);font-size:13px" data-i18n="str_208">Не вдалось завантажити політику.</div>';
   }
 }
 
 async function loadAPolicy() {
-  const r = await api('/api/policy');
+  const r = await api('/api/policy?lang=uk');
   if (r.ok) {
     const policyText = (r.policy || '').replace(/\\_/g, '_');
     document.getElementById('aPolicyCurrentWrap').textContent = policyText;
@@ -5516,7 +6816,7 @@ async function loadATgPrices() {
       <div style="display:flex;align-items:center;gap:8px">
         <input type="number" id="tgPremPrice_${p.id}" value="${p.price}" min="1"
           style="flex:1;font-size:14px" placeholder="Ціна (грн)">
-        <span style="font-size:11px;color:var(--muted);white-space:nowrap">грн</span>
+        <span style="font-size:11px;color:var(--muted);white-space:nowrap" data-i18n="str_233">грн</span>
         ${changed ? `<button class="btn-ghost btn btn-sm" style="padding:4px 8px;font-size:11px"
           onclick="doResetTgPrice('${p.id}_price')">↺</button>` : ''}
       </div>
@@ -5601,10 +6901,10 @@ async function doFind() {
       <div class="order-header"><span class="order-id">#${esc(o.id)}</span><span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span></div>
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">${esc(o.user)} · Chat ID: ${esc(String(o.chat_id))}</div>
-      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.crypto_label ? ` · <span style="color:#8ec8ff">${esc(o.crypto_label)}</span>` : (o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : '')}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
-      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
+      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.crypto_label ? ` · <span style="color:#8ec8ff">${esc(o.crypto_label)}</span>` : (o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : '')}${o.crypto_memo ? ` · 📝 ${esc(o.crypto_memo)}` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
+      ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')" data-i18n="str_3">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
-        <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
+        <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')" data-i18n="str_171">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
       </div>` : ''}
     </div>`;
@@ -5635,7 +6935,7 @@ function setTgPayBasePayable(amount) {
 }
 
 function paySubmitLabel(kind) {
-  return checkoutFullyCoveredByReferral(kind) ? '✅ Оформити за реферальний баланс' : '✅ Я оплатив';
+  return checkoutFullyCoveredByReferral(kind) ? t('ref_full_pay') : t('i_paid');
 }
 
 function checkoutPayableBeforeReferral(kind) {
@@ -5984,6 +7284,7 @@ async function preparePayPoints() {
   } else {
     box.style.display = 'none';
   }
+  refreshCheckoutLabels();
 }
 
 async function refreshPayPoints() {
@@ -5996,7 +7297,7 @@ async function refreshPayPoints() {
   if (!chk || !chk.checked) {
     _payPointsSpend = 0;
     setPayBasePayable(amount);
-    if (payAmt) payAmt.textContent = amount + ' грн';
+    if (payAmt) payAmt.textContent = money(amount);
     applyReferralPayUi('pay');
     return;
   }
@@ -6004,7 +7305,7 @@ async function refreshPayPoints() {
     chk.checked = false;
     _payPointsSpend = 0;
     setPayBasePayable(amount);
-    if (payAmt) payAmt.textContent = amount + ' грн';
+    if (payAmt) payAmt.textContent = money(amount);
     applyReferralPayUi('pay');
     return;
   }
@@ -6013,7 +7314,7 @@ async function refreshPayPoints() {
   _payPointsSpend = quote.points_used || 0;
   const payable = quote.final_price || amount;
   setPayBasePayable(payable);
-  if (payAmt && quote.ok !== false) payAmt.textContent = payable + ' грн';
+  if (payAmt && quote.ok !== false) payAmt.textContent = money(payable);
   const hint = document.getElementById('payPointsHint');
   if (hint && quote.ok !== false) {
     hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${payable} грн. Ліміт ${quote.cap_pct || 15}%.`;
@@ -6392,7 +7693,7 @@ async function loadPendingWheels() {
   if (!spins.length) { el.innerHTML = '<div class="empty">🎰 Немає запитів на колесо</div>'; return; }
   el.innerHTML = spins.map(s => `
     <div class="order-card">
-      <div class="order-header"><span class="order-id">#${s.id}</span><span class="status-badge s-pending">⏳ Очікує</span></div>
+      <div class="order-header"><span class="order-id">#${s.id}</span><span class="status-badge s-pending" data-i18n="str_170">⏳ Очікує</span></div>
       <div class="order-pack">${esc(s.user)}</div>
       <div class="order-meta">${esc(s.created_at)} · User ID: ${s.user_id}</div>
       <button class="btn-purple mt-8 btn-sm btn" onclick="approveWheel(${s.id})" style="width:100%">🎰 Крутити колесо!</button>
@@ -6433,7 +7734,7 @@ async function loadWheelHistory() {
     const isDenied = h.status === 'denied';
     const statusBadge = isDone
       ? `<span class="status-badge s-done">✅ Крутнуто</span>`
-      : `<span class="status-badge s-canceled">❌ Відхилено</span>`;
+      : `<span class="status-badge s-canceled" data-i18n="str_172">❌ Відхилено</span>`;
     const prizeRow = isDone
       ? `<div style="font-size:13px;margin-top:4px">${prizeIcon(h.prize)} <b>${esc(h.prize)}</b></div>`
       : '';
@@ -6582,8 +7883,8 @@ let currentAdminTicketId = null, currentAdminTicketFilter = 'all';
 const ticketStatusLabel = {
   open:     '<span style="color:#fbbf24">🟡 Відкрито</span>',
   answered: '<span style="color:var(--green)">✅ Відповідь</span>',
-  waiting:  '<span style="color:#a78bfa">🕐 Очікування</span>',
-  closed:   '<span style="color:var(--muted)">⬜ Закрито</span>'
+  waiting:  '<span style="color:#a78bfa" data-i18n="str_217">🕐 Очікування</span>',
+  closed:   '<span style="color:var(--muted)" data-i18n="str_216">⬜ Закрито</span>'
 };
 
 async function loadATickets(filter) {
@@ -6701,13 +8002,13 @@ async function loadTickets() {
   if (!el || !uid) return;
   const r = await api('/api/ticket?user_id=' + uid);
   if (!r.tickets || !r.tickets.length) {
-    el.innerHTML = '<div class="empty">Тікетів поки немає 👌</div>'; return;
+    el.innerHTML = '<div class="empty" data-i18n="str_213">Тікетів поки немає 👌</div>'; return;
   }
   const statusLabel = {
     open: '<span style="color:#fbbf24">🟡 Очікує</span>',
     answered: '<span style="color:var(--green);font-weight:800">✅ Нова відповідь!</span>',
-    closed: '<span style="color:var(--muted)">⬜ Закрито</span>',
-    waiting: '<span style="color:#a78bfa">🕐 Очікування</span>'
+    closed: '<span style="color:var(--muted)" data-i18n="str_216">⬜ Закрито</span>',
+    waiting: '<span style="color:#a78bfa" data-i18n="str_217">🕐 Очікування</span>'
   };
   el.innerHTML = r.tickets.map(t => `
     <div class="ticket-item" style="cursor:pointer${t.status==='answered'?';border-color:var(--green)':''}" onclick="openTicketChat(${t.id})">
@@ -6880,7 +8181,7 @@ async function loadUserFull() {
         ${!b.used?`<button onclick="adminDeleteBonus(${b.id})" style="background:none;border:none;color:#e55;font-size:13px;cursor:pointer" title="Видалити">🗑</button>`:''}
       </div>`).join('')}
     </div>` : ''}
-    <button class="btn-ghost btn btn-sm" style="width:100%;margin-top:4px" onclick="loadUserFull()">↻ Оновити</button>
+    <button class="btn-ghost btn btn-sm" style="width:100%;margin-top:4px" onclick="loadUserFull()" data-i18n="str_49">↻ Оновити</button>
   `;
 }
 
@@ -7049,7 +8350,9 @@ async function saveCryptoWallet(code) {
   const address = (document.getElementById('cryptoAddr_' + code)?.value || '').trim();
   const memo = (document.getElementById('cryptoMemo_' + code)?.value || '').trim();
   const current = ((await api('/api/admin/crypto-wallets')).wallets || []).find(w => w.code === code) || {};
-  const r = await api('/api/admin/save-crypto-wallet', 'POST', { code, address, memo, enabled: current.enabled || !!address });
+  const hadAddress = !!String(current.address || '').trim();
+  const enabled = hadAddress ? !!current.enabled : !!address;
+  const r = await api('/api/admin/save-crypto-wallet', 'POST', { code, address, memo, enabled });
   if (r.ok) { toast(r.message || 'Збережено', 'success'); loadACryptoWallets(); }
   else toast(r.error || 'Помилка', 'error');
 }
@@ -7113,7 +8416,7 @@ async function loadASales() {
   if (!el) return;
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
   const r = await api('/api/active-sale');
-  if (!r.ok) { el.innerHTML = '<div class="empty">Помилка</div>'; return; }
+  if (!r.ok) { el.innerHTML = '<div class="empty" data-i18n="str_157">Помилка</div>'; return; }
   if (!r.sale) {
     el.innerHTML = '<div class="empty" style="color:var(--muted)">Активних акцій немає</div>';
   } else {
@@ -7212,7 +8515,7 @@ function _renderPublicProfile(r, content) {
     : '';
   const achHtml = (r.achievements || []).map(a =>
     `<div class="ach-card" style="padding:8px 10px;min-width:unset"><span style="font-size:18px">${a.emoji}</span><span style="font-size:10px">${esc(a.name)}</span></div>`
-  ).join('') || '<div class="empty" style="font-size:12px">Немає досягнень</div>';
+  ).join('') || '<div class="empty" style="font-size:12px" data-i18n="str_226">Немає досягнень</div>';
   const uname = r.username ? `@${esc(r.username)}` : `ID ${r.user_id}`;
   content.innerHTML = `
     <div style="text-align:center;margin-bottom:10px">
@@ -7222,7 +8525,7 @@ function _renderPublicProfile(r, content) {
       <div style="display:flex;align-items:center;justify-content:center;gap:4px;margin-top:4px">${badge}</div>
     </div>
     <div class="stats-grid" style="grid-template-columns:repeat(2,1fr)">
-      <div class="stat-box"><div class="stat-val">${r.total_orders || 0}</div><div class="stat-lbl">📦 замовлень</div></div>
+      <div class="stat-box"><div class="stat-val">${r.total_orders || 0}</div><div class="stat-lbl" data-i18n="str_125">📦 замовлень</div></div>
       <div class="stat-box"><div class="stat-val">${r.total_spent || 0}</div><div class="stat-lbl">💰 грн</div></div>
     </div>
     <div class="section-title" style="margin-top:10px">🏅 Досягнення (${r.ach_count || 0})</div>
@@ -7776,7 +9079,8 @@ async function issueLeaderboardRewards() {
 }
 
 api('/api/growth-settings').then(r => { if (r && r.settings) _growthSettings = r.settings; }).catch(() => {});
-if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; }).catch(() => {});
+if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; if (r && r.lang) syncLanguageFromServer(r.lang); }).catch(() => {});
+applyI18n();
 renderQuickReplyChips();
 </script>
 </body>

@@ -1,5 +1,6 @@
 """Live USDT/UAH and GRAM/UAH rates for Telegram crypto checkout.
 
+GRAM is the native coin of the TON network (Toncoin renamed to Gram).
 Fetches public tickers with short timeouts, caches them in memory, and never
 raises into checkout. Independent of payment_service.py and Monobank webhooks.
 """
@@ -14,7 +15,6 @@ import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
 
-GRAM_JETTON = "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
 CACHE_TTL_SEC = 90
 STALE_FALLBACK_SEC = 30 * 60
 HTTP_TIMEOUT_SEC = 4.5
@@ -102,7 +102,7 @@ def _entry(rate, source, ts=None):
     }
 
 
-def _cached(key, allow_stale=False):
+def _cached_locked(key, allow_stale=False):
     item = _cache.get(key)
     if not item or not item.get("available"):
         return None
@@ -116,9 +116,19 @@ def _cached(key, allow_stale=False):
     return None
 
 
-def _store(key, entry):
+def _store_locked(key, entry):
     _cache[key] = dict(entry)
     return dict(entry)
+
+
+def _unavailable():
+    return {
+        "rate": None,
+        "source": "",
+        "updated_at": None,
+        "updated_at_iso": "",
+        "available": False,
+    }
 
 
 def _try_sources(fetchers):
@@ -187,53 +197,52 @@ def _fetch_usdt_uah_nbu():
     return None
 
 
-def _fetch_gram_usd_ston():
-    data = _http_json(f"https://api.ston.fi/v1/assets/{GRAM_JETTON}")
-    asset = (data or {}).get("asset") or data or {}
-    rate = _positive_float(asset.get("dex_usd_price") or asset.get("dex_price_usd"))
-    if rate:
-        return _entry(rate, "stonfi")
-    return None
+def _tonapi_price(currency):
+    data = _http_json(f"https://tonapi.io/v2/rates?tokens=ton&currencies={currency}")
+    rates = (data or {}).get("rates") or {}
+    token = rates.get("TON") or rates.get("ton") or {}
+    prices = token.get("prices") or token
+    return _positive_float(prices.get(currency.upper()) or prices.get(currency.lower()))
 
 
 def _fetch_gram_usd_tonapi():
-    data = _http_json(
-        f"https://tonapi.io/v2/rates?tokens={GRAM_JETTON}&currencies=usd"
-    )
-    rates = (data or {}).get("rates") or {}
-    token = rates.get(GRAM_JETTON) or rates.get(GRAM_JETTON.lower()) or {}
-    prices = token.get("prices") or token
-    rate = _positive_float(prices.get("USD") or prices.get("usd"))
+    rate = _tonapi_price("usd")
     if rate:
         return _entry(rate, "tonapi")
     return None
 
 
-def _fetch_gram_usd_dedust():
-    data = _http_json(f"https://api.dedust.io/v2/assets/{GRAM_JETTON}")
-    if isinstance(data, dict):
-        rate = _positive_float(
-            data.get("price")
-            or data.get("usd_price")
-            or ((data.get("asset") or {}).get("price"))
-        )
-        if rate:
-            return _entry(rate, "dedust")
-    return None
-
-
 def _fetch_gram_usd_coingecko():
-    data = _http_json("https://api.coingecko.com/api/v3/simple/price?ids=gram-2&vs_currencies=usd,uah")
-    gram = (data or {}).get("gram-2") or {}
+    data = _http_json(
+        "https://api.coingecko.com/api/v3/simple/price?ids=the-open-network&vs_currencies=usd,uah"
+    )
+    gram = (data or {}).get("the-open-network") or {}
     rate = _positive_float(gram.get("usd"))
     if rate:
         return _entry(rate, "coingecko")
     return None
 
 
+def _fetch_gram_usd_binance():
+    data = _http_json("https://api.binance.com/api/v3/ticker/price?symbol=TONUSDT")
+    rate = _positive_float((data or {}).get("price"))
+    if rate:
+        return _entry(rate, "binance")
+    return None
+
+
+def _fetch_gram_uah_tonapi():
+    rate = _tonapi_price("uah")
+    if rate:
+        return _entry(rate, "tonapi")
+    return None
+
+
 def _fetch_gram_uah_coingecko():
-    data = _http_json("https://api.coingecko.com/api/v3/simple/price?ids=gram-2&vs_currencies=uah,usd")
-    gram = (data or {}).get("gram-2") or {}
+    data = _http_json(
+        "https://api.coingecko.com/api/v3/simple/price?ids=the-open-network&vs_currencies=uah,usd"
+    )
+    gram = (data or {}).get("the-open-network") or {}
     rate = _positive_float(gram.get("uah"))
     if rate:
         return _entry(rate, "coingecko")
@@ -241,58 +250,52 @@ def _fetch_gram_uah_coingecko():
 
 
 def get_usdt_uah(force=False):
-    with _lock:
-        if not force:
-            fresh = _cached("usdt_uah")
+    if not force:
+        with _lock:
+            fresh = _cached_locked("usdt_uah")
             if fresh:
                 return fresh
-        fetched = _try_sources((
-            _fetch_usdt_uah_binance,
-            _fetch_usdt_uah_coingecko,
-            _fetch_usdt_uah_monobank,
-            _fetch_usdt_uah_nbu,
-        ))
+    fetched = _try_sources((
+        _fetch_usdt_uah_binance,
+        _fetch_usdt_uah_coingecko,
+        _fetch_usdt_uah_monobank,
+        _fetch_usdt_uah_nbu,
+    ))
+    with _lock:
         if fetched:
-            return _store("usdt_uah", fetched)
-        stale = _cached("usdt_uah", allow_stale=True)
+            return _store_locked("usdt_uah", fetched)
+        stale = _cached_locked("usdt_uah", allow_stale=True)
         if stale:
             return stale
-        return {
-            "rate": None,
-            "source": "",
-            "updated_at": None,
-            "updated_at_iso": "",
-            "available": False,
-        }
+        return _unavailable()
 
 
 def get_gram_usd(force=False):
-    with _lock:
-        if not force:
-            fresh = _cached("gram_usd")
+    if not force:
+        with _lock:
+            fresh = _cached_locked("gram_usd")
             if fresh:
                 return fresh
-        fetched = _try_sources((
-            _fetch_gram_usd_ston,
-            _fetch_gram_usd_tonapi,
-            _fetch_gram_usd_dedust,
-            _fetch_gram_usd_coingecko,
-        ))
+    fetched = _try_sources((
+        _fetch_gram_usd_tonapi,
+        _fetch_gram_usd_coingecko,
+        _fetch_gram_usd_binance,
+    ))
+    with _lock:
         if fetched:
-            return _store("gram_usd", fetched)
-        stale = _cached("gram_usd", allow_stale=True)
+            return _store_locked("gram_usd", fetched)
+        stale = _cached_locked("gram_usd", allow_stale=True)
         if stale:
             return stale
-        return {
-            "rate": None,
-            "source": "",
-            "updated_at": None,
-            "updated_at_iso": "",
-            "available": False,
-        }
+        return _unavailable()
 
 
 def get_gram_uah(force=False):
+    if not force:
+        with _lock:
+            fresh = _cached_locked("gram_uah")
+            if fresh:
+                return fresh
     gram_usd = get_gram_usd(force=force)
     usdt_uah = get_usdt_uah(force=force)
     if gram_usd.get("available") and usdt_uah.get("available"):
@@ -300,25 +303,18 @@ def get_gram_uah(force=False):
         ts = min(float(gram_usd.get("updated_at") or 0), float(usdt_uah.get("updated_at") or 0)) or _now_ts()
         entry = _entry(rate, f"{gram_usd.get('source')}+{usdt_uah.get('source')}", ts=ts)
         with _lock:
-            return _store("gram_uah", entry)
-    try:
-        direct = _fetch_gram_uah_coingecko()
-        if direct:
-            with _lock:
-                return _store("gram_uah", direct)
-    except Exception as exc:
-        logging.info("direct GRAM/UAH fallback failed: %s", exc)
+            return _store_locked("gram_uah", entry)
+    fetched = _try_sources((
+        _fetch_gram_uah_tonapi,
+        _fetch_gram_uah_coingecko,
+    ))
     with _lock:
-        stale = _cached("gram_uah", allow_stale=True)
+        if fetched:
+            return _store_locked("gram_uah", fetched)
+        stale = _cached_locked("gram_uah", allow_stale=True)
         if stale:
             return stale
-    return {
-        "rate": None,
-        "source": "",
-        "updated_at": None,
-        "updated_at_iso": "",
-        "available": False,
-    }
+        return _unavailable()
 
 
 def get_rates(force=False):
@@ -335,7 +331,6 @@ def get_rates(force=False):
 
 
 def _ceil_to(value, places):
-    # Normalize binary float noise (e.g. 1.6500000000000001) before ceiling.
     cleaned = Decimal(str(round(float(value), 8)))
     quant = Decimal("1") if places <= 0 else Decimal("0.1") ** places
     return cleaned.quantize(quant, rounding=ROUND_CEILING)
@@ -354,14 +349,7 @@ def round_up_usdt(amount):
 def round_up_gram(amount, gram_uah_rate=None):
     value = _positive_float(amount) or 0.0
     if value <= 0:
-        return Decimal("0")
-    rate = _positive_float(gram_uah_rate)
-    # Cheap tokens (1 GRAM < 1 UAH) are paid in whole coins; otherwise 2 decimals.
-    if rate is not None and rate < 1:
-        rounded = _ceil_to(value, 0)
-        if rounded < 1:
-            rounded = Decimal("1")
-        return rounded
+        return Decimal("0.00")
     rounded = _ceil_to(value, 2)
     if rounded < Decimal("0.01"):
         rounded = Decimal("0.01")
@@ -369,14 +357,16 @@ def round_up_gram(amount, gram_uah_rate=None):
 
 
 def format_crypto_amount(amount, currency):
-    currency = str(currency or "").upper()
-    if currency in ("USDT", "USDT_TON"):
-        quantized = round_up_usdt(amount) if not isinstance(amount, Decimal) else amount
-        return f"{quantized:.2f}"
     quantized = amount if isinstance(amount, Decimal) else Decimal(str(amount or 0))
-    if quantized == quantized.to_integral_value():
-        return str(int(quantized))
     return f"{quantized:.2f}"
+
+
+def _quote_amount_ok(quote):
+    try:
+        amount = float(quote.get("amount") or 0)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(amount) and amount > 0
 
 
 def quote_crypto_from_uah(payable_uah, currency, rates=None):
@@ -393,6 +383,8 @@ def quote_crypto_from_uah(payable_uah, currency, rates=None):
             "currency": currency,
             "available": True,
         }
+    if not math.isfinite(payable):
+        return {"ok": False, "available": False, "error": "Невірна сума оплати", "currency": currency}
     if currency in ("USDT", "USDT_TON"):
         info = rates.get("usdt_uah") or {}
         if not info.get("available"):
@@ -400,7 +392,7 @@ def quote_crypto_from_uah(payable_uah, currency, rates=None):
         rate = float(info["rate"])
         raw = payable / rate
         rounded = round_up_usdt(raw)
-        return {
+        quote = {
             "ok": True,
             "available": True,
             "currency": "USDT_TON",
@@ -411,6 +403,9 @@ def quote_crypto_from_uah(payable_uah, currency, rates=None):
             "updated_at_iso": info.get("updated_at_iso") or "",
             "source": info.get("source") or "",
         }
+        if not _quote_amount_ok(quote):
+            return {"ok": False, "available": False, "error": UNAVAILABLE_USDT, "currency": "USDT_TON"}
+        return quote
     if currency in ("GRAM", "GRAM_TON"):
         info = rates.get("gram_uah") or {}
         if not info.get("available"):
@@ -419,7 +414,7 @@ def quote_crypto_from_uah(payable_uah, currency, rates=None):
         raw = payable / rate
         rounded = round_up_gram(raw, rate)
         display = format_crypto_amount(rounded, "GRAM")
-        return {
+        quote = {
             "ok": True,
             "available": True,
             "currency": "GRAM",
@@ -430,13 +425,19 @@ def quote_crypto_from_uah(payable_uah, currency, rates=None):
             "updated_at_iso": info.get("updated_at_iso") or "",
             "source": info.get("source") or "",
         }
+        if not _quote_amount_ok(quote):
+            return {"ok": False, "available": False, "error": UNAVAILABLE_GRAM, "currency": "GRAM"}
+        return quote
     return {"ok": False, "available": False, "error": "Невідома криптовалюта", "currency": currency}
 
 
 def quote_crypto_from_usd(payable_usd, currency, rates=None):
     """Convert a USD amount (Fragment auto-price) into GRAM or USDT."""
     currency = str(currency or "").upper()
-    usd = float(payable_usd or 0)
+    try:
+        usd = float(payable_usd or 0)
+    except (TypeError, ValueError):
+        usd = 0.0
     rates = rates or get_rates()
     if usd <= 0:
         return {
@@ -447,12 +448,14 @@ def quote_crypto_from_usd(payable_usd, currency, rates=None):
             "currency": currency,
             "available": True,
         }
+    if not math.isfinite(usd):
+        return {"ok": False, "available": False, "error": "Невірна сума оплати", "currency": currency}
     usdt_uah = (rates.get("usdt_uah") or {})
     if currency in ("USDT", "USDT_TON"):
         rounded = round_up_usdt(usd)
         rate_uah = float(usdt_uah["rate"]) if usdt_uah.get("available") else None
         display = format_crypto_amount(rounded, "USDT_TON")
-        return {
+        quote = {
             "ok": True,
             "available": True,
             "currency": "USDT_TON",
@@ -464,6 +467,9 @@ def quote_crypto_from_usd(payable_usd, currency, rates=None):
             "updated_at_iso": usdt_uah.get("updated_at_iso") or "",
             "source": "fragment-usd",
         }
+        if not _quote_amount_ok(quote):
+            return {"ok": False, "available": False, "error": UNAVAILABLE_USDT, "currency": "USDT_TON"}
+        return quote
     if currency in ("GRAM", "GRAM_TON"):
         gram_usd = rates.get("gram_usd") or {}
         gram_uah = rates.get("gram_uah") or {}
@@ -472,9 +478,9 @@ def quote_crypto_from_usd(payable_usd, currency, rates=None):
         rate_usd = float(gram_usd["rate"])
         raw = usd / rate_usd
         rate_uah = float(gram_uah["rate"]) if gram_uah.get("available") else None
-        rounded = round_up_gram(raw, rate_uah if rate_uah is not None else (rate_usd * float(usdt_uah.get("rate") or 0) or None))
+        rounded = round_up_gram(raw, rate_uah)
         display = format_crypto_amount(rounded, "GRAM")
-        return {
+        quote = {
             "ok": True,
             "available": True,
             "currency": "GRAM",
@@ -487,4 +493,7 @@ def quote_crypto_from_usd(payable_usd, currency, rates=None):
             "updated_at_iso": gram_usd.get("updated_at_iso") or "",
             "source": gram_usd.get("source") or "fragment-usd",
         }
+        if not _quote_amount_ok(quote):
+            return {"ok": False, "available": False, "error": UNAVAILABLE_GRAM, "currency": "GRAM"}
+        return quote
     return {"ok": False, "available": False, "error": "Невідома криптовалюта", "currency": currency}
