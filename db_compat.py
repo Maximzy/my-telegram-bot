@@ -7,6 +7,7 @@ import os
 import re
 import logging
 import threading
+import time
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 USE_POSTGRES = bool(DATABASE_URL)
@@ -340,34 +341,94 @@ class PgConnectionWrapper:
 
 _PG_POOL = None
 _PG_POOL_LOCK = threading.Lock()
+_PG_POOL_COND = threading.Condition(_PG_POOL_LOCK)
 _PG_POOL_FAILED = False
-PG_POOL_MINCONN = 1
-PG_POOL_MAXCONN = 6
+_PG_POOL_FAILED_AT = 0.0
+_PG_CONN_LAST_USED = {}
+_PG_CONN_LAST_USED_LOCK = threading.Lock()
+
+
+def _env_int(name, default, minimum=1, maximum=None):
+    try:
+        value = int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        value = int(default)
+    value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def _env_float(name, default, minimum=0.0):
+    try:
+        value = float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        value = float(default)
+    return max(minimum, value)
+
+
+# Keep the pool small for Render free-tier memory and Neon connection limits.
+# A modest bump over the previous max of 6 absorbs Mini App request bursts;
+# waiters block briefly instead of stampeding onto the idle shared connection.
+PG_POOL_MINCONN = _env_int("PG_POOL_MINCONN", 1, minimum=1, maximum=8)
+PG_POOL_MAXCONN = _env_int("PG_POOL_MAXCONN", 8, minimum=PG_POOL_MINCONN, maximum=16)
+PG_POOL_BORROW_TIMEOUT_SEC = _env_float("PG_POOL_BORROW_TIMEOUT_SEC", 4.0, minimum=0.1)
+PG_POOL_PING_IDLE_SEC = _env_float("PG_POOL_PING_IDLE_SEC", 20.0, minimum=1.0)
+PG_POOL_INIT_RETRY_SEC = _env_float("PG_POOL_INIT_RETRY_SEC", 30.0, minimum=1.0)
+
+
+def pg_connect_kwargs():
+    """Client-side TCP keepalives so Neon/network drops are detected promptly."""
+    return {
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 3,
+        "connect_timeout": 10,
+    }
+
+
+def connect_postgres():
+    """Open a new PostgreSQL connection using DATABASE_URL."""
+    import psycopg2
+    pg_conn = psycopg2.connect(DATABASE_URL, **pg_connect_kwargs())
+    pg_conn.autocommit = False
+    return pg_conn
 
 
 def get_pg_pool():
     """Return a process-wide ThreadedConnectionPool, or None if pooling is unavailable."""
-    global _PG_POOL, _PG_POOL_FAILED
-    if not USE_POSTGRES or _PG_POOL_FAILED:
+    global _PG_POOL, _PG_POOL_FAILED, _PG_POOL_FAILED_AT
+    if not USE_POSTGRES:
         return None
     if _PG_POOL is not None:
         return _PG_POOL
+    if _PG_POOL_FAILED and (time.monotonic() - _PG_POOL_FAILED_AT) < PG_POOL_INIT_RETRY_SEC:
+        return None
     with _PG_POOL_LOCK:
         if _PG_POOL is not None:
             return _PG_POOL
-        if _PG_POOL_FAILED:
+        if _PG_POOL_FAILED and (time.monotonic() - _PG_POOL_FAILED_AT) < PG_POOL_INIT_RETRY_SEC:
             return None
         try:
             from psycopg2.pool import ThreadedConnectionPool
-            _PG_POOL = ThreadedConnectionPool(PG_POOL_MINCONN, PG_POOL_MAXCONN, DATABASE_URL)
-            logging.info(
-                "db_compat: PostgreSQL pool ready (minconn=%s, maxconn=%s)",
+            _PG_POOL = ThreadedConnectionPool(
                 PG_POOL_MINCONN,
                 PG_POOL_MAXCONN,
+                DATABASE_URL,
+                **pg_connect_kwargs(),
+            )
+            _PG_POOL_FAILED = False
+            logging.info(
+                "db_compat: PostgreSQL pool ready (minconn=%s, maxconn=%s, borrow_timeout=%.1fs)",
+                PG_POOL_MINCONN,
+                PG_POOL_MAXCONN,
+                PG_POOL_BORROW_TIMEOUT_SEC,
             )
             return _PG_POOL
         except Exception as exc:
             _PG_POOL_FAILED = True
+            _PG_POOL_FAILED_AT = time.monotonic()
             logging.warning("db_compat: PostgreSQL pool init failed, using single connection: %s", exc)
             return None
 
@@ -379,36 +440,152 @@ def _pg_connection_broken(pg_conn):
         return True
 
 
-def borrow_pg_connection():
+def _mark_pg_conn_used(pg_conn):
+    if pg_conn is None:
+        return
+    with _PG_CONN_LAST_USED_LOCK:
+        _PG_CONN_LAST_USED[id(pg_conn)] = time.monotonic()
+
+
+def _forget_pg_conn(pg_conn):
+    if pg_conn is None:
+        return
+    with _PG_CONN_LAST_USED_LOCK:
+        _PG_CONN_LAST_USED.pop(id(pg_conn), None)
+
+
+def _pg_conn_needs_ping(pg_conn):
+    with _PG_CONN_LAST_USED_LOCK:
+        last_used = _PG_CONN_LAST_USED.get(id(pg_conn))
+    if last_used is None:
+        return True
+    return (time.monotonic() - last_used) >= PG_POOL_PING_IDLE_SEC
+
+
+def ping_pg_connection(pg_conn):
+    """Return True when a live PostgreSQL connection answers SELECT 1."""
+    if _pg_connection_broken(pg_conn):
+        return False
+    prev_autocommit = None
+    cur = None
+    try:
+        prev_autocommit = bool(getattr(pg_conn, "autocommit", False))
+        pg_conn.autocommit = True
+        cur = pg_conn.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        _mark_pg_conn_used(pg_conn)
+        return True
+    except Exception:
+        return False
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        if prev_autocommit is not None:
+            try:
+                pg_conn.autocommit = prev_autocommit
+            except Exception:
+                pass
+
+
+def _pg_connection_usable(pg_conn, ping=False):
+    if _pg_connection_broken(pg_conn):
+        return False
+    if ping or _pg_conn_needs_ping(pg_conn):
+        return ping_pg_connection(pg_conn)
+    return True
+
+
+def revive_pg_wrapper(wrapper, ping=True):
+    """
+    Reconnect a PgConnectionWrapper in place when its socket is closed or stale.
+    In-place revival keeps schema helpers that hold the original wrapper usable.
+    """
+    if wrapper is None:
+        return None
+    raw = getattr(wrapper, "_conn", wrapper)
+    if _pg_connection_usable(raw, ping=ping):
+        return wrapper
+    try:
+        raw.close()
+    except Exception:
+        pass
+    _forget_pg_conn(raw)
+    new_raw = connect_postgres()
+    if hasattr(wrapper, "_conn"):
+        wrapper._conn = new_raw
+        _mark_pg_conn_used(new_raw)
+        return wrapper
+    return PgConnectionWrapper(new_raw)
+
+
+def _discard_pooled_connection(pool, raw):
+    if raw is None:
+        return
+    _forget_pg_conn(raw)
+    try:
+        pool.putconn(raw, close=True)
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+
+
+def _pool_getconn_wait(pool, timeout):
+    """Borrow from psycopg2's non-blocking pool, waiting briefly when exhausted."""
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        try:
+            return pool.getconn()
+        except Exception as exc:
+            msg = str(exc).lower()
+            exhausted = type(exc).__name__ == "PoolError" or "exhausted" in msg
+            if not exhausted:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            with _PG_POOL_COND:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                _PG_POOL_COND.wait(timeout=min(0.1, remaining))
+
+
+def borrow_pg_connection(timeout=None):
     """
     Borrow a pooled PostgreSQL connection.
     Returns (wrapper, borrowed) where borrowed is True when the caller must return it.
-    Returns (None, False) when pooling is unavailable.
+    Returns (None, False) when pooling is unavailable or the wait timed out.
     """
     pool = get_pg_pool()
     if pool is None:
         return None, False
+    wait_for = PG_POOL_BORROW_TIMEOUT_SEC if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, wait_for)
     raw = None
+    discarded = 0
     try:
-        raw = pool.getconn()
-        if _pg_connection_broken(raw):
-            try:
-                pool.putconn(raw, close=True)
-            except Exception:
-                try:
-                    raw.close()
-                except Exception:
-                    pass
-            raw = pool.getconn()
-        raw.autocommit = False
-        return PgConnectionWrapper(raw), True
+        while True:
+            remaining = deadline - time.monotonic()
+            raw = _pool_getconn_wait(pool, max(0.0, remaining))
+            if _pg_connection_usable(raw, ping=False):
+                raw.autocommit = False
+                _mark_pg_conn_used(raw)
+                return PgConnectionWrapper(raw), True
+            _discard_pooled_connection(pool, raw)
+            raw = None
+            discarded += 1
+            if discarded >= max(2, PG_POOL_MAXCONN):
+                raise RuntimeError("no healthy PostgreSQL connections in pool")
     except Exception as exc:
         logging.warning("db_compat: pool borrow failed: %s", exc)
         if raw is not None:
-            try:
-                pool.putconn(raw, close=True)
-            except Exception:
-                pass
+            _discard_pooled_connection(pool, raw)
         return None, False
 
 
@@ -418,20 +595,30 @@ def return_pg_connection(wrapper, close=False):
         return
     pool = get_pg_pool()
     raw = getattr(wrapper, "_conn", wrapper)
+    discard = bool(close or _pg_connection_broken(raw))
     if pool is None:
-        if close:
+        if discard:
             try:
                 raw.close()
             except Exception:
                 pass
+            _forget_pg_conn(raw)
         return
     try:
-        pool.putconn(raw, close=bool(close or _pg_connection_broken(raw)))
+        if discard:
+            _forget_pg_conn(raw)
+        else:
+            _mark_pg_conn_used(raw)
+        pool.putconn(raw, close=discard)
     except Exception:
         try:
             raw.close()
         except Exception:
             pass
+        _forget_pg_conn(raw)
+    finally:
+        with _PG_POOL_COND:
+            _PG_POOL_COND.notify()
 
 
 def is_pg_disconnect_error(exc):
@@ -459,11 +646,10 @@ def get_connection():
     Returns (connection, db_type) where db_type is 'sqlite' or 'postgres'.
     """
     if USE_POSTGRES:
-        import psycopg2
         logging.info("db_compat: using PostgreSQL backend")
-        pg_conn = psycopg2.connect(DATABASE_URL)
-        pg_conn.autocommit = False
+        pg_conn = connect_postgres()
         wrapper = PgConnectionWrapper(pg_conn)
+        _mark_pg_conn_used(pg_conn)
         return wrapper, 'postgres'
     else:
         import sqlite3
@@ -577,9 +763,9 @@ def get_table_columns(connection, table_name):
     Works with both SQLite (PRAGMA) and PostgreSQL (information_schema).
     Uses '?' placeholders so PgCursorWrapper can adapt them to '%s'.
     """
-    cur = connection.cursor()
-    try:
-        if _connection_uses_postgres(connection):
+    def _read(conn_obj):
+        cur = conn_obj.cursor()
+        if _connection_uses_postgres(conn_obj):
             cur.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
                 (table_name,)
@@ -587,11 +773,19 @@ def get_table_columns(connection, table_name):
             return [r[0] for r in cur.fetchall()]
         cur.execute(f"PRAGMA table_info({table_name})")
         return [r[1] for r in cur.fetchall()]
-    except Exception:
+
+    try:
+        if isinstance(connection, PgConnectionWrapper):
+            revive_pg_wrapper(connection, ping=False)
+        return _read(connection)
+    except Exception as exc:
         try:
             connection.rollback()
         except Exception:
             pass
+        if isinstance(connection, PgConnectionWrapper) and is_pg_disconnect_error(exc):
+            revive_pg_wrapper(connection, ping=False)
+            return _read(connection)
         raise
 
 

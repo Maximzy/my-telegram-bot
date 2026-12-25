@@ -16,6 +16,7 @@ from db_compat import (
     is_pg_disconnect_error,
     sql_amount_int,
     upgrade_telegram_id_columns_to_bigint,
+    revive_pg_wrapper,
 )
 import growth_features
 import shop_plus
@@ -404,47 +405,67 @@ class _DbExecResult:
         self.rowcount = rowcount
 
 
-def _sqlite_db_exec(sql, params=()):
-    with db_lock:
-        cur = conn.cursor()
-        try:
-            cur.execute(sql, params)
-            conn.commit()
-            return cur
-        except Exception:
+def _revive_shared_conn_locked(force=False):
+    """Reconnect the process-wide PostgreSQL handle. Caller must hold db_lock."""
+    if DB_TYPE != "postgres" or conn is None:
+        return
+    revive_pg_wrapper(conn, ping=bool(force))
+
+
+def _run_on_shared_conn(kind, sql, params=()):
+    """
+    Run a statement on the shared connection.
+    Used for SQLite and as a PostgreSQL fallback when the pool is unavailable.
+    Reconnects a closed/stale Neon handle instead of raising InterfaceError.
+    """
+    last_exc = None
+    attempts = 2 if DB_TYPE == "postgres" else 1
+    for attempt in range(attempts):
+        with db_lock:
             try:
-                conn.rollback()
-            except Exception:
-                pass
-            raise
+                if DB_TYPE == "postgres":
+                    _revive_shared_conn_locked(force=(attempt > 0))
+                cur = conn.cursor()
+                cur.execute(sql, params)
+                if kind == "exec":
+                    conn.commit()
+                    return cur
+                if kind == "one":
+                    return cur.fetchone()
+                return cur.fetchall()
+            except Exception as exc:
+                last_exc = exc
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                if not (DB_TYPE == "postgres" and is_pg_disconnect_error(exc) and attempt == 0):
+                    raise
+        # Drop the lock before retrying so a reconnect can proceed cleanly.
+    raise last_exc
+
+
+def _sqlite_db_exec(sql, params=()):
+    result = _run_on_shared_conn("exec", sql, params)
+    return result
 
 
 def _sqlite_db_query(sql, params=()):
-    with db_lock:
-        cur = conn.cursor()
-        try:
-            cur.execute(sql, params)
-            return cur.fetchall()
-        except Exception:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-            raise
+    return _run_on_shared_conn("query", sql, params)
 
 
 def _sqlite_db_query_one(sql, params=()):
-    with db_lock:
-        cur = conn.cursor()
-        try:
-            cur.execute(sql, params)
-            return cur.fetchone()
-        except Exception:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-            raise
+    return _run_on_shared_conn("one", sql, params)
+
+
+def _pg_shared_fallback(kind, sql, params=()):
+    """Last-resort shared connection path after the pool wait timed out."""
+    if kind == "exec":
+        result = _sqlite_db_exec(sql, params)
+        return _DbExecResult(getattr(result, "lastrowid", None), getattr(result, "rowcount", -1))
+    if kind == "one":
+        return _sqlite_db_query_one(sql, params)
+    return _sqlite_db_query(sql, params)
 
 
 def _pg_run(kind, sql, params=()):
@@ -457,11 +478,7 @@ def _pg_run(kind, sql, params=()):
         try:
             wrapper, borrowed = borrow_pg_connection()
             if wrapper is None:
-                if kind == "exec":
-                    return _sqlite_db_exec(sql, params)
-                if kind == "one":
-                    return _sqlite_db_query_one(sql, params)
-                return _sqlite_db_query(sql, params)
+                return _pg_shared_fallback(kind, sql, params)
             raw = getattr(wrapper, "_conn", None)
             if raw is not None:
                 # Reads skip the extra ROLLBACK round-trip; writes keep a transaction.
@@ -1156,9 +1173,20 @@ def _table_column_names(table: str):
     if cached is not None:
         return set(cached)
     try:
+        if DB_TYPE == "postgres":
+            with db_lock:
+                _revive_shared_conn_locked(force=False)
         cols = frozenset(str(c).lower() for c in get_table_columns(conn, table))
     except Exception:
-        return set()
+        if DB_TYPE == "postgres":
+            try:
+                with db_lock:
+                    _revive_shared_conn_locked(force=True)
+                cols = frozenset(str(c).lower() for c in get_table_columns(conn, table))
+            except Exception:
+                return set()
+        else:
+            return set()
     with _TABLE_COLUMN_NAMES_LOCK:
         _TABLE_COLUMN_NAMES_CACHE[key] = cols
     return set(cols)
@@ -2080,25 +2108,32 @@ class PolicyHandler(BaseHTTPRequestHandler):
             try:
                 last_notif_id = 0
                 while True:
-                    payload = {}
-                    snapshot = get_sse_shared_snapshot()
-                    payload["online"] = snapshot.get("online", 0)
-                    payload["mood"] = snapshot.get("mood")
-                    notifs = []
-                    if user_id:
-                        rows2 = db_query(
-                            "SELECT id, type, message FROM notifications WHERE user_id=? AND read=0 AND id>? ORDER BY id ASC LIMIT 5",
-                            (user_id, last_notif_id))
-                        if rows2:
-                            notifs = [{"id": r[0], "type": r[1], "message": r[2]} for r in rows2]
-                            ids2 = tuple(r[0] for r in rows2)
-                            last_notif_id = ids2[-1]
-                            ph2 = ",".join(["?"] * len(ids2))
-                            db_exec(f"UPDATE notifications SET read=1 WHERE user_id=? AND id IN ({ph2})", (user_id, *ids2))
-                    payload["notifications"] = notifs
-                    msg = "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
-                    self.wfile.write(msg.encode("utf-8"))
-                    self.wfile.flush()
+                    try:
+                        payload = {}
+                        snapshot = get_sse_shared_snapshot()
+                        payload["online"] = snapshot.get("online", 0)
+                        payload["mood"] = snapshot.get("mood")
+                        notifs = []
+                        if user_id:
+                            rows2 = db_query(
+                                "SELECT id, type, message FROM notifications WHERE user_id=? AND read=0 AND id>? ORDER BY id ASC LIMIT 5",
+                                (user_id, last_notif_id))
+                            if rows2:
+                                notifs = [{"id": r[0], "type": r[1], "message": r[2]} for r in rows2]
+                                ids2 = tuple(r[0] for r in rows2)
+                                last_notif_id = ids2[-1]
+                                ph2 = ",".join(["?"] * len(ids2))
+                                db_exec(f"UPDATE notifications SET read=1 WHERE user_id=? AND id IN ({ph2})", (user_id, *ids2))
+                        payload["notifications"] = notifs
+                        msg = "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+                        self.wfile.write(msg.encode("utf-8"))
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        raise
+                    except OSError:
+                        raise
+                    except Exception as sse_exc:
+                        logging.warning("sse tick failed: %s", sse_exc)
                     time.sleep(5)
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
