@@ -653,7 +653,18 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
         <div id="payCardSelector" style="margin-bottom:10px"></div>
         <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" id="payCardDisplay" onclick="copyCard()">—</div>
+        <div id="payCardHolder" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyCard()">📋 Скопіювати картку</button>
         <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyCard()">Натисніть щоб скопіювати картку</div>
+        <div id="payReceiptBlock" style="display:none;margin-top:12px">
+          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <input type="file" id="payReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('pay')">
+          <div id="payReceiptPreview" style="display:none;margin-top:8px"></div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <input type="url" id="payReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
+        </div>
       </div>
       <button class="btn" id="payBtn" onclick="submitOrder()">✅ Я оплатив</button>
     </div>
@@ -663,7 +674,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <img src="/nezuko_love.png" style="width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 0 18px rgba(255,100,180,.5));animation:nezuko-pop .5s cubic-bezier(.34,1.56,.64,1) both;margin-bottom:6px">
       <div style="font-size:60px;margin-bottom:10px">🎉</div>
       <div style="font-size:20px;font-weight:800;margin-bottom:8px">Замовлення прийнято!</div>
-      <div style="font-size:13px;color:var(--muted);margin-bottom:6px">Натисніть кнопку нижче, щоб перевірити оплату та отримати UC</div>
+      <div id="donePayHint" style="font-size:13px;color:var(--muted);margin-bottom:6px">Натисніть кнопку нижче, щоб перевірити оплату та отримати UC</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">ID: <span id="doneId" style="font-family:monospace;color:var(--acc)"></span></div>
       <div id="donePayInfo" style="display:none;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px">
         <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Сума до сплати:</div>
@@ -800,7 +811,18 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
         <div id="giftCardSelector" style="margin-bottom:8px"></div>
         <div id="giftCardDisplay" style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyGiftCard()"></div>
+        <div id="giftCardHolder" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyGiftCard()">📋 Скопіювати картку</button>
         <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyGiftCard()">Натисніть щоб скопіювати</div>
+        <div id="giftReceiptBlock" style="display:none;margin-top:12px">
+          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <input type="file" id="giftReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('gift')">
+          <div id="giftReceiptPreview" style="display:none;margin-top:8px"></div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <input type="url" id="giftReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
+        </div>
       </div>
       <button class="btn" onclick="submitGiftOrder(this)">✅ Я оплатив</button>
     </div>
@@ -819,7 +841,18 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
         <div id="tgPayCardSelector" style="margin-bottom:10px"></div>
         <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" id="tgPayCardDisplay" onclick="copyTgCard()">—</div>
+        <div id="tgPayCardHolder" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:6px" onclick="copyTgCard()">📋 Скопіювати картку</button>
         <div style="font-size:11px;color:var(--muted);cursor:pointer" onclick="copyTgCard()">Натисніть щоб скопіювати</div>
+        <div id="tgPayReceiptBlock" style="display:none;margin-top:12px">
+          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Для цієї картки додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <input type="file" id="tgPayReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('tgPay')">
+          <div id="tgPayReceiptPreview" style="display:none;margin-top:8px"></div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <input type="url" id="tgPayReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
+        </div>
       </div>
       <div class="card" style="background:linear-gradient(135deg,#0d1a0d,#111e11);border-color:rgba(74,222,128,.2)">
         <div style="font-size:11px;color:var(--muted);margin-bottom:5px">Наш акаунт (для перевірки):</div>
@@ -1706,12 +1739,21 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <!-- Payment Cards (admin) -->
       <div class="atab" id="atab-acards" style="display:none">
         <div style="font-weight:700;font-size:16px;margin-bottom:12px">💳 Платіжні картки</div>
+        <div class="card" style="padding:12px 14px;margin-bottom:12px">
+          <div style="font-size:12px;font-weight:700;color:var(--acc)">Monobank · автоперевірка</div>
+          <div id="adminMonoCardDisplay" style="font-size:14px;letter-spacing:2px;font-weight:700;margin-top:4px">—</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Основна картка. Для неї квитанція не потрібна.</div>
+        </div>
         <div id="cardsListAdmin" style="margin-bottom:16px"><div class="muted-text">Завантаження...</div></div>
         <div style="background:var(--surface);border-radius:12px;padding:14px;border:1px solid var(--border)">
-          <div style="font-weight:600;margin-bottom:10px">➕ Додати картку</div>
-          <input id="newCardBank" type="text" class="input-field" placeholder="Назва банку (напр. MonoBank)" style="margin-bottom:8px">
-          <input id="newCardNumber" type="text" class="input-field" placeholder="Номер картки (тільки цифри)" style="margin-bottom:10px">
-          <button class="btn-primary" onclick="addCard()" style="width:100%">➕ Додати</button>
+          <div id="cardFormTitle" style="font-weight:600;margin-bottom:10px">➕ Додати картку іншого банку</div>
+          <input id="editCardId" type="hidden" value="">
+          <input id="newCardBank" type="text" class="input-field" placeholder="Назва банку (напр. ПУМБ, А-Банк)" style="margin-bottom:8px">
+          <input id="newCardNumber" type="text" class="input-field" placeholder="Номер картки (тільки цифри)" style="margin-bottom:8px">
+          <input id="newCardHolder" type="text" class="input-field" placeholder="Отримувач / власник (необов'язково)" style="margin-bottom:8px">
+          <input id="newCardNote" type="text" class="input-field" placeholder="Примітка (необов'язково)" style="margin-bottom:10px">
+          <button class="btn-primary" id="cardFormSubmitBtn" onclick="saveCard()" style="width:100%">➕ Додати</button>
+          <button class="btn-ghost btn" id="cardFormCancelBtn" onclick="resetCardForm()" style="width:100%;margin-top:8px;display:none">Скасувати редагування</button>
         </div>
       </div>
 
@@ -2878,48 +2920,79 @@ function goToPaymentDirect() {
 
 let _payCards = [];
 let _selectedCardIdx = 0;
+let _lastOrderNeedsManualReview = false;
+const _receiptFiles = { pay: null, gift: null, tgPay: null };
+const MONO_FALLBACK_CARD = { id: 'monobank', bank_name: 'Monobank', card_number: '4874070020367247', holder_name: '', note: '', is_monobank: true, requires_receipt: false };
 
-function _renderCardSelectorTo(selectorId, displayId) {
+function selectedPayCard() {
+  return _payCards[_selectedCardIdx] || _payCards[0] || MONO_FALLBACK_CARD;
+}
+
+function cardRequiresReceipt(card) {
+  if (!card) return false;
+  if (card.requires_receipt === true) return true;
+  if (card.is_monobank === true || card.requires_receipt === false) return false;
+  const name = String(card.bank_name || '').toLowerCase();
+  return !(name.includes('mono') || name.includes('моно') || name === 'карта' || name === 'monobank');
+}
+
+function holderNoteText(card) {
+  if (!card) return '';
+  return [card.holder_name, card.note].filter(Boolean).join(' · ');
+}
+
+function _renderCardSelectorTo(selectorId, displayId, prefix) {
   const sel = document.getElementById(selectorId);
   const disp = document.getElementById(displayId);
   if (!sel || !disp) return;
-  if (_payCards.length <= 1) {
+  const cards = _payCards.length ? _payCards : [MONO_FALLBACK_CARD];
+  if (cards.length <= 1) {
     sel.innerHTML = '';
-    const c = (_payCards[0] || {card_number: '4874070020367247', bank_name: 'Карта'});
-    const fmt = c.card_number.replace(/(\d{4})/g,'$1 ').trim();
+    const c = cards[0];
+    const fmt = String(c.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
     disp.textContent = fmt;
   } else {
-    sel.innerHTML = _payCards.map((c, i) => {
-      const fmt = c.card_number.replace(/(\d{4})/g,'$1 ').trim();
+    sel.innerHTML = cards.map((c, i) => {
+      const fmt = String(c.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
       const active = i === _selectedCardIdx;
+      const badge = cardRequiresReceipt(c) ? ' · квитанція' : ' · автоперевірка';
       return `<div onclick="selectPayCard(${i})" style="padding:9px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--acc)' : 'var(--border)'};background:${active ? 'rgba(255,200,100,.07)' : 'var(--card2)'};transition:border .15s,background .15s">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(c.bank_name)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(c.bank_name)}${badge}</div>
         <div style="font-size:15px;font-weight:700;color:var(--acc);letter-spacing:2px">${fmt}</div>
       </div>`;
     }).join('');
-    const sel0 = _payCards[_selectedCardIdx] || _payCards[0];
-    disp.textContent = sel0.card_number.replace(/(\d{4})/g,'$1 ').trim();
+    const sel0 = cards[_selectedCardIdx] || cards[0];
+    disp.textContent = String(sel0.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
   }
+  if (prefix) updateCheckoutPayMeta(prefix);
+}
+
+function updateCheckoutPayMeta(prefix) {
+  const card = selectedPayCard();
+  const holderEl = document.getElementById(prefix + 'CardHolder');
+  if (holderEl) holderEl.textContent = holderNoteText(card);
+  const block = document.getElementById(prefix + 'ReceiptBlock');
+  if (block) block.style.display = cardRequiresReceipt(card) ? 'block' : 'none';
 }
 
 function renderPayCardSelector() {
-  _renderCardSelectorTo('payCardSelector', 'payCardDisplay');
-  _renderCardSelectorTo('tgPayCardSelector', 'tgPayCardDisplay');
+  _renderCardSelectorTo('payCardSelector', 'payCardDisplay', 'pay');
+  _renderCardSelectorTo('tgPayCardSelector', 'tgPayCardDisplay', 'tgPay');
+  _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay', 'gift');
 }
 
 function selectPayCard(idx) {
   _selectedCardIdx = idx;
   renderPayCardSelector();
-  _renderCardSelectorTo('giftCardSelector', 'giftCardDisplay');
 }
 
 async function loadPayCards() {
   const token = currentUiNav();
   try {
     const r = await api('/api/payment-cards');
-    _payCards = (r.ok && r.cards && r.cards.length) ? r.cards : [{bank_name:'Карта', card_number:'4874070020367247'}];
+    _payCards = (r.ok && r.cards && r.cards.length) ? r.cards : [MONO_FALLBACK_CARD];
   } catch(e) {
-    _payCards = [{bank_name:'Карта', card_number:'4874070020367247'}];
+    _payCards = [MONO_FALLBACK_CARD];
   }
   if (!isUiNavCurrent(token)) return;
   _selectedCardIdx = 0;
@@ -2927,10 +3000,111 @@ async function loadPayCards() {
 }
 
 function copyCard() {
-  const c = _payCards[_selectedCardIdx] || {card_number:'4874070020367247'};
-  navigator.clipboard?.writeText(c.card_number.replace(/\s/g,''))
+  const c = selectedPayCard();
+  navigator.clipboard?.writeText(String(c.card_number || '').replace(/\s/g,''))
     .then(() => toast('Картку скопійовано!', 'success'))
     .catch(() => {});
+}
+
+function onReceiptFilePicked(prefix) {
+  const input = document.getElementById(prefix + 'ReceiptFile');
+  const preview = document.getElementById(prefix + 'ReceiptPreview');
+  const file = input && input.files && input.files[0] ? input.files[0] : null;
+  _receiptFiles[prefix] = file;
+  if (!preview) return;
+  if (!file) { preview.style.display = 'none'; preview.innerHTML = ''; return; }
+  if (!String(file.type || '').startsWith('image/')) {
+    toast('Можна додати лише зображення квитанції', 'error');
+    input.value = '';
+    _receiptFiles[prefix] = null;
+    preview.style.display = 'none';
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    toast('Скріншот завеликий. Максимум 2 МБ', 'error');
+    input.value = '';
+    _receiptFiles[prefix] = null;
+    preview.style.display = 'none';
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  preview.style.display = 'block';
+  preview.innerHTML = `<img src="${url}" alt="Квитанція" style="max-width:100%;max-height:160px;border-radius:10px;border:1px solid var(--border)">`;
+}
+
+function receiptUrlValue(prefix) {
+  return (document.getElementById(prefix + 'ReceiptUrl')?.value || '').trim();
+}
+
+function isValidReceiptUrl(url) {
+  return /^https?:\/\/\S+/i.test(url || '');
+}
+
+async function uploadReceiptFile(file) {
+  const fd = new FormData();
+  fd.append('receipt_image', file, file.name || 'receipt.jpg');
+  const initData = telegramInitData();
+  if (initData) fd.append('init_data', initData);
+  const headers = {};
+  if (initData) headers['X-Telegram-Init-Data'] = initData;
+  try {
+    const r = await fetch(BASE + '/api/upload-receipt', { method: 'POST', headers, body: fd });
+    const text = await r.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!data || typeof data !== 'object') return { ok: false, error: `Помилка сервера (${r.status})` };
+    return data;
+  } catch (e) {
+    return { ok: false, error: 'Не вдалося завантажити скріншот. Спробуйте ще раз.' };
+  }
+}
+
+async function collectReceiptProof(prefix) {
+  const card = selectedPayCard();
+  if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
+  const file = _receiptFiles[prefix] || (document.getElementById(prefix + 'ReceiptFile')?.files || [])[0] || null;
+  const url = receiptUrlValue(prefix);
+  if (url && !isValidReceiptUrl(url)) {
+    return { ok: false, error: 'Посилання на квитанцію має починатися з http:// або https://' };
+  }
+  if (!file && !url) {
+    return { ok: false, error: 'Додайте скріншот квитанції або посилання на чек' };
+  }
+  const payload = {};
+  if (url) payload.receipt_url = url;
+  if (file) {
+    const up = await uploadReceiptFile(file);
+    if (!up.ok || !up.receipt_id) return { ok: false, error: up.error || 'Не вдалося завантажити скріншот' };
+    payload.receipt_id = up.receipt_id;
+  }
+  return { ok: true, payload };
+}
+
+function paymentPayloadFields() {
+  const card = selectedPayCard();
+  return {
+    payment_bank: card.bank_name || '',
+    payment_card_id: card.id != null ? String(card.id) : 'monobank',
+  };
+}
+
+function applyDonePayUi(needsManual) {
+  _lastOrderNeedsManualReview = !!needsManual;
+  const verifyBtn = document.getElementById('verifyPayBtn');
+  const resultDiv = document.getElementById('verifyResult');
+  if (resultDiv) { resultDiv.style.display = 'none'; resultDiv.innerHTML = ''; }
+  const hint = document.getElementById('donePayHint');
+  if (needsManual) {
+    if (verifyBtn) verifyBtn.style.display = 'none';
+    if (hint) hint.textContent = 'Адмін перевірить квитанцію і підтвердить замовлення';
+  } else {
+    if (verifyBtn) {
+      verifyBtn.style.display = '';
+      verifyBtn.disabled = false;
+      verifyBtn.textContent = '⏳ Перевірити оплату';
+    }
+    if (hint) hint.textContent = 'Натисніть кнопку нижче, щоб перевірити оплату та отримати UC';
+  }
 }
 
 async function submitOrder() {
@@ -2960,11 +3134,15 @@ async function submitOrder() {
     toast('Ціна VIP ще завантажується', 'error');
     return;
   }
-  const _selCard = _payCards[_selectedCardIdx] || null;
-  const _bankName = _selCard ? _selCard.bank_name : '';
+  const proof = await collectReceiptProof('pay');
+  if (!proof.ok) {
+    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    toast(proof.error, 'error');
+    return;
+  }
   const payload = { user_id: uid, username: uname, pack: submitPack,
     player_id: gid, player_nick: gnick, amount: submitAmount, flash_order: isFlash,
-    payment_bank: _bankName };
+    ...paymentPayloadFields(), ...proof.payload };
   if (giftOn) {
     payload.is_gift = true;
     payload.recipient_player_id = giftPid;
@@ -3000,6 +3178,7 @@ async function submitOrder() {
     }
     document.getElementById('shopPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
+    applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
     showWithAnim(document.getElementById('shopDone'));
     sakura();
     launchConfetti();
@@ -3007,6 +3186,10 @@ async function submitOrder() {
 }
 
 async function verifyPaymentFromMiniApp() {
+  if (_lastOrderNeedsManualReview) {
+    toast('Для цієї картки оплату перевіряє адмін за квитанцією', 'info');
+    return;
+  }
   const token = currentUiNav();
   const btn = document.getElementById('verifyPayBtn');
   const resultDiv = document.getElementById('verifyResult');
@@ -3058,7 +3241,8 @@ function resetShop() {
   const dpInfo = document.getElementById('donePayInfo');
   if (dpInfo) dpInfo.style.display = 'none';
   const vBtn = document.getElementById('verifyPayBtn');
-  if (vBtn) { vBtn.disabled = false; vBtn.textContent = '⏳ Перевірити оплату'; }
+  if (vBtn) { vBtn.style.display = ''; vBtn.disabled = false; vBtn.textContent = '⏳ Перевірити оплату'; }
+  applyDonePayUi(false);
   const vRes = document.getElementById('verifyResult');
   if (vRes) vRes.style.display = 'none';
   showWithAnim(document.getElementById('shopCats'));
@@ -3249,11 +3433,7 @@ function backToGifts() {
   showWithAnim(document.getElementById('shopGifts'));
 }
 function copyGiftCard() {
-  const c = _payCards[_selectedCardIdx] || {card_number:'4874070020367247'};
-  const num = c.card_number.replace(/\s/g,'');
-  navigator.clipboard.writeText(num)
-    .then(() => toast('Картку скопійовано!', 'success'))
-    .catch(() => {});
+  copyCard();
 }
 async function submitGiftOrder(btn) {
   const token = currentUiNav();
@@ -3262,10 +3442,15 @@ async function submitGiftOrder(btn) {
   if (!btn) btn = document.querySelector('#shopGiftPay .btn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
   try {
-    const _gc = _payCards[_selectedCardIdx] || null;
-    const _gBank = _gc ? _gc.bank_name : '';
+    const proof = await collectReceiptProof('gift');
+    if (!proof.ok) {
+      toast(proof.error, 'error');
+      btn.disabled = false; btn.textContent = '✅ Я оплатив';
+      return;
+    }
     const r = await api('/api/submit-tg-order', 'POST', {
-      user_id: uid, username: uname, pack: curGiftName, tg_tag: tag, amount: giftLivePrice(curGiftName) || 0, category: 'gift', payment_bank: _gBank
+      user_id: uid, username: uname, pack: curGiftName, tg_tag: tag, amount: giftLivePrice(curGiftName) || 0, category: 'gift',
+      ...paymentPayloadFields(), ...proof.payload
     });
     if (r.ok) {
       if (!canApplyShopNav(token, 'shopGiftPay')) {
@@ -3274,6 +3459,7 @@ async function submitGiftOrder(btn) {
       }
       document.getElementById('shopGiftPay').style.display = 'none';
       document.getElementById('doneId').textContent = r.order_id || '';
+      applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
       showWithAnim(document.getElementById('shopDone'));
       sakura(); launchConfetti();
     } else { toast(r.error || 'Помилка', 'error'); btn.disabled = false; btn.textContent = '✅ Я оплатив'; }
@@ -3287,10 +3473,7 @@ function backToTgStep1() {
 }
 
 function copyTgCard() {
-  const c = _payCards[_selectedCardIdx] || {card_number:'4874070020367247'};
-  navigator.clipboard?.writeText(c.card_number.replace(/\s/g,''))
-    .then(() => toast('Картку скопійовано!', 'success'))
-    .catch(() => {});
+  copyCard();
 }
 
 async function submitTgOrder() {
@@ -3302,12 +3485,16 @@ async function submitTgOrder() {
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
-  const _tgSelCard = _payCards[_selectedCardIdx] || null;
-  const _tgBankName = _tgSelCard ? _tgSelCard.bank_name : '';
+  const proof = await collectReceiptProof('tgPay');
+  if (!proof.ok) {
+    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    toast(proof.error, 'error');
+    return;
+  }
   const r = await api('/api/submit-tg-order', 'POST', {
     user_id: uid, username: uname,
     pack: packName, tg_tag: tgTag, amount,
-    payment_bank: _tgBankName
+    ...paymentPayloadFields(), ...proof.payload
   });
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
   if (r.ok) {
@@ -3317,6 +3504,7 @@ async function submitTgOrder() {
     }
     document.getElementById('shopTgPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
+    applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
     showWithAnim(document.getElementById('shopDone'));
     sakura(); launchConfetti();
   } else toast(r.error || 'Помилка', 'error');
@@ -4420,6 +4608,7 @@ async function loadAOrders() {
       <div class="order-meta">
         ${esc(o.user)} · ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''}<br>
         ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : ''}
+        ${o.receipt_url ? `<br>📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}
       </div>
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
@@ -4851,7 +5040,7 @@ async function doFind() {
       <div class="order-header"><span class="order-id">#${esc(o.id)}</span><span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span></div>
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">${esc(o.user)} · Chat ID: ${esc(String(o.chat_id))}</div>
-      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}</div>
+      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
         <button class="btn btn-sm btn-danger" onclick="aAction('${esc(o.id)}','no')">❌ Відхилити</button>
@@ -5834,36 +6023,94 @@ async function loadACards() {
   el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
   const r = await api(`/api/admin/cards`);
   if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
-  if (!r.cards.length) {
-    el.innerHTML = '<div class="empty" style="color:var(--muted)">Картки не додані. Буде використовуватись системна картка.</div>';
+  const mono = r.monobank || {};
+  const monoEl = document.getElementById('adminMonoCardDisplay');
+  if (monoEl) monoEl.textContent = String(mono.card_number || '').replace(/(\d{4})/g,'$1 ').trim() || '—';
+  const extra = (r.cards || []).filter(c => !c.is_monobank);
+  if (!extra.length) {
+    el.innerHTML = '<div class="empty" style="color:var(--muted)">Додаткових карток немає. Клієнти бачитимуть Monobank.</div>';
     return;
   }
-  el.innerHTML = r.cards.map(c => {
-    const fmt = c.card_number.replace(/(\d{4})/g,'$1 ').trim();
+  el.innerHTML = extra.map(c => {
+    const fmt = String(c.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
+    const extraLine = [c.holder_name, c.note].filter(Boolean).map(esc).join(' · ');
     return `<div class="card" style="padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">
       <div>
         <div style="font-size:12px;font-weight:700;color:${c.is_active ? 'var(--acc)' : 'var(--muted)'}">${esc(c.bank_name)} ${c.is_active ? '🟢' : '🔴'}</div>
         <div style="font-size:14px;letter-spacing:2px;font-weight:700">${fmt}</div>
-        <div style="font-size:10px;color:var(--muted)">${c.added_at}</div>
+        ${extraLine ? `<div style="font-size:11px;color:var(--muted);margin-top:3px">${extraLine}</div>` : ''}
+        <div style="font-size:10px;color:var(--muted)">${esc(c.added_at || '')}</div>
       </div>
       <div style="display:flex;gap:6px;flex-direction:column">
+        <button class="btn-ghost btn btn-sm" onclick="startEditCard(${c.id})">✏️</button>
         <button class="btn-ghost btn btn-sm" onclick="toggleCard(${c.id})">${c.is_active ? 'Вимк.' : 'Увімк.'}</button>
         <button class="btn-ghost btn btn-sm" style="color:#e55;border-color:#e55" onclick="deleteCard(${c.id})">🗑</button>
       </div>
     </div>`;
   }).join('');
+  window._adminCardsCache = r.cards || [];
+}
+
+function resetCardForm() {
+  const idEl = document.getElementById('editCardId');
+  if (idEl) idEl.value = '';
+  ['newCardBank','newCardNumber','newCardHolder','newCardNote'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const title = document.getElementById('cardFormTitle');
+  const submit = document.getElementById('cardFormSubmitBtn');
+  const cancel = document.getElementById('cardFormCancelBtn');
+  if (title) title.textContent = '➕ Додати картку іншого банку';
+  if (submit) submit.textContent = '➕ Додати';
+  if (cancel) cancel.style.display = 'none';
+}
+
+function startEditCard(id) {
+  const card = (window._adminCardsCache || []).find(c => Number(c.id) === Number(id));
+  if (!card) { toast('Картку не знайдено', 'error'); return; }
+  document.getElementById('editCardId').value = String(card.id);
+  document.getElementById('newCardBank').value = card.bank_name || '';
+  document.getElementById('newCardNumber').value = card.card_number || '';
+  document.getElementById('newCardHolder').value = card.holder_name || '';
+  document.getElementById('newCardNote').value = card.note || '';
+  document.getElementById('cardFormTitle').textContent = '✏️ Редагувати картку';
+  document.getElementById('cardFormSubmitBtn').textContent = '💾 Зберегти';
+  document.getElementById('cardFormCancelBtn').style.display = 'block';
+}
+
+async function saveCard() {
+  const editId = (document.getElementById('editCardId')?.value || '').trim();
+  if (editId) return updateCard(editId);
+  return addCard();
 }
 
 async function addCard() {
   const bank_name = (document.getElementById('newCardBank').value || '').trim();
   const card_number = (document.getElementById('newCardNumber').value || '').trim().replace(/\s/g,'');
+  const holder_name = (document.getElementById('newCardHolder')?.value || '').trim();
+  const note = (document.getElementById('newCardNote')?.value || '').trim();
   if (!bank_name) { toast('Введіть назву банку', 'error'); return; }
   if (!card_number || card_number.length < 13) { toast('Невірний номер картки', 'error'); return; }
-  const r = await api('/api/admin/add-card', 'POST', { bank_name, card_number });
+  const r = await api('/api/admin/add-card', 'POST', { bank_name, card_number, holder_name, note });
   if (r.ok) {
     toast(r.message, 'success');
-    document.getElementById('newCardBank').value = '';
-    document.getElementById('newCardNumber').value = '';
+    resetCardForm();
+    loadACards();
+  } else toast(r.error || 'Помилка', 'error');
+}
+
+async function updateCard(id) {
+  const bank_name = (document.getElementById('newCardBank').value || '').trim();
+  const card_number = (document.getElementById('newCardNumber').value || '').trim().replace(/\s/g,'');
+  const holder_name = (document.getElementById('newCardHolder')?.value || '').trim();
+  const note = (document.getElementById('newCardNote')?.value || '').trim();
+  if (!bank_name) { toast('Введіть назву банку', 'error'); return; }
+  if (!card_number || card_number.length < 13) { toast('Невірний номер картки', 'error'); return; }
+  const r = await api('/api/admin/update-card', 'POST', { card_id: Number(id), bank_name, card_number, holder_name, note });
+  if (r.ok) {
+    toast(r.message, 'success');
+    resetCardForm();
     loadACards();
   } else toast(r.error || 'Помилка', 'error');
 }
