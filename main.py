@@ -22,6 +22,8 @@ from db_compat import (
 )
 import growth_features
 import shop_plus
+import crypto_rates
+import fragment_prices
 import i18n
 from auth_security import (
     INIT_DATA_HEADER,
@@ -93,6 +95,11 @@ _PRICE_SETTING_KEYS = {
     "tg_stars_min",
     "tg_stars_max",
     "paid_wheel_price",
+    "fragment_auto_price_enabled",
+    "fragment_markup_pct",
+    "prem_3m_price",
+    "prem_6m_price",
+    "prem_12m_price",
 }
 STARS_MIN_DEFAULT = 50
 STARS_MAX_DEFAULT = 100000
@@ -395,28 +402,6 @@ def sellable_cart_count(user_id) -> int:
     return sum(1 for row in rows if is_sellable_cart_pack(row[0]))
 
 
-def resolve_tg_order_price(pack: str):
-    """Authoritative Telegram Stars / Premium price from live settings."""
-    pack = str(pack or "").strip()
-    if not pack:
-        return {"ok": False, "error": "Відсутні дані"}
-    if is_discontinued_tg_gift(pack):
-        return {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR}
-    for prem in get_premium_packs():
-        if pack == prem["label"] or pack == prem["id"]:
-            return {"ok": True, "amount": int(prem["price"]), "kind": "premium", "pack": prem["label"]}
-    match = _STARS_PACK_RE.search(pack)
-    if match:
-        stars = int(match.group(1))
-        lo, hi = get_stars_min(), get_stars_max()
-        if stars < lo or stars > hi:
-            return {"ok": False, "error": f"Кількість зірок має бути від {lo} до {hi}"}
-        amount = int(math.ceil(stars * get_stars_rate()))
-        if amount < 1:
-            return {"ok": False, "error": "Невірна сума"}
-        return {"ok": True, "amount": amount, "kind": "stars", "pack": pack, "stars": stars}
-    return {"ok": False, "error": "Невідомий пакет"}
-
 def get_premium_packs() -> list:
     result = []
     for p in PREMIUM_PACKS_BASE:
@@ -424,6 +409,101 @@ def get_premium_packs() -> list:
         price = int(v) if v and v.isdigit() else p["price"]
         result.append({**p, "price": price})
     return result
+
+
+def fragment_auto_price_enabled() -> bool:
+    return str(get_setting("fragment_auto_price_enabled", "0") or "0").strip() in ("1", "true", "yes", "on")
+
+
+def fragment_markup_pct() -> float:
+    raw = get_setting("fragment_markup_pct", "0")
+    try:
+        value = float(str(raw).replace(",", "."))
+    except (TypeError, ValueError):
+        value = 0.0
+    if value < 0:
+        return 0.0
+    if value > 500:
+        return 500.0
+    return value
+
+
+def _fragment_markup_multiplier() -> float:
+    return 1.0 + (fragment_markup_pct() / 100.0)
+
+
+def get_effective_stars_rate() -> float:
+    manual = get_stars_rate()
+    if not fragment_auto_price_enabled():
+        return manual
+    try:
+        snap = fragment_prices.fetch_fragment_prices()
+        usd_per_star = ((snap.get("stars") or {}).get("usd_per_star")) if snap.get("fragment_available") else None
+        usdt = crypto_rates.get_usdt_uah()
+        if usd_per_star and usdt.get("available"):
+            rate = float(usd_per_star) * float(usdt["rate"]) * _fragment_markup_multiplier()
+            if rate > 0:
+                return round(rate, 4)
+    except Exception as exc:
+        logging.info("fragment stars auto-price fallback: %s", exc)
+    return manual
+
+
+def get_effective_premium_packs() -> list:
+    manual = get_premium_packs()
+    if not fragment_auto_price_enabled():
+        return manual
+    try:
+        snap = fragment_prices.fetch_fragment_prices()
+        usdt = crypto_rates.get_usdt_uah()
+        if not snap.get("fragment_available") or not usdt.get("available"):
+            return manual
+        premium = snap.get("premium") or {}
+        month_by_id = {"prem_3m": "3", "prem_6m": "6", "prem_12m": "12"}
+        result = []
+        for pack in manual:
+            months = month_by_id.get(pack["id"])
+            frag = premium.get(months) if months else None
+            usd = float((frag or {}).get("usd") or 0)
+            if usd > 0:
+                price = int(math.ceil(usd * float(usdt["rate"]) * _fragment_markup_multiplier()))
+                result.append({**pack, "price": max(1, price), "fragment_usd": usd})
+            else:
+                result.append(pack)
+        return result
+    except Exception as exc:
+        logging.info("fragment premium auto-price fallback: %s", exc)
+        return manual
+
+
+def resolve_tg_order_price(pack: str):
+    """Authoritative Telegram Stars / Premium price from live settings."""
+    pack = str(pack or "").strip()
+    if not pack:
+        return {"ok": False, "error": "Відсутні дані"}
+    if is_discontinued_tg_gift(pack):
+        return {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR}
+    for prem in get_effective_premium_packs():
+        if pack == prem["label"] or pack == prem["id"]:
+            months = {"prem_3m": 3, "prem_6m": 6, "prem_12m": 12}.get(prem["id"], 0)
+            return {
+                "ok": True,
+                "amount": int(prem["price"]),
+                "kind": "premium",
+                "pack": prem["label"],
+                "premium_months": months,
+            }
+    match = _STARS_PACK_RE.search(pack)
+    if match:
+        stars = int(match.group(1))
+        lo, hi = get_stars_min(), get_stars_max()
+        if stars < lo or stars > hi:
+            return {"ok": False, "error": f"Кількість зірок має бути від {lo} до {hi}"}
+        amount = int(math.ceil(stars * get_effective_stars_rate()))
+        if amount < 1:
+            return {"ok": False, "error": "Невірна сума"}
+        return {"ok": True, "amount": amount, "kind": "stars", "pack": pack, "stars": stars}
+    return {"ok": False, "error": "Невідомий пакет"}
 
 logging.basicConfig(level=logging.INFO)
 
@@ -699,6 +779,16 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "receipt_id", "TEXT")
     _migration_add_column(connection, "orders", "referral_paid_uah", "REAL DEFAULT 0")
     _migration_add_column(connection, "orders", "original_amount", "REAL DEFAULT 0")
+    _migration_execute(connection, "CREATE TABLE IF NOT EXISTS crypto_wallets (code TEXT PRIMARY KEY, address TEXT, memo TEXT, enabled INTEGER DEFAULT 0, updated_at TEXT)")
+    _migration_execute(connection, "INSERT OR IGNORE INTO crypto_wallets (code, address, memo, enabled, updated_at) VALUES ('GRAM','','',0,'')", optional=True)
+    _migration_execute(connection, "INSERT OR IGNORE INTO crypto_wallets (code, address, memo, enabled, updated_at) VALUES ('USDT_TON','','',0,'')", optional=True)
+    _migration_add_column(connection, "orders", "payment_method", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_currency", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_amount", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_rate_uah", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_wallet_address", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_tx_hash", "TEXT")
+    _migration_add_column(connection, "orders", "crypto_memo", "TEXT")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS order_receipts (id TEXT PRIMARY KEY, user_id {id_type}, mime TEXT, image_b64 TEXT, created_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_balances (user_id {id_type} PRIMARY KEY, balance_uah REAL DEFAULT 0, total_earned_uah REAL DEFAULT 0, total_withdrawn_uah REAL DEFAULT 0, updated_at TEXT)")
@@ -745,6 +835,13 @@ def _ensure_reviews_id_column():
         logging.warning(f"Could not add reviews.id: {exc}")
 
 _ensure_reviews_id_column()
+try:
+    fragment_prices.set_persist_hooks(
+        loader=lambda: get_setting("fragment_prices_cache", ""),
+        saver=lambda raw: set_setting("fragment_prices_cache", raw),
+    )
+except Exception as _frag_hook_exc:
+    logging.warning("fragment persist hooks failed: %s", _frag_hook_exc)
 
 logging.info(f"База даних: {DB_PATH}")
 
@@ -1738,6 +1835,13 @@ def _referral_covered_payment():
         "image_mime": None,
         "holder_name": "",
         "note": "",
+        "payment_method": "referral",
+        "crypto_currency": "",
+        "crypto_amount": "",
+        "crypto_rate_uah": "",
+        "crypto_wallet_address": "",
+        "crypto_tx_hash": "",
+        "crypto_memo": "",
     }
 
 
@@ -1831,7 +1935,367 @@ def _resolve_order_payment(data, user_id):
         "image_mime": image_mime,
         "holder_name": selected.get("holder_name") or "",
         "note": selected.get("note") or "",
+        "payment_method": "card",
+        "crypto_currency": "",
+        "crypto_amount": "",
+        "crypto_rate_uah": "",
+        "crypto_wallet_address": "",
+        "crypto_tx_hash": "",
+        "crypto_memo": "",
     }, None
+
+
+CRYPTO_WALLET_CODES = ("GRAM", "USDT_TON")
+_CRYPTO_ADDR_RE = re.compile(r"^[A-Za-z0-9_\-:+/=]{20,128}$")
+_CRYPTO_METHOD_MAP = {
+    "crypto_gram": "GRAM",
+    "gram": "GRAM",
+    "crypto_usdt_ton": "USDT_TON",
+    "usdt_ton": "USDT_TON",
+    "usdt": "USDT_TON",
+}
+
+
+def _ensure_crypto_wallet_rows():
+    now = created_at_now()
+    for code in CRYPTO_WALLET_CODES:
+        try:
+            db_exec(
+                "INSERT OR IGNORE INTO crypto_wallets (code, address, memo, enabled, updated_at) VALUES (?,?,?,?,?)",
+                (code, "", "", 0, now),
+            )
+        except Exception as exc:
+            logging.warning("crypto wallet seed failed for %s: %s", code, exc)
+
+
+def _crypto_wallet_rows():
+    _ensure_crypto_wallet_rows()
+    try:
+        return db_query("SELECT code, address, memo, enabled, updated_at FROM crypto_wallets ORDER BY code")
+    except Exception:
+        return []
+
+
+def _ton_crc16(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def _validate_crypto_address(address):
+    raw = str(address or "").strip()
+    if not raw:
+        return "", None
+    if raw.upper().startswith("T") and not raw.upper().startswith(("EQ", "UQ")):
+        return "", "Потрібна адреса гаманця TON, а не TRON/TRC20"
+    raw_match = re.fullmatch(r"(-?[01]):([0-9a-fA-F]{64})", raw)
+    if raw_match:
+        return f"{raw_match.group(1)}:{raw_match.group(2).lower()}", None
+    if len(raw) != 48 or raw[:2] not in ("EQ", "UQ", "kQ", "0Q"):
+        return "", "Адреса має бути TON-гаманцем: 48 символів EQ/UQ або формат 0:hex"
+    padded = raw.replace("-", "+").replace("_", "/")
+    try:
+        decoded = base64.b64decode(padded + "==", validate=False)
+    except Exception:
+        return "", "Невірна адреса TON-гаманця"
+    if len(decoded) != 36:
+        return "", "Невірна адреса TON-гаманця"
+    payload, checksum = decoded[:34], decoded[34:]
+    expected = _ton_crc16(payload)
+    got = (checksum[0] << 8) | checksum[1]
+    if got != expected:
+        return "", "Невірна контрольна сума адреси TON"
+    return raw, None
+
+
+def _wallet_public_dict(row, rates=None, include_disabled=False):
+    code = str(row[0] or "").strip().upper()
+    address = str(row[1] or "").strip()
+    memo = str(row[2] or "").strip()
+    enabled = bool(row[3])
+    if not include_disabled and (not enabled or not address):
+        return None
+    rates = rates or {}
+    if code == "GRAM":
+        rate_info = rates.get("gram_uah") or {}
+        label = "GRAM (TON)"
+        method = "crypto_gram"
+        unavailable = crypto_rates.UNAVAILABLE_GRAM
+    else:
+        rate_info = rates.get("usdt_uah") or {}
+        label = "USDT (TON)"
+        method = "crypto_usdt_ton"
+        unavailable = crypto_rates.UNAVAILABLE_USDT
+    available = bool(enabled and address and rate_info.get("available"))
+    return {
+        "code": code,
+        "label": label,
+        "payment_method": method,
+        "address": address,
+        "memo": memo,
+        "enabled": enabled,
+        "network": "TON",
+        "available": available,
+        "rate_uah": rate_info.get("rate") if rate_info.get("available") else None,
+        "rate_updated_at": rate_info.get("updated_at_iso") or "",
+        "unavailable_message": "" if available else unavailable,
+        "updated_at": (row[4] or "")[:19] if len(row) > 4 else "",
+    }
+
+
+def _admin_crypto_wallets_payload():
+    rates = crypto_rates.get_rates()
+    wallets = []
+    for row in _crypto_wallet_rows():
+        item = _wallet_public_dict(row, rates=rates, include_disabled=True)
+        if item:
+            wallets.append(item)
+    return wallets
+
+
+def _public_crypto_wallets(rates=None):
+    rates = rates or crypto_rates.get_rates()
+    wallets = []
+    for row in _crypto_wallet_rows():
+        item = _wallet_public_dict(row, rates=rates, include_disabled=False)
+        if item:
+            wallets.append(item)
+    return wallets
+
+
+def _tg_payment_options_payload():
+    rates = crypto_rates.get_rates()
+    wallets = _public_crypto_wallets(rates)
+    crypto_available = any(w.get("available") for w in wallets)
+    fragment = fragment_prices.public_fragment_payload()
+    return {
+        "ok": True,
+        "cards": _public_checkout_cards(),
+        "crypto_wallets": wallets,
+        "crypto_available": crypto_available,
+        "rates": {
+            "usdt_uah": (rates.get("usdt_uah") or {}).get("rate"),
+            "gram_uah": (rates.get("gram_uah") or {}).get("rate"),
+            "gram_usd": (rates.get("gram_usd") or {}).get("rate"),
+            "usdt_available": bool(rates.get("usdt_available")),
+            "gram_available": bool(rates.get("gram_available")),
+            "updated_at": (rates.get("usdt_uah") or {}).get("updated_at_iso")
+            or (rates.get("gram_uah") or {}).get("updated_at_iso")
+            or "",
+        },
+        "fragment": fragment,
+        "fragment_auto_price_enabled": fragment_auto_price_enabled(),
+        "fragment_markup_pct": fragment_markup_pct(),
+        "unavailable_message": "" if crypto_available or not wallets else crypto_rates.UNAVAILABLE_BOTH,
+    }
+
+
+def _crypto_method_code(data):
+    raw = str((data or {}).get("payment_method") or "").strip().lower()
+    if raw in _CRYPTO_METHOD_MAP:
+        return _CRYPTO_METHOD_MAP[raw]
+    currency = str((data or {}).get("crypto_currency") or "").strip().upper()
+    if currency in CRYPTO_WALLET_CODES:
+        return currency
+    return ""
+
+
+def _format_crypto_admin_line(currency, amount, rate_uah, uah_amount):
+    currency = str(currency or "").upper()
+    label = "GRAM (TON)" if currency == "GRAM" else "USDT (TON)"
+    unit = "GRAM" if currency == "GRAM" else "USDT"
+    try:
+        rate_txt = f"{float(rate_uah):.2f}"
+    except (TypeError, ValueError):
+        rate_txt = str(rate_uah or "?")
+    try:
+        uah_txt = f"{float(uah_amount):.2f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        uah_txt = str(uah_amount or "?")
+    return f"💎 {label}: {amount} {unit} (курс {rate_txt} грн, екв. {uah_txt} грн)"
+
+
+def _quote_tg_crypto(resolved, payable_uah, original_uah, currency):
+    rates = crypto_rates.get_rates()
+    payable = float(payable_uah or 0)
+    original = float(original_uah or payable or 0)
+    if payable <= 0:
+        return {
+            "ok": True,
+            "amount": "0",
+            "amount_display": "0",
+            "rate_uah": None,
+            "currency": currency,
+        }
+    use_fragment = fragment_auto_price_enabled()
+    if use_fragment:
+        snap = fragment_prices.fetch_fragment_prices()
+        usd = fragment_prices.fragment_usd_for_tg_order(
+            resolved.get("kind"),
+            stars=resolved.get("stars") or 0,
+            premium_months=resolved.get("premium_months") or 0,
+            snapshot=snap,
+        )
+        if usd:
+            marked = round(float(usd) * _fragment_markup_multiplier(), 8)
+            if original > 0:
+                marked = round(marked * max(0.0, payable / original), 8)
+            if not math.isfinite(marked) or marked <= 0:
+                return {"ok": False, "available": False, "error": "Невірна сума криптооплати", "currency": currency}
+            quote = crypto_rates.quote_crypto_from_usd(marked, currency, rates=rates)
+            if quote.get("ok"):
+                try:
+                    amount = float(quote.get("amount") or 0)
+                except (TypeError, ValueError):
+                    amount = 0.0
+                if not math.isfinite(amount) or amount <= 0:
+                    return {"ok": False, "available": False, "error": "Невірна сума криптооплати", "currency": currency}
+                if quote.get("rate_uah") is None and currency == "USDT_TON":
+                    usdt = rates.get("usdt_uah") or {}
+                    if usdt.get("available"):
+                        quote["rate_uah"] = float(usdt["rate"])
+                return quote
+    quote = crypto_rates.quote_crypto_from_uah(payable, currency, rates=rates)
+    if quote.get("ok"):
+        try:
+            amount = float(quote.get("amount") or 0)
+        except (TypeError, ValueError):
+            amount = 0.0
+        if payable > 0 and (not math.isfinite(amount) or amount <= 0):
+            return {"ok": False, "available": False, "error": "Невірна сума криптооплати", "currency": currency}
+    return quote
+
+
+def _resolve_tg_crypto_payment(data, user_id, resolved, payable_uah, original_uah):
+    currency = _crypto_method_code(data)
+    if not currency:
+        return None, "Оберіть спосіб криптооплати"
+    wallet_row = None
+    for row in _crypto_wallet_rows():
+        if str(row[0] or "").upper() == currency:
+            wallet_row = row
+            break
+    if not wallet_row:
+        return None, "Криптогаманець не налаштовано"
+    address = str(wallet_row[1] or "").strip()
+    enabled = bool(wallet_row[3])
+    memo = str(wallet_row[2] or "").strip()
+    if not enabled or not address:
+        return None, "Цей криптогаманець вимкнено"
+    quote = _quote_tg_crypto(resolved, payable_uah, original_uah, currency)
+    if not quote.get("ok"):
+        return None, quote.get("error") or crypto_rates.UNAVAILABLE_BOTH
+
+    receipt_url, url_err = _validate_receipt_url(data.get("receipt_url"))
+    if url_err:
+        return None, url_err
+    image_bytes = None
+    image_mime = None
+    receipt_id = str(data.get("receipt_id") or "").strip()
+    if receipt_id:
+        image_bytes, image_mime, rec_err = _load_receipt_for_user(receipt_id, user_id)
+        if rec_err:
+            return None, rec_err
+    elif data.get("receipt_image"):
+        image_bytes, image_mime, rec_err = _decode_receipt_image_payload(
+            data.get("receipt_image"),
+            data.get("receipt_mime") or "",
+        )
+        if rec_err:
+            return None, rec_err
+        if image_bytes:
+            receipt_id = _store_receipt(user_id, image_bytes, image_mime)
+    tx_hash = _sanitize(str(data.get("crypto_tx_hash") or data.get("tx_hash") or ""), 128).strip()
+    if tx_hash and not re.fullmatch(r"[A-Za-z0-9_\-:+/=]{6,128}", tx_hash):
+        return None, "Невірний хеш транзакції"
+    if not receipt_url and not image_bytes:
+        return None, "Додайте скріншот квитанції або посилання на чек"
+    label = _format_crypto_admin_line(currency, quote.get("amount_display"), quote.get("rate_uah"), payable_uah)
+    method = "crypto_gram" if currency == "GRAM" else "crypto_usdt_ton"
+    return {
+        "payment_bank": label,
+        "payment_card_id": method,
+        "payment_card_label": label,
+        "receipt_url": receipt_url,
+        "receipt_id": receipt_id,
+        "requires_receipt": True,
+        "is_monobank": False,
+        "image_bytes": image_bytes,
+        "image_mime": image_mime,
+        "holder_name": "",
+        "note": memo,
+        "payment_method": method,
+        "crypto_currency": currency,
+        "crypto_amount": quote.get("amount_display") or "",
+        "crypto_rate_uah": "" if quote.get("rate_uah") is None else f"{float(quote['rate_uah']):.6f}".rstrip("0").rstrip("."),
+        "crypto_wallet_address": address,
+        "crypto_tx_hash": tx_hash,
+        "crypto_memo": memo,
+        "crypto_quote": quote,
+    }, None
+
+
+def _persist_order_crypto_fields(order_id, pay_info):
+    try:
+        db_exec(
+            "UPDATE orders SET payment_method=?, crypto_currency=?, crypto_amount=?, crypto_rate_uah=?, crypto_wallet_address=?, crypto_tx_hash=?, crypto_memo=? WHERE id=?",
+            (
+                pay_info.get("payment_method") or "card",
+                pay_info.get("crypto_currency") or None,
+                pay_info.get("crypto_amount") or None,
+                pay_info.get("crypto_rate_uah") or None,
+                pay_info.get("crypto_wallet_address") or None,
+                pay_info.get("crypto_tx_hash") or None,
+                pay_info.get("crypto_memo") or None,
+                order_id,
+            ),
+        )
+    except Exception as exc:
+        logging.warning("failed to persist crypto order fields: %s", exc)
+
+
+def _attach_crypto_payment_to_orders(orders):
+    if not orders:
+        return orders
+    ids = [str(o.get("id") or "") for o in orders if o.get("id")]
+    if not ids:
+        return orders
+    placeholders = ",".join("?" for _ in ids)
+    try:
+        rows = db_query(
+            f"SELECT id, payment_method, crypto_currency, crypto_amount, crypto_rate_uah, crypto_wallet_address, crypto_tx_hash, crypto_memo FROM orders WHERE id IN ({placeholders})",
+            tuple(ids),
+        )
+    except Exception:
+        return orders
+    by_id = {str(r[0]): r for r in rows or []}
+    for order in orders:
+        row = by_id.get(str(order.get("id") or ""))
+        if not row:
+            continue
+        order["payment_method"] = row[1] or ""
+        order["crypto_currency"] = row[2] or ""
+        order["crypto_amount"] = row[3] or ""
+        order["crypto_rate_uah"] = row[4] or ""
+        order["crypto_wallet_address"] = row[5] or ""
+        order["crypto_tx_hash"] = row[6] or ""
+        order["crypto_memo"] = row[7] or ""
+        if order["crypto_currency"] and order["crypto_amount"]:
+            order["crypto_label"] = _format_crypto_admin_line(
+                order["crypto_currency"],
+                order["crypto_amount"],
+                order["crypto_rate_uah"],
+                order.get("amount"),
+            )
+        else:
+            order["crypto_label"] = ""
+    return orders
 
 
 def _parse_multipart_body(body, content_type):
@@ -2485,6 +2949,33 @@ class PolicyHandler(BaseHTTPRequestHandler):
         if path == "/api/payment-cards":
             _json_response(self, {"ok": True, "cards": _public_checkout_cards()}); return
 
+        if path == "/api/admin/crypto-wallets":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {
+                "ok": True,
+                "wallets": _admin_crypto_wallets_payload(),
+                "fragment": fragment_prices.public_fragment_payload(),
+                "fragment_auto_price_enabled": fragment_auto_price_enabled(),
+                "fragment_markup_pct": fragment_markup_pct(),
+            }); return
+
+        if path == "/api/admin/fragment-prices":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            force = str(params.get("refresh") or "").strip() in ("1", "true", "yes")
+            snap = fragment_prices.fetch_fragment_prices(force=force)
+            payload = fragment_prices.public_fragment_payload(snap)
+            payload["fragment_auto_price_enabled"] = fragment_auto_price_enabled()
+            payload["fragment_markup_pct"] = fragment_markup_pct()
+            payload["stars_rate_effective"] = get_effective_stars_rate()
+            payload["premium_packs_effective"] = get_effective_premium_packs()
+            _json_response(self, payload); return
+
         if path == "/api/orders":
             user_id, _auth_err = _require_webapp_user(self, params=params)
             if _auth_err:
@@ -2749,13 +3240,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {
                 "ok": True,
                 "shop_tag": SHOP_TAG,
-                "stars_rate": get_stars_rate(),
+                "stars_rate": get_effective_stars_rate(),
                 "stars_min": get_stars_min(),
                 "stars_max": get_stars_max(),
                 "payment_card": PAYMENT_CARD,
                 "payment_cards": _cards_list,
-                "premium_packs": get_premium_packs()
+                "premium_packs": get_effective_premium_packs(),
+                "fragment_auto_price_enabled": fragment_auto_price_enabled(),
             }); return
+
+        if path == "/api/tg/payment_options":
+            _json_response(self, _tg_payment_options_payload()); return
 
         if path == "/api/reviews":
             id_col = _reviews_id_column()
@@ -2792,6 +3287,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                        "payment_card_label": r[9] or "", "receipt_url": r[10] or "", "receipt_id": r[11] or ""} for r in rows]
             orders = shop_plus.decorate_admin_orders(orders)
             orders = growth_features.attach_referral_payment_to_orders(orders)
+            orders = _attach_crypto_payment_to_orders(orders)
             _json_response(self, {"ok": True, "orders": orders}); return
 
         if path == "/api/admin/search-orders":
@@ -2839,6 +3335,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     break
             result = shop_plus.decorate_admin_orders(result)
             result = growth_features.attach_referral_payment_to_orders(result)
+            result = _attach_crypto_payment_to_orders(result)
             _json_response(self, {"ok": True, "orders": result, "total": len(result)}); return
 
         if path == "/api/admin/stats":
@@ -2949,6 +3446,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                        "payment_bank": (r[9] if len(r) > 9 else "") or "", "receipt_url": (r[10] if len(r) > 10 else "") or "",
                        "receipt_id": (r[11] if len(r) > 11 else "") or ""} for r in rows]
             orders = growth_features.attach_referral_payment_to_orders(orders)
+            orders = _attach_crypto_payment_to_orders(orders)
             result = orders[0] if len(orders) == 1 else orders
             _json_response(self, {"ok": True, "order": result, "orders": orders, "count": len(orders)}); return
 
@@ -3516,6 +4014,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Відсутні дані"}, 400); return
             if len(tg_tag) < 3:
                 _json_response(self, {"ok": False, "error": "Введіть правильний Telegram тег"}, 400); return
+            payment_method_raw = str(data.get("payment_method") or "").strip().lower()
+            if payment_method_raw and payment_method_raw not in ("card", "crypto_gram", "crypto_usdt_ton", "gram", "usdt_ton", "usdt"):
+                _json_response(self, {"ok": False, "error": "Невідомий спосіб оплати"}, 400); return
             resolved = resolve_tg_order_price(pack)
             if not resolved.get("ok"):
                 _json_response(self, {"ok": False, "error": resolved.get("error") or "Невідомий пакет"}, 400); return
@@ -3529,6 +4030,11 @@ class PolicyHandler(BaseHTTPRequestHandler):
             amount = referral_pay["payable_uah"]
             if referral_pay.get("fully_covered"):
                 pay_info = _referral_covered_payment()
+            elif _crypto_method_code(data):
+                pay_info, pay_err = _resolve_tg_crypto_payment(data, user_id, resolved, amount, original_amount)
+                if pay_err:
+                    growth_features.refund_referral_for_order(order_id)
+                    _json_response(self, {"ok": False, "error": pay_err}, 400); return
             else:
                 pay_info, pay_err = _resolve_order_payment(data, user_id)
                 if pay_err:
@@ -3540,18 +4046,31 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
                 )
+                _persist_order_crypto_fields(order_id, pay_info)
             except Exception:
                 growth_features.refund_referral_for_order(order_id)
                 raise
             try:
                 user_label_str = f"@{username}" if username else str(user_id)
-                bank_line_tg = f"\n🏦 Банк: {tg_payment_bank}" if tg_payment_bank else ""
+                crypto_paid = str(pay_info.get("payment_method") or "").startswith("crypto_")
+                if crypto_paid:
+                    bank_line_tg = f"\n{pay_info.get('payment_card_label') or tg_payment_bank}"
+                    if pay_info.get("crypto_wallet_address"):
+                        bank_line_tg += f"\n📬 Гаманець: {pay_info.get('crypto_wallet_address')}"
+                    if pay_info.get("crypto_memo"):
+                        bank_line_tg += f"\n📝 Memo: {pay_info.get('crypto_memo')}"
+                    if pay_info.get("crypto_tx_hash"):
+                        bank_line_tg += f"\n🔗 TX: {pay_info.get('crypto_tx_hash')}"
+                    bank_line_tg += "\n🌐 Мережа: TON"
+                else:
+                    bank_line_tg = f"\n🏦 Банк: {tg_payment_bank}" if tg_payment_bank else ""
                 receipt_line_tg = f"\n📎 Квитанція: {pay_info.get('receipt_url')}" if pay_info.get("receipt_url") else ""
                 referral_line_tg = ""
                 if float(referral_pay.get("applied_uah") or 0) > 0:
+                    pay_word = "криптою" if crypto_paid else "карткою"
                     referral_line_tg = (
                         f"\n👥 Реферальний баланс: −{float(referral_pay.get('applied_uah') or 0):.2f} грн"
-                        f"\n💵 До сплати карткою: {amount} грн (було {original_amount} грн)"
+                        f"\n💵 До сплати {pay_word}: {amount} грн (було {original_amount} грн)"
                     )
                     if float(amount or 0) <= 0:
                         referral_line_tg += "\n✅ Повністю оплачено реферальним балансом"
@@ -4531,6 +5050,87 @@ class PolicyHandler(BaseHTTPRequestHandler):
             card_id = int(data.get("card_id", 0))
             db_exec("UPDATE payment_cards SET is_active=CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=?", (card_id,))
             _json_response(self, {"ok": True}); return
+
+        if path == "/api/admin/save-crypto-wallet":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            code = str(data.get("code") or "").strip().upper()
+            if code not in CRYPTO_WALLET_CODES:
+                _json_response(self, {"ok": False, "error": "Невідомий криптогаманець"}, 400); return
+            address, addr_err = _validate_crypto_address(data.get("address"))
+            if addr_err:
+                _json_response(self, {"ok": False, "error": addr_err}, 400); return
+            memo = _sanitize(str(data.get("memo") or ""), 120).strip()
+            enabled_raw = data.get("enabled")
+            if enabled_raw is None:
+                enabled = 1 if address else 0
+            else:
+                enabled = 1 if str(enabled_raw).strip().lower() in ("1", "true", "yes", "on") or enabled_raw is True else 0
+            if enabled and not address:
+                _json_response(self, {"ok": False, "error": "Спочатку вставте адресу гаманця"}, 400); return
+            _ensure_crypto_wallet_rows()
+            db_exec(
+                "UPDATE crypto_wallets SET address=?, memo=?, enabled=?, updated_at=? WHERE code=?",
+                (address, memo or None, enabled, created_at_now(), code),
+            )
+            _json_response(self, {"ok": True, "message": f"Гаманець {code} збережено", "wallets": _admin_crypto_wallets_payload()}); return
+
+        if path == "/api/admin/toggle-crypto-wallet":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            code = str(data.get("code") or "").strip().upper()
+            if code not in CRYPTO_WALLET_CODES:
+                _json_response(self, {"ok": False, "error": "Невідомий криптогаманець"}, 400); return
+            _ensure_crypto_wallet_rows()
+            row = db_query_one("SELECT address, enabled FROM crypto_wallets WHERE code=?", (code,))
+            if not row:
+                _json_response(self, {"ok": False, "error": "Гаманець не знайдено"}, 404); return
+            new_enabled = 0 if int(row[1] or 0) else 1
+            if new_enabled and not str(row[0] or "").strip():
+                _json_response(self, {"ok": False, "error": "Спочатку вставте адресу гаманця"}, 400); return
+            db_exec(
+                "UPDATE crypto_wallets SET enabled=?, updated_at=? WHERE code=?",
+                (new_enabled, created_at_now(), code),
+            )
+            _json_response(self, {"ok": True, "enabled": bool(new_enabled), "wallets": _admin_crypto_wallets_payload()}); return
+
+        if path == "/api/admin/save-fragment-pricing":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            enabled_raw = data.get("enabled")
+            enabled = "1" if (enabled_raw is True or str(enabled_raw).strip().lower() in ("1", "true", "yes", "on")) else "0"
+            try:
+                markup = float(str(data.get("markup_pct", fragment_markup_pct())).replace(",", "."))
+            except (TypeError, ValueError):
+                _json_response(self, {"ok": False, "error": "Невірна націнка"}, 400); return
+            if not math.isfinite(markup) or markup < 0 or markup > 500:
+                _json_response(self, {"ok": False, "error": "Націнка має бути від 0 до 500%"}, 400); return
+            set_setting("fragment_auto_price_enabled", enabled)
+            set_setting("fragment_markup_pct", str(markup))
+            invalidate_prices_cache()
+            _json_response(self, {
+                "ok": True,
+                "message": "Налаштування Fragment збережено",
+                "fragment_auto_price_enabled": fragment_auto_price_enabled(),
+                "fragment_markup_pct": fragment_markup_pct(),
+            }); return
+
+        if path == "/api/admin/refresh-fragment-prices":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            snap = fragment_prices.fetch_fragment_prices(force=True)
+            payload = fragment_prices.public_fragment_payload(snap)
+            payload["fragment_auto_price_enabled"] = fragment_auto_price_enabled()
+            payload["fragment_markup_pct"] = fragment_markup_pct()
+            _json_response(self, payload); return
 
         if path == "/api/admin/toggle-points-item":
             pwd = _admin_token_from_request(self)
