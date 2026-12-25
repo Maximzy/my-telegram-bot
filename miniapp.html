@@ -2380,6 +2380,8 @@ document.querySelectorAll('.nav-item').forEach(el => {
       vipCheckoutActive = false;
       setVipPayExtrasVisible(true);
     }
+    if (tab === 'shop') ensureShopScreenVisible();
+    window.scrollTo(0, 0);
     if (tab === 'admin') { if (adminPass) { showAdminPanel(); restoreAdminCategory(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
     setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.pack-item,.category-card,.ach-card,.calc-chip'), 350);
   });
@@ -3067,6 +3069,19 @@ function backToId() {
 
 let vipCheckoutActive = false;
 
+const SHOP_SCREEN_IDS = ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay','shopGifts','shopGiftPay'];
+
+function ensureShopScreenVisible() {
+  const anyVisible = SHOP_SCREEN_IDS.some(id => {
+    const el = document.getElementById(id);
+    return el && el.style.display !== 'none';
+  });
+  if (!anyVisible) {
+    const shopCats = document.getElementById('shopCats');
+    if (shopCats) shopCats.style.display = '';
+  }
+}
+
 function activateMiniTab(tab) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active', 'tab-from-right', 'tab-from-left'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -3076,6 +3091,8 @@ function activateMiniTab(tab) {
   if (nav) nav.classList.add('active');
   const idx = _TAB_ORDER.indexOf(tab);
   if (idx >= 0) _curTabIdx = idx;
+  if (tab === 'shop') ensureShopScreenVisible();
+  window.scrollTo(0, 0);
 }
 
 function setVipPayExtrasVisible(visible) {
@@ -3090,6 +3107,7 @@ function backFromPay() {
   if (vipCheckoutActive) {
     vipCheckoutActive = false;
     setVipPayExtrasVisible(true);
+    resetShop();
     activateMiniTab('profile');
     switchProfilePane('vip');
     if (typeof loadProfile === 'function') loadProfile();
