@@ -496,8 +496,6 @@ class ShopPlusTests(unittest.TestCase):
             "function backToId(",
             "function backMixToId(",
             "function backTgToCats(",
-            "function backGiftsToCats(",
-            "function backToGifts(",
             "function backToTgStep1(",
             "function closeTicketChat(",
             "function closeAdminTicketChat(",

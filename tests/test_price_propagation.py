@@ -201,8 +201,8 @@ class PricePropagationTests(unittest.TestCase):
         status, prices = _http_json(f"{self.base}/api/prices")
         self.assertEqual(prices["prices"][PACK], 55)
 
-    def test_manual_override_works_for_prime_rise_and_gifts(self):
-        for pack, price in ((PRIME, 51), ("⭐️ Набір Підйом 1 (170 UC + 900 AG) - 39 грн", 44), (GIFT, 65)):
+    def test_manual_override_works_for_prime_and_rise(self):
+        for pack, price in ((PRIME, 51), ("⭐️ Набір Підйом 1 (170 UC + 900 AG) - 39 грн", 44)):
             status, payload = self._admin(
                 "/api/admin/update-price",
                 method="POST",
@@ -213,28 +213,26 @@ class PricePropagationTests(unittest.TestCase):
             status, prices = _http_json(f"{self.base}/api/prices")
             self.assertEqual(prices["prices"][pack], price)
         status, admin_prices = self._admin("/api/admin/prices")
-        self.assertIn(GIFT, admin_prices["prices"])
-        self.assertEqual(admin_prices["prices"][GIFT]["current"], 65)
-
-    def test_gift_prices_are_live_and_tg_order_ignores_client_amount(self):
-        status, payload = self._admin(
+        self.assertNotIn(GIFT, admin_prices["prices"])
+        status, rejected = self._admin(
             "/api/admin/update-price",
             method="POST",
-            body={"pack_name": GIFT, "price": 72},
+            body={"pack_name": GIFT, "price": 65},
         )
-        self.assertEqual(status, 200, payload)
+        self.assertFalse(rejected.get("ok"), rejected)
+
+    def test_old_telegram_gifts_are_not_orderable(self):
         status, prices = _http_json(f"{self.base}/api/prices")
-        self.assertEqual(prices["prices"][GIFT], 72)
+        self.assertEqual(status, 200, prices)
+        self.assertNotIn(GIFT, prices.get("prices") or {})
         status, order = self._user(
             "/api/submit-tg-order",
             BUYER,
             method="POST",
             body={"user_id": BUYER, "username": "priceuser", "pack": GIFT, "tg_tag": "@buyer", "amount": 1},
         )
-        self.assertEqual(status, 200, order)
-        self.assertEqual(order.get("amount"), 72)
-        row = self.main.db_query_one("SELECT amount FROM orders WHERE id=?", (order["order_id"],))
-        self.assertEqual(str(row[0]), "72")
+        self.assertEqual(status, 400, order)
+        self.assertFalse(order.get("ok"), order)
 
     def test_tg_order_recalculates_stars_and_premium_and_rejects_invalid(self):
         self.main.set_setting("stars_rate", "0.8")
@@ -444,9 +442,9 @@ class PricePropagationTests(unittest.TestCase):
         self.assertIsNone(self.growth.auto_price_for_pack(GIFT))
         self.assertNotIn(GIFT, self.growth.auto_prices_map())
         self.assertEqual(self.main.get_pack_price(GIFT), gift_base)
-        self.assertEqual(self.main.compute_base_pack_prices()[GIFT], gift_base)
+        self.assertNotIn(GIFT, self.main.compute_base_pack_prices())
         status, prices = _http_json(f"{self.base}/api/prices")
-        self.assertEqual(prices["prices"][GIFT], gift_base)
+        self.assertNotIn(GIFT, prices.get("prices") or {})
         for pack, price in expected.items():
             self.assertEqual(prices["prices"][pack], price)
         status, auto_cfg = self._admin("/api/admin/auto-pricing")
@@ -461,20 +459,20 @@ class PricePropagationTests(unittest.TestCase):
             method="POST",
             body={"pack_name": GIFT, "price": 77},
         )
-        self.assertEqual(status, 200, payload)
-        self.assertEqual(self.main.get_pack_price(GIFT), 77)
+        self.assertFalse(payload.get("ok"), payload)
         self.growth.seed_default_usd_costs()
         gift_cost = self.main.db_query_one("SELECT usd_cost FROM pack_usd_costs WHERE pack_name=?", (GIFT,))
         self.assertIsNone(gift_cost)
 
-    def test_miniapp_reads_live_gift_and_wheel_prices(self):
+    def test_miniapp_reads_live_wheel_prices_without_old_gifts(self):
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn("Автоціни PUBG (UC, Prime, Підйом) за курсом USD/UAH", html)
         self.assertNotIn("₴50", html)
         self.assertNotIn("amount: 50", html)
         self.assertNotIn("50 грн / шт", html)
-        self.assertIn("data-gift-pack", html)
-        self.assertIn("giftLivePrice", html)
+        self.assertNotIn("data-gift-pack", html)
+        self.assertNotIn("giftLivePrice", html)
+        self.assertNotIn("Старі подарки Telegram", html)
         self.assertIn("paid_wheel_price", html)
         self.assertIn("refreshShopPrices(true)", html)
         self.assertIn("Ручна ціна", html)
@@ -483,7 +481,7 @@ class PricePropagationTests(unittest.TestCase):
         self.assertIn("stripPackPrice(item.pack)", html)
         self.assertIn("PRICES_FRESH_MS", html)
         self.assertIn("gPaidWheelPrice", html)
-        self.assertIn("Telegram Gifts", html)
+        self.assertNotIn("Telegram Gifts", html)
         self.assertIn("Застосувати % до всіх паків", html)
         self.assertIn("applyDefaultMarkupToAllPacks", html)
         self.assertIn("renderAutoPricing(r)", html)

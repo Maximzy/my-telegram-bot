@@ -293,7 +293,9 @@ process.stdout.write('ok');
 
     def test_03_clan_discount_does_not_apply_to_single_packs(self):
         packs = list(self.main.ALL_PACKS.items())
-        self.assertEqual(len(packs), 39)
+        self.assertEqual(len(packs), 31)
+        for gift_name in self.main.GIFT_PACKS:
+            self.assertNotIn(gift_name, self.main.ALL_PACKS)
         for pack, price in packs:
             quote = self.plus.clan_discount_quote(1, int(price))
             self.assertFalse(quote["reached"], pack)

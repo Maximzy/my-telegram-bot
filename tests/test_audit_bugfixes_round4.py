@@ -394,7 +394,7 @@ class AuditBugfixRound4Tests(unittest.TestCase):
             body={
                 "user_id": USER_ID,
                 "username": "audit4",
-                "pack": "🎄 Ялинка Новорічна",
+                "pack": "⭐ 100 Зірок Telegram",
                 "tg_tag": "@audit4user",
                 "payment_card_id": str(card["id"]),
                 "receipt_id": uploaded["receipt_id"],
@@ -477,8 +477,9 @@ class AuditBugfixRound4Tests(unittest.TestCase):
         self.assertIn("ReceiptUrl", clear_fn)
         self.assertIn("ReceiptPreview", clear_fn)
         self.assertIn("clearReceiptInputs('pay')", _extract_js_function(html, "submitOrder"))
-        self.assertIn("clearReceiptInputs('gift')", _extract_js_function(html, "submitGiftOrder"))
         self.assertIn("clearReceiptInputs('tgPay')", _extract_js_function(html, "submitTgOrder"))
+        self.assertNotIn("submitGiftOrder", html)
+        self.assertNotIn("shopGifts", html)
         self.assertIn("clearAllReceiptInputs()", _extract_js_function(html, "resetShop"))
 
     def test_05_store_receipt_prunes_rows_older_than_72_hours(self):
