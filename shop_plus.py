@@ -230,6 +230,18 @@ def ensure_schema():
             issued_at TEXT,
             PRIMARY KEY (user_id, month_key)
         )""",
+        f"""CREATE TABLE IF NOT EXISTS vip_renewal_reminders (
+            user_id {id_type},
+            expires_at TEXT,
+            sent_at TEXT,
+            PRIMARY KEY (user_id, expires_at)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS premium_renewal_reminders (
+            order_id TEXT PRIMARY KEY,
+            user_id {id_type},
+            months INTEGER,
+            sent_at TEXT
+        )""",
     ]
     for sql in statements:
         try:
@@ -489,6 +501,334 @@ def shop_bot_link():
     return f"https://t.me/{bot_username()}"
 
 
+PACK_STARTAPP_SLUGS = {
+    "30 UC - 19 грн": "pack_uc_30",
+    "60 UC - 40 грн": "pack_uc_60",
+    "120 UC - 78 грн": "pack_uc_120",
+    "180 UC - 111 грн": "pack_uc_180",
+    "325 UC - 195 грн": "pack_uc_325",
+    "660 UC - 389 грн": "pack_uc_660",
+    "1800 UC - 960 грн": "pack_uc_1800",
+    "3800 UC - 1909 грн": "pack_uc_3800",
+    "8100 UC - 3840 грн": "pack_uc_8100",
+    "16200 UC - 7599 грн": "pack_uc_16200",
+    "24300 UC - 11399 грн": "pack_uc_24300",
+    "32400 UC - 15399 грн": "pack_uc_32400",
+    "40500 UC - 18999 грн": "pack_uc_40500",
+    "81000 UC - 37900 грн": "pack_uc_81000",
+    "👑 Prime 1 Місяць - 45 грн": "pack_prime_1",
+    "👑 Prime 3 Місяця - 130 грн": "pack_prime_3",
+    "👑 Prime 6 Місяців - 250 грн": "pack_prime_6",
+    "👑 Prime 12 Місяців - 500 грн": "pack_prime_12",
+    "👑 Prime Plus 1 Місяць - 410 грн": "pack_primeplus_1",
+    "👑 Prime Plus 3 Місяці - 1200 грн": "pack_primeplus_3",
+    "👑 Prime Plus 6 Місяців - 2400 грн": "pack_primeplus_6",
+    "👑 Prime Plus 12 Місяців - 4730 грн": "pack_primeplus_12",
+    "⭐️ Набір Підйом 1 (170 UC + 900 AG) - 39 грн": "pack_rise_1",
+    "⭐️ Набір Підйом 2 (180 UC + 9 міні матеріалів) - 119 грн": "pack_rise_2",
+    "⭐️ Набір Підйом 3 (300 UC + 79 міні емблем) - 199 грн": "pack_rise_3",
+    "👑 Royal Pass (RP) - 220 грн": "pack_rp",
+    "👑 Royal Pass Plus (RP+) - 420 грн": "pack_rpplus",
+    "🎁 Бонус Пасс (Bonus Pass) - 99 грн": "pack_bonuspass",
+    "VIP Сквад (30 днів) - 99 грн": "pack_vip_1",
+    "VIP Завойовник (30 днів) - 199 грн": "pack_vip_2",
+    "VIP Імператор (30 днів) - 349 грн": "pack_vip_3",
+    "Telegram Premium 3 міс": "pack_prem_3m",
+    "Telegram Premium 6 міс": "pack_prem_6m",
+    "Telegram Premium 12 міс": "pack_prem_12m",
+}
+STARTAPP_SLUG_TO_PACK = {slug: pack for pack, slug in PACK_STARTAPP_SLUGS.items()}
+STARTAPP_CATEGORIES = {
+    "pack_uc": {"kind": "category", "cat": "uc"},
+    "pack_prime": {"kind": "category", "cat": "prime"},
+    "pack_primeplus": {"kind": "category", "cat": "primeplus"},
+    "pack_rise": {"kind": "category", "cat": "rise"},
+    "pack_rp": {"kind": "pack", "pack": "👑 Royal Pass (RP) - 220 грн", "cat": "rp"},
+    "pack_rpplus": {"kind": "pack", "pack": "👑 Royal Pass Plus (RP+) - 420 грн", "cat": "rpplus"},
+    "pack_bonuspass": {"kind": "pack", "pack": "🎁 Бонус Пасс (Bonus Pass) - 99 грн", "cat": "bonuspass"},
+    "pack_vip": {"kind": "category", "cat": "vip"},
+    "pack_stars": {"kind": "tg", "tg_cat": "stars"},
+    "pack_premium": {"kind": "tg", "tg_cat": "premium"},
+    "pack_prem_3m": {"kind": "tg_pack", "tg_cat": "premium", "pack_id": "prem_3m", "pack": "Telegram Premium 3 міс"},
+    "pack_prem_6m": {"kind": "tg_pack", "tg_cat": "premium", "pack_id": "prem_6m", "pack": "Telegram Premium 6 міс"},
+    "pack_prem_12m": {"kind": "tg_pack", "tg_cat": "premium", "pack_id": "prem_12m", "pack": "Telegram Premium 12 міс"},
+}
+STARTAPP_SERVICES = {
+    "svc_wheel": {"kind": "service", "svc": "wheel"},
+    "svc_checkin": {"kind": "profile", "pane": "profile", "anchor": "checkin"},
+    "svc_bonus": {"kind": "service", "svc": "bonus"},
+    "svc_promo": {"kind": "service", "svc": "bonus"},
+    "svc_referral": {"kind": "service", "svc": "referral"},
+    "svc_points": {"kind": "service", "svc": "points"},
+    "svc_top": {"kind": "service", "svc": "top"},
+    "svc_calc": {"kind": "service", "svc": "calc"},
+    "svc_reviews": {"kind": "service", "svc": "reviews"},
+    "svc_support": {"kind": "service", "svc": "support"},
+    "svc_help": {"kind": "service", "svc": "help"},
+    "svc_policy": {"kind": "service", "svc": "policy"},
+}
+STARTAPP_ROOT = {"miniapp", "shop", "app", "root"}
+CHANNEL_BUTTON_DEFAULTS = {
+    "none": "",
+    "miniapp": "🌸 Відкрити магазин",
+    "shop": "🛒 Відкрити магазин",
+    "service": "✨ Відкрити розділ",
+}
+
+
+def startapp_slug_for_pack(pack):
+    name = str(pack or "").strip()
+    if not name:
+        return ""
+    if name in PACK_STARTAPP_SLUGS:
+        return PACK_STARTAPP_SLUGS[name]
+    uc = re.search(r"^(\d+)\s*UC\b", name)
+    if uc:
+        return f"pack_uc_{uc.group(1)}"
+    if "Telegram Premium" in name:
+        if "12" in name:
+            return "pack_prem_12m"
+        if "6" in name:
+            return "pack_prem_6m"
+        if "3" in name:
+            return "pack_prem_3m"
+        return "pack_premium"
+    if "Prime Plus" in name:
+        for months in (12, 6, 3, 1):
+            if str(months) in name:
+                return f"pack_primeplus_{months}"
+        return "pack_primeplus"
+    if "Prime" in name:
+        for months in (12, 6, 3, 1):
+            if str(months) in name:
+                return f"pack_prime_{months}"
+        return "pack_prime"
+    if "Royal Pass Plus" in name or "RP+" in name:
+        return "pack_rpplus"
+    if "Royal Pass" in name:
+        return "pack_rp"
+    if "Бонус Пасс" in name:
+        return "pack_bonuspass"
+    if "VIP Імператор" in name:
+        return "pack_vip_3"
+    if "VIP Завойовник" in name:
+        return "pack_vip_2"
+    if "VIP Сквад" in name:
+        return "pack_vip_1"
+    if "Набір Підйом 3" in name:
+        return "pack_rise_3"
+    if "Набір Підйом 2" in name:
+        return "pack_rise_2"
+    if "Набір Підйом" in name:
+        return "pack_rise_1"
+    return ""
+
+
+def resolve_startapp_param(raw):
+    text = str(raw or "").strip()
+    if text.lower().startswith("startapp="):
+        text = text.split("=", 1)[1]
+    text = text.strip()
+    if not text:
+        return {"ok": False, "kind": ""}
+    lowered = text.lower()
+    if lowered in STARTAPP_ROOT:
+        return {"ok": True, "kind": "root", "slug": lowered}
+    if text in STARTAPP_SERVICES or lowered in STARTAPP_SERVICES:
+        slug = text if text in STARTAPP_SERVICES else lowered
+        payload = dict(STARTAPP_SERVICES[slug])
+        payload["ok"] = True
+        payload["slug"] = slug
+        return payload
+    slug = text if text.startswith("pack_") else f"pack_{text}"
+    if slug in STARTAPP_CATEGORIES:
+        payload = dict(STARTAPP_CATEGORIES[slug])
+        payload["ok"] = True
+        payload["slug"] = slug
+        return payload
+    pack = STARTAPP_SLUG_TO_PACK.get(slug)
+    if pack:
+        kind = "tg_pack" if pack.startswith("Telegram Premium") else "pack"
+        cat = ""
+        if pack in VIP_PACKS:
+            cat = "vip"
+        elif pack in RP_PACKS:
+            cat = "rpplus" if "Plus" in pack else "rp"
+        elif pack in BONUS_PASS_PACKS:
+            cat = "bonuspass"
+        return {"ok": True, "kind": kind, "slug": slug, "pack": pack, "cat": cat}
+    uc = re.fullmatch(r"pack_uc_(\d+)", slug)
+    if uc:
+        amount = uc.group(1)
+        for name in PACK_STARTAPP_SLUGS:
+            if name.startswith(f"{amount} UC"):
+                return {"ok": True, "kind": "pack", "slug": slug, "pack": name, "cat": "uc"}
+    return {"ok": False, "kind": "", "slug": slug}
+
+
+def miniapp_deeplink(start_param=""):
+    param = str(start_param or "").strip()
+    getter = _ctx.get("get_miniapp_url")
+    mini = ""
+    if getter:
+        try:
+            mini = getter() or ""
+        except Exception:
+            mini = ""
+    if mini:
+        if not param:
+            return mini
+        sep = "&" if "?" in mini else "?"
+        return f"{mini}{sep}startapp={urllib.parse.quote(param)}"
+    bot = bot_username()
+    if param:
+        return f"https://t.me/{bot}?startapp={urllib.parse.quote(param)}"
+    return shop_bot_link()
+
+
+def channel_buy_markup(pack=None, button_text=None, start_param=None):
+    slug = str(start_param or "").strip() or (startapp_slug_for_pack(pack) if pack else "")
+    url = miniapp_deeplink(slug) if slug else miniapp_deeplink("")
+    label = button_text or ("🛒 Відкрити пак" if slug else "🛒 Купити UC")
+    return {"inline_keyboard": [[{"text": label, "url": url}]]}
+
+
+def _channel_admin_error(desc):
+    low = str(desc or "").lower()
+    if "not enough rights" in low or "need administrator" in low or "chat not found" in low or "forbidden" in low:
+        return "Бот не є адміністратором каналу. Додай бота в адміни каналу і спробуй ще раз."
+    return f"Не вдалося опублікувати в канал: {desc or 'невідома помилка'}"
+
+
+def _telegram_send_photo(channel, photo, caption, markup):
+    custom = _ctx.get("telegram_api")
+    payload = {
+        "chat_id": channel,
+        "photo": photo,
+        "caption": caption,
+    }
+    if markup:
+        payload["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+    if custom:
+        return custom("sendPhoto", payload)
+    token = _ctx.get("bot_token") or ""
+    if not token:
+        return {"ok": False, "description": "missing token"}
+    if isinstance(photo, (bytes, bytearray)):
+        boundary = "----NezukoChannelPost"
+        body = bytearray()
+        fields = {
+            "chat_id": str(channel),
+            "caption": caption or "",
+        }
+        if markup:
+            fields["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+        for key, value in fields.items():
+            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode("utf-8"))
+        body.extend(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"post.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode("utf-8")
+        )
+        body.extend(photo)
+        body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/sendPhoto",
+            data=bytes(body),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw else {"ok": False}
+        except Exception as exc:
+            return {"ok": False, "description": str(exc)}
+    return _telegram_api("sendPhoto", payload)
+
+
+def resolve_channel_button(button_mode, target="", button_text=""):
+    mode = str(button_mode or "none").strip().lower() or "none"
+    target = str(target or "").strip()
+    custom_text = str(button_text or "").strip()
+    if mode in ("", "none", "off", "no"):
+        return {"ok": True, "mode": "none", "markup": None, "start_param": "", "button_text": ""}
+    if mode in ("miniapp", "root", "shop_root"):
+        label = custom_text or CHANNEL_BUTTON_DEFAULTS["miniapp"]
+        return {
+            "ok": True,
+            "mode": "miniapp",
+            "start_param": "",
+            "button_text": label,
+            "markup": {"inline_keyboard": [[{"text": label, "url": miniapp_deeplink("")}]]},
+        }
+    resolved = resolve_startapp_param(target)
+    if mode in ("shop", "category", "pack"):
+        if not resolved.get("ok") or resolved.get("kind") in ("service", "profile"):
+            return {"ok": False, "error": "Оберіть категорію або пак магазину"}
+        slug = resolved.get("slug") or target
+        label = custom_text or CHANNEL_BUTTON_DEFAULTS["shop"]
+        return {
+            "ok": True,
+            "mode": "shop",
+            "start_param": slug,
+            "button_text": label,
+            "markup": channel_buy_markup(start_param=slug, button_text=label),
+        }
+    if mode in ("service", "services"):
+        if not resolved.get("ok") or resolved.get("kind") not in ("service", "profile"):
+            return {"ok": False, "error": "Оберіть розділ сервісів"}
+        slug = resolved.get("slug") or target
+        label = custom_text or CHANNEL_BUTTON_DEFAULTS["service"]
+        return {
+            "ok": True,
+            "mode": "service",
+            "start_param": slug,
+            "button_text": label,
+            "markup": channel_buy_markup(start_param=slug, button_text=label),
+        }
+    return {"ok": False, "error": "Невідомий тип кнопки"}
+
+
+def publish_custom_channel_post(text, button_mode="none", target="", button_text="", photo_url="", photo_bytes=None):
+    body = str(text or "").strip()
+    if not body:
+        return {"ok": False, "error": "Текст поста порожній"}
+    if len(body) > 3500:
+        return {"ok": False, "error": "Текст поста задовгий"}
+    button = resolve_channel_button(button_mode, target, button_text)
+    if not button.get("ok"):
+        return button
+    photo_url = str(photo_url or "").strip()
+    if photo_url and not re.match(r"^https?://", photo_url, re.I):
+        return {"ok": False, "error": "Посилання на фото має починатися з http:// або https://"}
+    channel = shop_channel_id()
+    markup = button.get("markup")
+    if photo_bytes or photo_url:
+        api = _telegram_send_photo(channel, photo_bytes or photo_url, body, markup)
+    else:
+        payload = {"chat_id": channel, "text": body}
+        if markup:
+            payload["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+        api = _telegram_api("sendMessage", payload)
+    if not api.get("ok"):
+        return {"ok": False, "error": _channel_admin_error(api.get("description"))}
+    ref_id = f"custom_{int(time.time() * 1000)}"
+    try:
+        _db_exec(
+            "INSERT OR REPLACE INTO channel_posts (kind, ref_id, posted_at) VALUES (?,?,?)",
+            ("custom", ref_id, _now()),
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "already": False,
+        "message": "Пост опубліковано в каналі",
+        "channel": channel,
+        "start_param": button.get("start_param") or "",
+        "button_text": button.get("button_text") or "",
+        "button_mode": button.get("mode") or "none",
+    }
+
+
 # ── Happy hour ──────────────────────────────────────────────────────────────
 
 def get_happy_hour(now=None):
@@ -510,6 +850,7 @@ def get_happy_hour(now=None):
         "active": True,
         "pct": pct,
         "ends_at": ends,
+        "started_at": str(data.get("started_at") or ""),
         "remaining_sec": remaining,
         "label": f"🔥 Щасливі години −{pct}%",
     }
@@ -1430,7 +1771,7 @@ def _anonymize_pack(pack):
     return text or "замовлення"
 
 
-def publish_channel_post(kind, ref_id, text):
+def publish_channel_post(kind, ref_id, text, pack=None, button_text=None):
     kind = str(kind or "order")
     ref_id = str(ref_id or "")
     existing = None
@@ -1441,9 +1782,7 @@ def publish_channel_post(kind, ref_id, text):
     if existing:
         return {"ok": True, "already": True, "message": "Вже опубліковано в каналі"}
     channel = shop_channel_id()
-    markup = {
-        "inline_keyboard": [[{"text": "🛒 Купити UC", "url": shop_bot_link()}]]
-    }
+    markup = channel_buy_markup(pack, button_text=button_text)
     api = _telegram_api("sendMessage", {
         "chat_id": channel,
         "text": text,
@@ -1474,14 +1813,15 @@ def publish_completed_order(order_id):
         return {"ok": False, "error": "Замовлення не знайдено"}
     if str(row[2] or "") != "done":
         return {"ok": False, "error": "Спочатку виконай замовлення"}
-    pack = _anonymize_pack(row[0])
+    raw_pack = row[0]
+    pack = _anonymize_pack(raw_pack)
     text = (
         "✅ Замовлення виконано!\n\n"
         f"🎁 {pack}\n"
         "⚡ Швидка видача в Nezuko UC Shop\n"
         "Натисни кнопку нижче, щоб купити UC 🌸"
     )
-    return publish_channel_post("order", str(order_id), text)
+    return publish_channel_post("order", str(order_id), text, pack=raw_pack)
 
 
 def publish_five_star_review(order_id, review_text=""):
@@ -1669,8 +2009,9 @@ def send_prime_renewal_reminders(now=None):
         except Exception:
             mini = ""
     markup = None
-    if mini:
-        markup = {"inline_keyboard": [[{"text": "👑 Продовжити Prime", "url": mini}]]}
+    prime_url = miniapp_deeplink("pack_prime") if mini else ""
+    if prime_url:
+        markup = {"inline_keyboard": [[{"text": "👑 Продовжити Prime", "url": prime_url}]]}
     for order_id, chat_id, pack, completed_at, created_at in rows or []:
         months = _prime_duration_months(pack)
         remind_after = PRIME_REMINDER_DAYS.get(months)
@@ -1701,6 +2042,185 @@ def send_prime_renewal_reminders(now=None):
             pass
         sent += 1
     return {"ok": True, "sent": sent}
+
+
+def _premium_duration_months(pack):
+    text = str(pack or "")
+    if "Telegram Premium" not in text:
+        return 0
+    if "12" in text:
+        return 12
+    if "6" in text:
+        return 6
+    if "3" in text:
+        return 3
+    return 0
+
+
+PREMIUM_TERM_DAYS = {3: 90, 6: 180, 12: 365}
+
+
+def send_vip_renewal_reminders(now=None):
+    now = now or datetime.now()
+    try:
+        rows = _db_query("SELECT user_id, tier, expires_at FROM user_vip")
+    except Exception as exc:
+        logging.warning(f"vip reminder scan failed: {exc}")
+        return {"ok": False, "sent": 0}
+    sent = 0
+    mini = ""
+    getter = _ctx.get("get_miniapp_url")
+    if getter:
+        try:
+            mini = getter() or ""
+        except Exception:
+            mini = ""
+    markup = None
+    vip_url = miniapp_deeplink("pack_vip") if mini else ""
+    if vip_url:
+        markup = {"inline_keyboard": [[{"text": "👑 Продовжити VIP", "url": vip_url}]]}
+    for user_id, tier, expires_at in rows or []:
+        uid = _parse_int(user_id, 0) or 0
+        exp_dt = _parse_dt(expires_at)
+        if uid <= 0 or not exp_dt:
+            continue
+        remaining_days = (exp_dt - now).total_seconds() / 86400.0
+        if remaining_days < 2 or remaining_days > 3:
+            continue
+        expires_key = str(expires_at or "")
+        try:
+            already = _db_query_one(
+                "SELECT user_id FROM vip_renewal_reminders WHERE user_id=? AND expires_at=?",
+                (uid, expires_key),
+            )
+            if already:
+                continue
+        except Exception:
+            continue
+        cfg = vip_tier_config(tier) or {}
+        name = cfg.get("name") or "VIP"
+        text = (
+            f"Твій {name} закінчується через 2–3 дні.\n"
+            "Продовж доступ в 1 клік і збережи знижки та пріоритетну видачу 🌸"
+        )
+        _send_markup(uid, text, markup)
+        try:
+            _db_exec(
+                "INSERT OR IGNORE INTO vip_renewal_reminders (user_id, expires_at, sent_at) VALUES (?,?,?)",
+                (uid, expires_key, now.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+        except Exception:
+            pass
+        sent += 1
+    return {"ok": True, "sent": sent}
+
+
+def send_premium_renewal_reminders(now=None):
+    now = now or datetime.now()
+    try:
+        rows = _db_query(
+            "SELECT id, chat_id, pack, completed_at, created_at FROM orders "
+            "WHERE status='done' AND pack LIKE '%Telegram Premium%'"
+        )
+    except Exception as exc:
+        logging.warning(f"premium reminder scan failed: {exc}")
+        return {"ok": False, "sent": 0}
+    sent = 0
+    mini = ""
+    getter = _ctx.get("get_miniapp_url")
+    if getter:
+        try:
+            mini = getter() or ""
+        except Exception:
+            mini = ""
+    for order_id, chat_id, pack, completed_at, created_at in rows or []:
+        months = _premium_duration_months(pack)
+        term_days = PREMIUM_TERM_DAYS.get(months)
+        if not term_days:
+            continue
+        uid = _parse_int(chat_id, 0) or 0
+        stamp = completed_at or created_at
+        done_dt = _parse_dt(stamp)
+        if uid <= 0 or not done_dt:
+            continue
+        age_days = (now - done_dt).total_seconds() / 86400.0
+        remaining = term_days - age_days
+        if remaining < 2 or remaining > 3:
+            continue
+        try:
+            already = _db_query_one(
+                "SELECT order_id FROM premium_renewal_reminders WHERE order_id=?",
+                (order_id,),
+            )
+            if already:
+                continue
+        except Exception:
+            continue
+        slug = startapp_slug_for_pack(pack) or "pack_premium"
+        markup = None
+        prem_url = miniapp_deeplink(slug) if mini else ""
+        if prem_url:
+            markup = {"inline_keyboard": [[{"text": "💎 Продовжити Premium", "url": prem_url}]]}
+        text = (
+            f"Твій Telegram Premium на {months} міс. закінчується через 2–3 дні.\n"
+            "Продовжити підписку в 1 клік у магазині Nezuko 🌸"
+        )
+        _send_markup(uid, text, markup)
+        try:
+            _db_exec(
+                "INSERT OR IGNORE INTO premium_renewal_reminders (order_id, user_id, months, sent_at) VALUES (?,?,?,?)",
+                (order_id, uid, months, now.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+        except Exception:
+            pass
+        sent += 1
+    return {"ok": True, "sent": sent}
+
+
+def announce_happy_hour(happy=None):
+    hh = happy if isinstance(happy, dict) else get_happy_hour()
+    if not hh.get("active"):
+        return {"ok": False, "error": "Щасливі години не активні"}
+    pct = int(hh.get("pct") or 0)
+    ends = str(hh.get("ends_at") or "")
+    started = str(hh.get("started_at") or ends or _now())
+    text = (
+        f"🔥 Щасливі години в Nezuko UC Shop!\n\n"
+        f"Зараз −{pct}% на PUBG-паки.\n"
+        f"Діє до {ends}.\n"
+        "Натисни кнопку нижче й обери пак 🌸"
+    )
+    channel_result = {"ok": False}
+    try:
+        channel_result = publish_channel_post(
+            "happy_hour",
+            started,
+            text,
+            pack="60 UC - 40 грн",
+            button_text="🔥 Відкрити магазин",
+        )
+    except Exception as exc:
+        logging.warning(f"happy hour channel announce failed: {exc}")
+        channel_result = {"ok": False, "error": str(exc)}
+    subscribers = {"ok": False, "sent": 0}
+    notify = _ctx.get("notify_happy_hour_subscribers")
+    if notify:
+        try:
+            subscribers = notify(pct, ends) or subscribers
+        except Exception as exc:
+            logging.warning(f"happy hour subscriber notify failed: {exc}")
+            subscribers = {"ok": False, "error": str(exc), "sent": 0}
+    drops = _ctx.get("notify_price_drops_now")
+    if drops:
+        try:
+            drops()
+        except Exception as exc:
+            logging.warning(f"happy hour price-drop notify failed: {exc}")
+    return {
+        "ok": True,
+        "channel": channel_result,
+        "subscribers": subscribers,
+    }
 
 
 # ── Admin order decorations ─────────────────────────────────────────────────
@@ -1788,6 +2308,14 @@ def _worker_loop():
         except Exception as exc:
             logging.warning(f"prime reminder worker: {exc}")
         try:
+            send_vip_renewal_reminders()
+        except Exception as exc:
+            logging.warning(f"vip reminder worker: {exc}")
+        try:
+            send_premium_renewal_reminders()
+        except Exception as exc:
+            logging.warning(f"premium reminder worker: {exc}")
+        try:
             scan_completed_shop_plus()
         except Exception as exc:
             logging.warning(f"shop_plus completion worker: {exc}")
@@ -1821,6 +2349,8 @@ def start_background_jobs():
 async def job_queue_tick(context=None):
     try:
         send_prime_renewal_reminders()
+        send_vip_renewal_reminders()
+        send_premium_renewal_reminders()
         scan_completed_shop_plus()
         scan_emperor_gifts()
         scan_vip_weekly_spins()

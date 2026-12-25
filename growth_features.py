@@ -363,6 +363,19 @@ def ensure_schema():
             created_at TEXT,
             last_notified_at TEXT
         )""",
+        f"""CREATE TABLE IF NOT EXISTS referral_order_holds (
+            order_id TEXT PRIMARY KEY,
+            user_id {id_type},
+            amount_uah REAL DEFAULT 0,
+            status TEXT DEFAULT 'held',
+            created_at TEXT,
+            refunded_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS dormant_winback_reminders (
+            user_id {id_type} PRIMARY KEY,
+            last_sent_at TEXT,
+            last_order_id TEXT
+        )""",
     ]
     for sql in statements:
         try:
@@ -373,6 +386,10 @@ def ensure_schema():
     _ensure_column("reviews", "order_id", "TEXT")
     _ensure_column("reviews", "rating", "INTEGER")
     _ensure_column("reviews", "user_id", id_type)
+    _ensure_column("orders", "referral_paid_uah", "REAL DEFAULT 0")
+    _ensure_column("orders", "original_amount", "REAL DEFAULT 0")
+    _ensure_column("push_broadcasts", "audience_segment", "TEXT")
+    _ensure_column("push_broadcasts", "utm_source", "TEXT")
     for sql in (
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_player_user_pid ON saved_player_ids(user_id, player_id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)",
@@ -438,7 +455,29 @@ def seed_default_usd_costs():
 
 # ── Audience / push broadcasts ──────────────────────────────────────────────
 
-def collect_audience_ids():
+AUDIENCE_SEGMENTS = (
+    {"id": "all", "label": "Усі користувачі"},
+    {"id": "prime_premium", "label": "Покупці Prime / Telegram Premium"},
+    {"id": "dormant", "label": "Сплячі покупці (немає замовлень 14+ днів)"},
+    {"id": "cart", "label": "Користувачі з товарами в кошику"},
+    {"id": "price_alerts", "label": "Підписники зниження цін / Royal Pass"},
+    {"id": "utm", "label": "За джерелом трафіку (UTM)"},
+)
+
+
+def _banned_ids():
+    banned = set()
+    try:
+        for row in _db_query("SELECT user_id FROM banned_users"):
+            bid = _parse_int(row[0], 0) or 0
+            if bid:
+                banned.add(bid)
+    except Exception:
+        pass
+    return banned
+
+
+def collect_all_audience_ids():
     uids = set()
     for table, col in AUDIENCE_SOURCES:
         try:
@@ -449,20 +488,109 @@ def collect_audience_ids():
             uid = _parse_int(row[0], 0) or 0
             if uid > 0:
                 uids.add(uid)
-    banned = set()
-    try:
-        for row in _db_query("SELECT user_id FROM banned_users"):
-            bid = _parse_int(row[0], 0) or 0
-            if bid:
-                banned.add(bid)
-    except Exception:
-        pass
-    uids -= banned
+    uids -= _banned_ids()
     return uids
 
 
-def audience_count():
-    return len(collect_audience_ids())
+def _ids_from_query(sql, params=()):
+    found = set()
+    try:
+        rows = _db_query(sql, params)
+    except Exception:
+        return found
+    for row in rows or []:
+        uid = _parse_int(row[0], 0) or 0
+        if uid > 0:
+            found.add(uid)
+    return found
+
+
+def _prime_premium_buyer_ids():
+    return _ids_from_query(
+        "SELECT DISTINCT chat_id FROM orders WHERE status='done' AND ("
+        "pack LIKE '%Prime%' OR pack LIKE '%Telegram Premium%')"
+    )
+
+
+def _cart_user_ids():
+    return _ids_from_query("SELECT DISTINCT user_id FROM cart WHERE user_id IS NOT NULL")
+
+
+def _price_alert_subscriber_ids():
+    return _ids_from_query(
+        "SELECT DISTINCT user_id FROM price_alerts WHERE active=1 AND alert_type IN ('price_drop','new_rp')"
+    )
+
+
+def _utm_user_ids(source):
+    wanted = str(source or "").strip()
+    if not wanted:
+        return set()
+    if wanted.lower() in ("organic", "none", "-"):
+        return _ids_from_query(
+            "SELECT user_id FROM user_profile WHERE acquisition_source IS NULL OR acquisition_source=''"
+        )
+    return _ids_from_query(
+        "SELECT user_id FROM user_profile WHERE acquisition_source=?",
+        (wanted,),
+    )
+
+
+def dormant_buyer_ids(min_days=14, now=None):
+    now = now or datetime.now()
+    done_ids = _ids_from_query("SELECT DISTINCT chat_id FROM orders WHERE status='done'")
+    last_by_user = {}
+    try:
+        rows = _db_query("SELECT chat_id, created_at FROM orders WHERE chat_id IS NOT NULL")
+    except Exception:
+        rows = []
+    for chat_id, created_at in rows or []:
+        uid = _parse_int(chat_id, 0) or 0
+        stamp = _parse_dt(created_at)
+        if uid <= 0 or not stamp:
+            continue
+        prev = last_by_user.get(uid)
+        if prev is None or stamp > prev:
+            last_by_user[uid] = stamp
+    dormant = set()
+    min_days = max(1, int(min_days or 14))
+    for uid in done_ids:
+        last = last_by_user.get(uid)
+        if not last:
+            continue
+        age_days = (now - last).total_seconds() / 86400.0
+        if age_days >= min_days:
+            dormant.add(uid)
+    return dormant
+
+
+def collect_audience_ids(segment="all", utm_source=""):
+    segment = str(segment or "all").strip().lower() or "all"
+    base = collect_all_audience_ids()
+    if segment in ("", "all"):
+        return base
+    if segment == "prime_premium":
+        chosen = _prime_premium_buyer_ids()
+    elif segment == "dormant":
+        chosen = dormant_buyer_ids(14)
+    elif segment == "cart":
+        chosen = _cart_user_ids()
+    elif segment in ("price_alerts", "price_drop", "rp"):
+        chosen = _price_alert_subscriber_ids()
+    elif segment == "utm":
+        chosen = _utm_user_ids(utm_source)
+    else:
+        return base
+    chosen -= _banned_ids()
+    return base & chosen if segment != "utm" else (chosen - _banned_ids())
+
+
+def list_audience_segments():
+    return [dict(item) for item in AUDIENCE_SEGMENTS]
+
+
+def audience_count(segment="all", utm_source=""):
+    return len(collect_audience_ids(segment=segment, utm_source=utm_source))
 
 
 def list_presets():
@@ -650,24 +778,33 @@ def _run_broadcast(broadcast_id, message, attach_shop_button, uids):
     _set_broadcast_state(running=False, sent=sent, blocked=blocked, failed=failed, status=status)
 
 
-def start_broadcast(message, attach_shop_button=False, preset="", admin_id=0, wait=False):
+def start_broadcast(message, attach_shop_button=False, preset="", admin_id=0, wait=False, segment="all", utm_source=""):
     text = (message or "").strip()
     if not text:
         return {"ok": False, "error": "Повідомлення порожнє"}
     if len(text) > 3500:
         return {"ok": False, "error": "Повідомлення задовге"}
+    segment = str(segment or "all").strip().lower() or "all"
+    utm_source = str(utm_source or "").strip()
     with _broadcast_lock:
         if _broadcast_state.get("running"):
             return {"ok": False, "error": "Розсилка вже виконується. Зачекайте завершення."}
         _broadcast_state["running"] = True
         _broadcast_state["status"] = "starting"
-    uids = sorted(collect_audience_ids())
+    uids = sorted(collect_audience_ids(segment=segment, utm_source=utm_source))
     try:
-        cur = _db_exec(
-            "INSERT INTO push_broadcasts (preset, message, attach_shop_button, total, sent, blocked, failed, status, created_at, finished_at, admin_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (preset or "custom", text, 1 if attach_shop_button else 0, len(uids), 0, 0, 0, "running", _now(), "", int(admin_id or 0)),
-        )
+        try:
+            cur = _db_exec(
+                "INSERT INTO push_broadcasts (preset, message, attach_shop_button, total, sent, blocked, failed, status, created_at, finished_at, admin_id, audience_segment, utm_source) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (preset or "custom", text, 1 if attach_shop_button else 0, len(uids), 0, 0, 0, "running", _now(), "", int(admin_id or 0), segment, utm_source),
+            )
+        except Exception:
+            cur = _db_exec(
+                "INSERT INTO push_broadcasts (preset, message, attach_shop_button, total, sent, blocked, failed, status, created_at, finished_at, admin_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (preset or "custom", text, 1 if attach_shop_button else 0, len(uids), 0, 0, 0, "running", _now(), "", int(admin_id or 0)),
+            )
         broadcast_id = getattr(cur, "lastrowid", None)
         if not broadcast_id:
             row = _db_query_one("SELECT id FROM push_broadcasts ORDER BY id DESC LIMIT 1")
@@ -3466,7 +3603,292 @@ def _growth_worker_loop():
             check_and_notify_price_drops()
         except Exception as exc:
             logging.warning(f"price drop worker: {exc}")
+        try:
+            send_dormant_winback_reminders()
+        except Exception as exc:
+            logging.warning(f"dormant winback worker: {exc}")
         time.sleep(60)
+
+
+def quote_referral_checkout(user_id, payable_uah, use_balance=False, requested_uah=None):
+    payable = max(0.0, round(_parse_float(payable_uah, 0.0) or 0.0, 2))
+    balance = get_referral_balance(user_id)["balance_uah"]
+    requested = _parse_float(requested_uah, None)
+    if not use_balance and (requested is None or requested <= 0):
+        return {
+            "ok": True,
+            "balance_uah": balance,
+            "applied_uah": 0.0,
+            "payable_uah": payable,
+            "fully_covered": False,
+        }
+    if requested is None:
+        want = min(balance, payable)
+    else:
+        want = max(0.0, round(requested, 2))
+    applied = round(min(want, balance, payable), 2)
+    remaining = round(max(0.0, payable - applied), 2)
+    return {
+        "ok": True,
+        "balance_uah": balance,
+        "applied_uah": applied,
+        "payable_uah": remaining,
+        "fully_covered": remaining <= 0 and applied > 0,
+    }
+
+
+def hold_referral_for_order(user_id, order_id, amount_uah):
+    uid = _parse_int(user_id, 0) or 0
+    order_id = str(order_id or "").strip()
+    amount = round(_parse_float(amount_uah, 0.0) or 0.0, 2)
+    if uid <= 0 or not order_id:
+        return {"ok": False, "error": "Невірні дані реферальної оплати"}
+    if amount <= 0:
+        return {"ok": True, "applied_uah": 0.0, "already": False}
+    with _referral_lock:
+        existing = None
+        try:
+            existing = _db_query_one(
+                "SELECT amount_uah, status FROM referral_order_holds WHERE order_id=?",
+                (order_id,),
+            )
+        except Exception:
+            existing = None
+        if existing:
+            status = str(existing[1] or "")
+            held = round(_parse_float(existing[0], 0.0) or 0.0, 2)
+            if status == "held":
+                return {"ok": True, "applied_uah": held, "already": True}
+            return {"ok": False, "error": "Реферальну оплату вже оброблено"}
+        _ensure_referral_balance_row(uid)
+        cur = _db_exec(
+            "UPDATE referral_balances SET balance_uah=balance_uah-?, updated_at=? WHERE user_id=? AND balance_uah>=?",
+            (amount, _now(), uid, amount),
+        )
+        if _cursor_rowcount(cur) <= 0:
+            return {"ok": False, "error": "Недостатньо коштів на реферальному балансі"}
+        try:
+            _db_exec(
+                "INSERT INTO referral_order_holds (order_id, user_id, amount_uah, status, created_at, refunded_at) VALUES (?,?,?,?,?,?)",
+                (order_id, uid, amount, "held", _now(), ""),
+            )
+        except Exception as exc:
+            _db_exec(
+                "UPDATE referral_balances SET balance_uah=balance_uah+?, updated_at=? WHERE user_id=?",
+                (amount, _now(), uid),
+            )
+            logging.warning(f"referral hold insert failed: {exc}")
+            return {"ok": False, "error": "Не вдалося зарезервувати реферальний баланс"}
+    return {"ok": True, "applied_uah": amount, "already": False, "balance_uah": get_referral_balance(uid)["balance_uah"]}
+
+
+def refund_referral_for_order(order_id):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return {"ok": False, "refunded_uah": 0.0}
+    with _referral_lock:
+        row = None
+        try:
+            row = _db_query_one(
+                "SELECT user_id, amount_uah, status FROM referral_order_holds WHERE order_id=?",
+                (order_id,),
+            )
+        except Exception:
+            row = None
+        if not row:
+            return {"ok": True, "refunded_uah": 0.0, "already": True}
+        uid = _parse_int(row[0], 0) or 0
+        amount = round(_parse_float(row[1], 0.0) or 0.0, 2)
+        status = str(row[2] or "")
+        if status == "refunded":
+            return {"ok": True, "refunded_uah": 0.0, "already": True}
+        if status != "held" or amount <= 0 or uid <= 0:
+            return {"ok": True, "refunded_uah": 0.0, "already": True}
+        cur = _db_exec(
+            "UPDATE referral_order_holds SET status='refunded', refunded_at=? WHERE order_id=? AND status='held'",
+            (_now(), order_id),
+        )
+        if _cursor_rowcount(cur) <= 0:
+            return {"ok": True, "refunded_uah": 0.0, "already": True}
+        _ensure_referral_balance_row(uid)
+        _db_exec(
+            "UPDATE referral_balances SET balance_uah=balance_uah+?, updated_at=? WHERE user_id=?",
+            (amount, _now(), uid),
+        )
+    return {"ok": True, "refunded_uah": amount, "already": False, "user_id": uid}
+
+
+def order_referral_paid_uah(order_id):
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        return 0.0
+    try:
+        row = _db_query_one(
+            "SELECT amount_uah, status FROM referral_order_holds WHERE order_id=?",
+            (order_id,),
+        )
+        if row and str(row[1] or "") == "held":
+            return round(_parse_float(row[0], 0.0) or 0.0, 2)
+    except Exception:
+        pass
+    try:
+        row = _db_query_one("SELECT referral_paid_uah FROM orders WHERE id=?", (order_id,))
+        if row:
+            return round(_parse_float(row[0], 0.0) or 0.0, 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def attach_referral_payment_to_orders(orders):
+    orders = list(orders or [])
+    ids = [str(item.get("id") or "") for item in orders if item.get("id")]
+    holds = {}
+    if ids:
+        placeholders = ",".join("?" for _ in ids)
+        try:
+            rows = _db_query(
+                f"SELECT order_id, amount_uah, status FROM referral_order_holds WHERE order_id IN ({placeholders})",
+                tuple(ids),
+            )
+            for order_id, amount, status in rows or []:
+                holds[str(order_id)] = {
+                    "referral_paid_uah": round(_parse_float(amount, 0.0) or 0.0, 2),
+                    "referral_hold_status": str(status or ""),
+                }
+        except Exception:
+            holds = {}
+    for item in orders:
+        extra = holds.get(str(item.get("id") or "")) or {}
+        paid = extra.get("referral_paid_uah")
+        if paid is None:
+            paid = _parse_float(item.get("referral_paid_uah"), 0.0) or 0.0
+        item["referral_paid_uah"] = round(float(paid or 0.0), 2)
+        original = _parse_float(item.get("original_amount"), None)
+        if original is None:
+            try:
+                remaining = float(str(item.get("amount") or 0).replace(",", "."))
+            except Exception:
+                remaining = 0.0
+            original = round(remaining + float(item["referral_paid_uah"] or 0.0), 2)
+        item["original_amount"] = original
+        item["referral_hold_status"] = extra.get("referral_hold_status") or ""
+    return orders
+
+
+def notify_happy_hour_price_subscribers(pct, ends_at=""):
+    pct = _parse_int(pct, 0) or 0
+    text = (
+        f"🔥 Щасливі години вже діють: −{pct}% на PUBG-паки!\n"
+        "Ціни в магазині вже знижені. Встигни забрати вигідний пак 🌸"
+    )
+    if ends_at:
+        text += f"\nДо {ends_at}"
+    sent = blocked = failed = 0
+    for uid in sorted(_price_alert_subscriber_ids()):
+        if uid <= 0 or _is_banned(uid):
+            continue
+        ok, kind, _detail = send_telegram_message(uid, text, attach_shop_button=True)
+        if ok:
+            sent += 1
+        elif kind == "blocked":
+            blocked += 1
+        else:
+            failed += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "blocked": blocked, "failed": failed}
+
+
+def _last_done_order(user_id):
+    uid = _parse_int(user_id, 0) or 0
+    if uid <= 0:
+        return None
+    try:
+        return _db_query_one(
+            "SELECT id, pack, created_at FROM orders WHERE chat_id=? AND status='done' ORDER BY created_at DESC LIMIT 1",
+            (uid,),
+        )
+    except Exception:
+        return None
+
+
+def send_dormant_winback_reminders(now=None, cooldown_days=30, min_idle_days=14):
+    now = now or datetime.now()
+    sent = 0
+    skipped = 0
+    dormant = dormant_buyer_ids(min_idle_days, now=now)
+    mini = _miniapp_url()
+    try:
+        import shop_plus as _shop_plus
+        mini = _shop_plus.miniapp_deeplink("") or mini
+    except Exception:
+        pass
+    for uid in sorted(dormant):
+        if uid <= 0 or _is_banned(uid):
+            skipped += 1
+            continue
+        last_sent = None
+        try:
+            row = _db_query_one(
+                "SELECT last_sent_at FROM dormant_winback_reminders WHERE user_id=?",
+                (uid,),
+            )
+            last_sent = _parse_dt(row[0]) if row else None
+        except Exception:
+            last_sent = None
+        if last_sent and (now - last_sent).total_seconds() < max(1, int(cooldown_days or 30)) * 86400:
+            skipped += 1
+            continue
+        last_order = _last_done_order(uid)
+        pack = str((last_order[1] if last_order else "") or "")
+        order_id = str((last_order[0] if last_order else "") or "")
+        slug = ""
+        try:
+            import shop_plus as _shop_plus
+            slug = _shop_plus.startapp_slug_for_pack(pack) if pack else ""
+        except Exception:
+            slug = ""
+        markup = None
+        repeat_url = ""
+        shop_url = mini
+        try:
+            import shop_plus as _shop_plus
+            shop_url = _shop_plus.miniapp_deeplink("") or mini
+            if slug:
+                repeat_url = _shop_plus.miniapp_deeplink(slug)
+            else:
+                repeat_url = shop_url
+        except Exception:
+            if mini:
+                if slug:
+                    sep = "&" if "?" in mini else "?"
+                    repeat_url = f"{mini}{sep}startapp={slug}"
+                else:
+                    repeat_url = mini
+        if repeat_url:
+            buttons = [[{"text": "🔁 Повторити останнє замовлення", "web_app": {"url": repeat_url}}]]
+            if shop_url and slug:
+                buttons.append([{"text": "🌸 Відкрити магазин", "web_app": {"url": shop_url}}])
+            markup = {"inline_keyboard": buttons}
+        text = (
+            "Привіт! Давно не бачились у Nezuko UC Shop 🌸\n\n"
+            "Якщо знову потрібні UC, Prime чи Telegram Premium — магазин відкритий, видача як завжди швидка.\n"
+            "Можеш повторити останнє замовлення в один клік."
+        )
+        ok, _kind, _detail = send_telegram_message(uid, text, reply_markup=markup, attach_shop_button=not bool(markup))
+        try:
+            _db_exec(
+                "INSERT OR REPLACE INTO dormant_winback_reminders (user_id, last_sent_at, last_order_id) VALUES (?,?,?)",
+                (uid, now.strftime("%Y-%m-%d %H:%M:%S"), order_id),
+            )
+        except Exception:
+            pass
+        if ok:
+            sent += 1
+        else:
+            skipped += 1
+        time.sleep(0.05)
+    return {"ok": True, "sent": sent, "skipped": skipped, "candidates": len(dormant)}
 
 
 def start_background_jobs():
@@ -3488,5 +3910,6 @@ async def job_queue_tick(context=None):
         if auto_pricing_enabled():
             fetch_monobank_usd_uah()
         check_and_notify_price_drops()
+        send_dormant_winback_reminders()
     except Exception as exc:
         logging.warning(f"growth job_queue tick: {exc}")
