@@ -44,6 +44,9 @@ CHECKIN_RACE_USER = 883012
 CACHE_USER = 883013
 OK_CB_USER = 883014
 NO_CB_USER = 883015
+WDENY_USER = 883016
+WDENY_DONE_USER = 883017
+POINTS_ZERO_USER = 883018
 
 
 def _signed_init_data(user_id: int) -> str:
@@ -486,7 +489,8 @@ class AuditBugfixRound2Tests(unittest.TestCase):
         self.assertTrue(first.get("ok"), first)
         self.assertEqual(self.main.get_points(POINTS_USER), 50 - int(first["points_used"]))
         second = self.growth.apply_points_discount(POINTS_USER, self.main.get_effective_price(UC_PACK), 50)
-        self.assertTrue(second.get("ok"), second)
+        self.assertFalse(second.get("ok"), second)
+        self.assertEqual(second.get("error"), "Недостатньо балів")
         self.assertEqual(int(second.get("points_used") or 0), 0)
         self.assertGreaterEqual(self.main.get_points(POINTS_USER), 0)
 
@@ -537,7 +541,37 @@ class AuditBugfixRound2Tests(unittest.TestCase):
             (POINTS_USER,),
         )
         self.assertEqual(len(spent_orders), 1, point_results)
-        self.assertTrue(any(item[1] for item in point_results), point_results)
+        ok_orders = [item for item in point_results if item[0] == 200 and item[1]]
+        conflict = [item for item in point_results if item[0] == 409]
+        self.assertEqual(len(ok_orders), 1, point_results)
+        self.assertEqual(len(conflict), 1, point_results)
+        all_orders = self.main.db_query("SELECT id FROM orders WHERE chat_id=?", (POINTS_USER,))
+        self.assertEqual(len(all_orders), 1, point_results)
+
+        self.main.db_exec("DELETE FROM orders WHERE chat_id=?", (POINTS_ZERO_USER,))
+        self.main.db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,?)", (POINTS_ZERO_USER, 0))
+        self.main.db_exec("UPDATE user_points SET points=? WHERE user_id=?", (50, POINTS_ZERO_USER))
+        first_status, first_order = self._submit_uc(
+            POINTS_ZERO_USER,
+            player_id="51231018",
+            extra={"amount": amount, "points_to_spend": 50},
+        )
+        self.assertEqual(first_status, 200, first_order)
+        self.assertGreater(int(first_order.get("points_used") or 0), 0)
+        self.assertEqual(self.main.get_points(POINTS_ZERO_USER), 0)
+        second_status, second_order = self._submit_uc(
+            POINTS_ZERO_USER,
+            player_id="51231019",
+            extra={"amount": amount, "points_to_spend": 50},
+        )
+        self.assertEqual(second_status, 409, second_order)
+        self.assertFalse(second_order.get("ok"), second_order)
+        self.assertIn("балів", second_order.get("error", ""))
+        zero_orders = self.main.db_query("SELECT id FROM orders WHERE chat_id=?", (POINTS_ZERO_USER,))
+        self.assertEqual(len(zero_orders), 1, second_order)
+        direct_zero = self.growth.apply_points_discount(POINTS_ZERO_USER, amount, 50)
+        self.assertFalse(direct_zero.get("ok"), direct_zero)
+        self.assertEqual(direct_zero.get("error"), "Недостатньо балів")
 
     def test_05_wait_promo_code_is_atomic_and_invalidates_cache(self):
         self.main.db_exec("DELETE FROM promo_codes WHERE code=?", ("CHATONCE",))
@@ -657,6 +691,55 @@ class AuditBugfixRound2Tests(unittest.TestCase):
         query_race = _Query(f"wspin_{race_spin[0]}", OWNER_ID)
         asyncio.run(self.main.callback(_CallbackUpdate(query_race), _Ctx()))
         self.assertTrue(any("вже оброблено" in text for text in query_race.edits), query_race.edits)
+
+    def test_06b_wdeny_does_not_overwrite_processed_spin(self):
+        self.main.db_exec("DELETE FROM pending_wheel_spins WHERE user_id IN (?,?)", (WDENY_USER, WDENY_DONE_USER))
+        self.main.db_exec("DELETE FROM wheel_data WHERE user_id=?", (WDENY_DONE_USER,))
+        self.main.db_exec(
+            "INSERT INTO pending_wheel_spins (user_id, username, created_at, status) VALUES (?,?,?,?)",
+            (WDENY_DONE_USER, "donewheel", self.main.created_at_now(), "pending"),
+        )
+        done_spin = self.main.db_query_one(
+            "SELECT id FROM pending_wheel_spins WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            (WDENY_DONE_USER,),
+        )
+        approved = self._admin("/api/admin/approve-wheel", method="POST", body={"spin_id": done_spin[0]})
+        self.assertEqual(approved[0], 200, approved[1])
+        self.assertTrue(approved[1].get("ok"), approved[1])
+        done_status = self.main.db_query_one("SELECT status FROM pending_wheel_spins WHERE id=?", (done_spin[0],))
+        self.assertEqual(done_status[0], "done")
+
+        deny_done_ctx = _Ctx()
+        deny_done = _Query(f"wdeny_{done_spin[0]}", OWNER_ID)
+        asyncio.run(self.main.callback(_CallbackUpdate(deny_done), deny_done_ctx))
+        self.assertTrue(any("вже оброблено" in text for text in deny_done.edits), deny_done.edits)
+        after_done = self.main.db_query_one("SELECT status FROM pending_wheel_spins WHERE id=?", (done_spin[0],))
+        self.assertEqual(after_done[0], "done")
+        self.assertFalse(deny_done_ctx.bot.sent, deny_done_ctx.bot.sent)
+
+        self.main.db_exec(
+            "INSERT INTO pending_wheel_spins (user_id, username, created_at, status) VALUES (?,?,?,?)",
+            (WDENY_USER, "denywheel", self.main.created_at_now(), "pending"),
+        )
+        deny_spin = self.main.db_query_one(
+            "SELECT id FROM pending_wheel_spins WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            (WDENY_USER,),
+        )
+        first_ctx = _Ctx()
+        first_deny = _Query(f"wdeny_{deny_spin[0]}", OWNER_ID)
+        asyncio.run(self.main.callback(_CallbackUpdate(first_deny), first_ctx))
+        self.assertTrue(any("відхилено" in text for text in first_deny.edits), first_deny.edits)
+        denied_status = self.main.db_query_one("SELECT status FROM pending_wheel_spins WHERE id=?", (deny_spin[0],))
+        self.assertEqual(denied_status[0], "denied")
+        self.assertEqual(len(first_ctx.bot.sent), 1, first_ctx.bot.sent)
+
+        second_ctx = _Ctx()
+        second_deny = _Query(f"wdeny_{deny_spin[0]}", OWNER_ID)
+        asyncio.run(self.main.callback(_CallbackUpdate(second_deny), second_ctx))
+        self.assertTrue(any("вже оброблено" in text for text in second_deny.edits), second_deny.edits)
+        still_denied = self.main.db_query_one("SELECT status FROM pending_wheel_spins WHERE id=?", (deny_spin[0],))
+        self.assertEqual(still_denied[0], "denied")
+        self.assertFalse(second_ctx.bot.sent, second_ctx.bot.sent)
 
     def test_07_duplicate_cancel_does_not_renotify(self):
         status, order = self._submit_uc(NOTIFY_USER, player_id="51231010")

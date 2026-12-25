@@ -1160,6 +1160,19 @@ def _exec_rowcount(result):
 def apply_points_discount(user_id, order_total, points_to_spend):
     quote = points_discount_quote(user_id, order_total, points_to_spend)
     used = int(quote.get("points_used") or 0)
+    want = max(0, _parse_int(points_to_spend, 0) or 0)
+    rate = int(quote.get("points_per_uah") or 10)
+    max_uah = int(quote.get("max_discount_uah") or 0)
+    if want > 0 and max_uah > 0 and want >= rate and (
+        used == 0 or int(quote.get("balance") or 0) < min(want, max_uah * rate)
+    ):
+        failed = dict(quote)
+        failed["ok"] = False
+        failed["error"] = "Недостатньо балів"
+        failed["points_used"] = 0
+        failed["discount_uah"] = 0
+        failed["final_price"] = max(0, int(order_total or 0))
+        return failed
     if used > 0:
         cur = _db_exec(
             "UPDATE user_points SET points = points - ? WHERE user_id = ? AND points >= ?",
