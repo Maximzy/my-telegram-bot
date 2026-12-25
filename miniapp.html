@@ -240,6 +240,8 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .subcat-card{padding:28px 12px!important}
 .subcat-card .category-icon,.subcat-icon{font-size:56px;margin-bottom:10px;display:block}
 .pass-icon{width:72px;height:72px;object-fit:contain;background:transparent;display:block;margin:0 auto}
+.tg-cat-icon{width:64px;height:64px;object-fit:contain;background:transparent;display:block;margin:0 auto}
+.tg-pack-icon{width:22px;height:22px;object-fit:contain;flex-shrink:0;vertical-align:middle}
 .uc-packs-banner{display:none;margin-bottom:12px;border-radius:16px;overflow:hidden;background:#12080c}
 .uc-packs-banner img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;object-position:center;display:block;border-radius:16px}
 .subcat-card .category-label,.subcat-label{font-size:15px;font-weight:800;color:var(--text)}
@@ -829,7 +831,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <!-- Stars section -->
       <div id="tgStarsSection">
         <div class="card" style="background:linear-gradient(135deg,#100d1e,#161228);border-color:rgba(180,130,255,.25);margin-bottom:12px">
-          <div style="font-size:18px;font-weight:800;margin-bottom:6px">⭐ Зірки Telegram</div>
+          <div style="font-size:18px;font-weight:800;margin-bottom:6px;display:flex;align-items:center;gap:8px"><img src="/tg_stars.png" class="tg-pack-icon" alt="" draggable="false" style="width:24px;height:24px"> Зірки Telegram</div>
           <div id="tgStarsRateDisplay" style="font-size:14px;color:#e8c840;font-weight:700">1 ⭐ = 0.81 грн</div>
           <div id="tgStarsMinHint" style="font-size:11px;color:var(--muted);margin-top:5px">Мінімальна кількість: 50 зірок</div>
         </div>
@@ -844,7 +846,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <!-- Premium section -->
       <div id="tgPremiumSection" style="display:none">
         <div class="card" style="background:linear-gradient(135deg,#0a1020,#101828);border-color:rgba(90,150,255,.25);margin-bottom:12px">
-          <div style="font-size:18px;font-weight:800;margin-bottom:4px">💎 Telegram Premium</div>
+          <div style="font-size:18px;font-weight:800;margin-bottom:4px;display:flex;align-items:center;gap:8px"><img src="/tg_premium.png" class="tg-pack-icon" alt="" draggable="false" style="width:24px;height:24px"> Telegram Premium</div>
           <div style="font-size:12px;color:#7ab4ff">Оберіть термін підписки</div>
         </div>
         <div class="section-title">Пакети Premium</div>
@@ -2936,11 +2938,11 @@ function showGroup(group) {
       <div class="section-title" style="margin-top:4px">Telegram</div>
       <div class="category-grid" style="margin-bottom:10px">
         <div class="category-card subcat-card" style="background:linear-gradient(135deg,#120d22,#1a1030);border-color:rgba(180,130,255,.2)" onclick="showTgShop('stars')">
-          <div class="subcat-icon" style="font-size:58px;filter:drop-shadow(0 0 14px rgba(255,210,80,.7))">⭐</div>
+          <div class="subcat-icon"><img src="/tg_stars.png" class="tg-cat-icon" alt="" draggable="false" style="filter:drop-shadow(0 0 14px rgba(255,210,80,.7))"></div>
           <div class="subcat-label" style="color:#e8c840">Зірки Telegram</div>
         </div>
         <div class="category-card subcat-card" style="background:linear-gradient(135deg,#0a1020,#111830);border-color:rgba(90,150,255,.2)" onclick="showTgShop('premium')">
-          <div class="subcat-icon" style="font-size:58px;filter:drop-shadow(0 0 14px rgba(90,150,255,.7))">💎</div>
+          <div class="subcat-icon"><img src="/tg_premium.png" class="tg-cat-icon" alt="" draggable="false" style="filter:drop-shadow(0 0 14px rgba(90,150,255,.7))"></div>
           <div class="subcat-label" style="color:#7ab4ff">Telegram Premium</div>
         </div>
       </div>`;
@@ -3679,7 +3681,7 @@ function renderPremiumPacks() {
   if (!el) return;
   el.innerHTML = tgPremiumPacks.map(p => `
     <div id="tgprem-${p.id}" class="pack-item" style="cursor:pointer;border:2px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:8px;transition:border-color .15s,background .15s" onclick="selectTgPremPack('${p.id}')">
-      <span class="pack-name" style="font-size:14px;font-weight:700">💎 ${esc(p.label)}</span>
+      <span class="pack-name" style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px"><img src="/tg_premium.png" class="tg-pack-icon" alt="" draggable="false"> ${esc(p.label)}</span>
       <span class="pack-price" style="font-size:16px;font-weight:900;color:#7ab4ff">${p.price} грн</span>
     </div>`).join('');
 }
