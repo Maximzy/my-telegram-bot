@@ -64,13 +64,73 @@ button:active{transform:var(--lg-press)}
 input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .btn-ghost,.btn-ghost.btn{background-color:var(--lg-tint);background-image:var(--lg-sheen),linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));color:var(--text);border:1px solid rgba(255,255,255,0.16);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),var(--lg-shadow-soft);text-shadow:none}
 .btn-ghost:active,.btn-ghost.btn:active{transform:var(--lg-press);filter:brightness(1.06)}
-.btn-sm{padding:7px 14px;font-size:13px;width:auto;display:inline-block}
+.btn-sm{padding:7px 14px;font-size:13px;width:auto;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .btn-danger,.btn.btn-danger,.btn-danger.btn{background-color:rgba(239,68,68,.16);background-image:var(--lg-sheen),var(--lg-red);color:#fff;border:1px solid rgba(255,170,170,.42);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.38),var(--lg-shadow-red);text-shadow:0 1px 1px rgba(80,0,0,.28)}
 .btn-purple,.btn-purple.btn{background-color:rgba(124,58,237,.16);background-image:var(--lg-sheen),var(--lg-purple);color:#fff;width:100%;padding:14px;display:block;border-radius:14px;border:1px solid rgba(196,181,253,.42);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.38),var(--lg-shadow-purple)}
 .btn[style*="background:var(--success)"],.btn[style*="background: var(--success)"]{background-color:rgba(34,197,94,.16)!important;background-image:var(--lg-sheen),var(--lg-green)!important;color:#fff!important;border:1px solid rgba(134,239,172,.46)!important;-webkit-backdrop-filter:blur(18px) saturate(160%)!important;backdrop-filter:blur(18px) saturate(160%)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.40),var(--lg-shadow-green)!important}
 .btn[style*="#f59e0b"],button[onclick*="buyVipPack"],button[onclick="adminGrantVip()"]{background-color:rgba(255,209,102,.16)!important;background-image:var(--lg-sheen),var(--lg-gold)!important;color:#fff8e6!important;border:1px solid rgba(255,220,140,.50)!important;-webkit-backdrop-filter:blur(18px) saturate(160%)!important;backdrop-filter:blur(18px) saturate(160%)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.46),var(--lg-shadow-gold)!important;text-shadow:0 1px 1px rgba(70,40,0,.35)}
 button[onclick*="setMixCount"][style*="background:var(--acc)"]{background-color:rgba(255,45,120,.18)!important;background-image:var(--lg-sheen),var(--lg-pink)!important;border:var(--lg-border)!important;box-shadow:var(--lg-rim),0 4px 12px rgba(255,45,120,.28)!important;-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
 button[onclick*="setMixCount"][style*="background:var(--bg)"]{background:var(--lg-neutral)!important;border:var(--lg-border-soft)!important;box-shadow:var(--lg-rim-soft)!important;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);color:var(--text)!important}
+button[onclick*="setMixCount"],
+.modal-close,
+.bell-btn,
+button[onclick="closePublicProfile()"],
+button[onclick="activatePromo()"],
+button[onclick="runCalc()"],
+button[onclick="toggleAdmin('add')"],
+button[onclick="loadCart()"],
+button[onclick="loadAOrders()"],
+button[onclick="loadAPromos()"],
+button[onclick="loadAPointsPrices()"],
+button[onclick="loadAPrices()"],
+button[onclick="loadATgPrices()"],
+button[onclick="loadReferralAdminSummary()"],
+button[onclick="loadPendingWheels()"],
+button[onclick="loadWheelHistory()"],
+button[onclick="loadAdminCarts()"],
+button[onclick="loadATickets()"],
+button[onclick="loadASales()"],
+button[onclick="doLookupByUsername()"],
+button[onclick="doFind()"],
+button[onclick="sendUserTicketMsg()"],
+button[onclick*="removeFromCart"],
+button[onclick*="deletePromo"],
+button[onclick*="delReview"],
+button[onclick*="deleteCard"],
+button[onclick*="adminDeleteBonus"],
+button[onclick*="doDeleteCustomPrize"],
+button[onclick*="deleteSavedPlayer"]{
+  display:inline-flex!important;
+  align-items:center;
+  justify-content:center;
+  padding:0!important;
+  line-height:1!important;
+  min-width:0;
+  box-sizing:border-box;
+}
+button[onclick*="setMixCount"]{width:30px;height:30px;min-width:30px;min-height:30px;flex-shrink:0;font-size:18px}
+button[onclick="activatePromo()"],
+button[onclick="runCalc()"]{min-width:44px;min-height:40px;width:auto}
+button[onclick="loadCart()"],
+button[onclick="loadAOrders()"],
+button[onclick="loadAPromos()"],
+button[onclick="loadAPointsPrices()"],
+button[onclick="loadAPrices()"],
+button[onclick="loadATgPrices()"],
+button[onclick="loadReferralAdminSummary()"],
+button[onclick="loadPendingWheels()"],
+button[onclick="loadWheelHistory()"],
+button[onclick="loadAdminCarts()"],
+button[onclick="loadATickets()"],
+button[onclick="loadASales()"],
+button[onclick="doLookupByUsername()"],
+button[onclick="doFind()"],
+button[onclick="sendUserTicketMsg()"],
+button[onclick="toggleAdmin('add')"],
+button[onclick*="removeFromCart"],
+button[onclick*="deletePromo"],
+button[onclick*="delReview"],
+button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
   .btn,.btn-primary,.spin-btn,.pill-tab.active,.sub-tab.active,.chip.active,.bell-btn.on{background:linear-gradient(180deg,rgba(255,80,156,.90),rgba(176,0,90,.94))}
   .btn-ghost,.btn-ghost.btn,.chip,.sub-tab,.calc-chip,.ticket-cat,button{background:rgba(21,21,42,.92)}
@@ -188,7 +248,7 @@ button[onclick*="setMixCount"][style*="background:var(--bg)"]{background:var(--l
 .pack-name{font-size:14px;font-weight:700}
 .pack-price{font-size:14px;color:var(--acc);font-weight:800}
 .pack-side{display:flex;align-items:center;gap:8px;flex-shrink:0}
-.bell-btn{width:32px;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));color:var(--muted);font-size:15px;padding:0;line-height:30px;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s,background .18s}
+.bell-btn{width:32px;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));color:var(--muted);font-size:15px;padding:0;line-height:1;display:inline-flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s,background .18s}
 .bell-btn:active{transform:var(--lg-press)}
 .bell-btn.on{border:1px solid rgba(255,170,210,0.42);color:#fff;background-color:rgba(255,45,120,.18);background-image:var(--lg-sheen),var(--lg-pink);box-shadow:inset 0 1px 0 rgba(255,255,255,0.42),0 0 12px rgba(255,45,120,.32);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
 .live-feed{display:none;margin-bottom:10px;padding:9px 12px;border-radius:12px;border:1px solid rgba(74,222,128,.25);background:linear-gradient(135deg,#0d1a12,#101820);font-size:12px;font-weight:600;color:#d1fae5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -302,9 +362,9 @@ button[onclick*="setMixCount"][style*="background:var(--bg)"]{background:var(--l
 .modal-overlay.open{opacity:1;pointer-events:all}
 .modal{background:var(--card);border-radius:24px 24px 0 0;border-top:1px solid var(--border);padding:24px 18px 48px;width:100%;transform:translateY(100%);transition:transform .26s;position:relative}
 .modal-overlay.open .modal{transform:translateY(0)}
-.modal-close{position:absolute;top:12px;right:14px;width:34px;height:34px;border-radius:50%;font-size:18px;cursor:pointer;color:rgba(240,240,255,.86);background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));border:1px solid rgba(255,255,255,0.16);padding:0;font-weight:400;line-height:32px;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);transition:transform .16s cubic-bezier(.2,.8,.2,1)}
+.modal-close{position:absolute;top:12px;right:14px;width:34px;height:34px;border-radius:50%;font-size:18px;cursor:pointer;color:rgba(240,240,255,.86);background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));border:1px solid rgba(255,255,255,0.16);padding:0;font-weight:400;line-height:1;display:inline-flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);transition:transform .16s cubic-bezier(.2,.8,.2,1)}
 .modal-close:active{transform:var(--lg-press)}
-button[onclick="closePublicProfile()"]{width:32px;height:32px;border-radius:50%;background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04))!important;border:1px solid rgba(255,255,255,0.16)!important;color:rgba(240,240,255,.86)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);padding:0!important;line-height:30px}
+button[onclick="closePublicProfile()"]{width:32px;height:32px;border-radius:50%;background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04))!important;border:1px solid rgba(255,255,255,0.16)!important;color:rgba(240,240,255,.86)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);padding:0!important;line-height:1;display:inline-flex;align-items:center;justify-content:center}
 .prize-big{text-align:center;padding:16px 0 8px}
 .prize-big-icon{font-size:62px;margin-bottom:12px}
 .prize-big-name{font-size:22px;font-weight:900;margin-bottom:6px}

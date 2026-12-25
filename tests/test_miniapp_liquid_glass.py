@@ -92,6 +92,14 @@ class MiniAppLiquidGlassTests(unittest.TestCase):
         self.assertIn("transform:var(--lg-press)", css)
         self.assertIn("button:disabled", css)
         self.assertIn("@supports not", css)
+        self.assertIn('button[onclick*="setMixCount"]', css)
+        self.assertIn("display:inline-flex!important", css)
+        self.assertIn("align-items:center", css)
+        self.assertIn("justify-content:center", css)
+        self.assertIn("padding:0!important", css)
+        self.assertIn("line-height:1!important", css)
+        self.assertIn('id="shopMix"', self.html)
+        self.assertIn("setMixCount(", self.html)
 
     def test_pill_bars_and_bottom_nav_stay_glass_and_functional(self):
         html = self.html
