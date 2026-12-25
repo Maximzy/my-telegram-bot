@@ -396,6 +396,37 @@ def gift_pack_names():
     return {str(item) for item in gifts}
 
 
+def is_active_cart_pack(pack) -> bool:
+    """Sellable cart rows only. Discontinued old Telegram gifts never count."""
+    name = str(pack or "").strip()
+    if not name or name in gift_pack_names():
+        return False
+    known = _ctx.get("all_packs") or {}
+    if known and name not in known:
+        return False
+    return True
+
+
+def purge_discontinued_cart_gifts():
+    purge = _ctx.get("purge_discontinued_cart_gifts")
+    if purge:
+        try:
+            return purge()
+        except Exception as exc:
+            logging.warning(f"discontinued gift cart purge failed: {exc}")
+            return 0
+    gifts = tuple(gift_pack_names())
+    if not gifts:
+        return 0
+    placeholders = ",".join("?" for _ in gifts)
+    try:
+        _db_exec(f"DELETE FROM cart WHERE pack IN ({placeholders})", gifts)
+    except Exception as exc:
+        logging.warning(f"discontinued gift cart purge failed: {exc}")
+        return 0
+    return 0
+
+
 def is_auto_pricing_pack(pack):
     """Auto-pricing applies only to PUBG packs, never Telegram gifts/Stars/Premium."""
     name = str(pack or "")
@@ -1204,6 +1235,7 @@ def cart_progress_for_user(user_id):
     price_fn = _ctx.get("get_effective_price")
     bulk_fn = _ctx.get("get_all_effective_prices")
     price_map = None
+    purge_discontinued_cart_gifts()
     if bulk_fn:
         try:
             price_map = bulk_fn() or {}
@@ -1216,6 +1248,8 @@ def cart_progress_for_user(user_id):
         rows = []
     for row in rows:
         pack = row[0]
+        if not is_active_cart_pack(pack):
+            continue
         if price_map is not None and pack in price_map:
             total += int(price_map.get(pack) or 0)
         elif price_fn:
@@ -2235,6 +2269,7 @@ def remind_abandoned_carts(now=None):
     delay_min = settings["abandoned_cart_delay_min"]
     cooldown_h = settings["abandoned_cart_cooldown_hours"]
     now = now or datetime.now()
+    purge_discontinued_cart_gifts()
     try:
         rows = _db_query("SELECT user_id, MIN(added_at), MAX(added_at) FROM cart GROUP BY user_id")
     except Exception as exc:
@@ -2246,6 +2281,13 @@ def remind_abandoned_carts(now=None):
     for user_id, first_added, last_added in rows:
         uid = _parse_int(user_id, 0) or 0
         if uid <= 0 or _is_banned(uid):
+            skipped += 1
+            continue
+        try:
+            pack_rows = _db_query("SELECT pack FROM cart WHERE user_id=?", (uid,))
+        except Exception:
+            pack_rows = []
+        if not any(is_active_cart_pack(row[0]) for row in (pack_rows or [])):
             skipped += 1
             continue
         added_dt = _parse_dt(first_added) or _parse_dt(last_added)
