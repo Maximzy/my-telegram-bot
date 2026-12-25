@@ -879,7 +879,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="tgPayReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
       </div>
-      <div class="card">
+      <div class="card" id="tgPayMethodCard" style="display:none">
+        <div class="section-title" style="margin-top:0">Спосіб оплати</div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-sm" id="tgPayMethodCardBtn" style="flex:1" onclick="selectTgPayMethod('card')">💳 Картка (UAH)</button>
+          <button type="button" class="btn-ghost btn btn-sm" id="tgPayMethodCryptoBtn" style="flex:1" onclick="selectTgPayMethod('crypto')">💎 Крипта (GRAM / USDT TON)</button>
+        </div>
+      </div>
+      <div class="card" id="tgPayCardBox">
         <div class="section-title" style="margin-top:0">💳 Оплата карткою</div>
         <div id="tgPayCardSelector" style="margin-bottom:10px"></div>
         <div style="font-size:17px;font-weight:700;letter-spacing:2px;color:var(--acc);cursor:pointer;margin-bottom:6px" id="tgPayCardDisplay" onclick="copyTgCard()">—</div>
@@ -894,6 +901,32 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="tgPayReceiptPreview" style="display:none;margin-top:8px"></div>
           <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
           <input type="url" id="tgPayReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
+        </div>
+      </div>
+      <div class="card" id="tgPayCryptoBox" style="display:none">
+        <div class="section-title" style="margin-top:0">💎 Оплата криптою</div>
+        <div id="tgPayCryptoSelector" style="margin-bottom:10px"></div>
+        <div id="tgPayCryptoUnavailable" style="display:none;font-size:12px;color:#e8a0a0;margin-bottom:8px;line-height:1.45"></div>
+        <div id="tgPayCryptoDetails" style="display:none">
+          <div style="display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(90,170,255,.15);color:#8ec8ff;margin-bottom:8px">Мережа: TON</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Сума до сплати</div>
+          <div id="tgPayCryptoAmount" style="font-size:24px;font-weight:900;color:var(--acc);margin-bottom:6px">—</div>
+          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAmount()">📋 Скопіювати суму</button>
+          <div id="tgPayCryptoRate" style="font-size:12px;color:var(--muted);margin-bottom:10px"></div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Адреса гаманця</div>
+          <div id="tgPayCryptoAddress" style="font-size:13px;font-weight:700;word-break:break-all;color:var(--acc);cursor:pointer;margin-bottom:6px" onclick="copyTgCryptoAddress()">—</div>
+          <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyTgCryptoAddress()">📋 Скопіювати адресу</button>
+          <div id="tgPayCryptoMemo" style="display:none;font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+          <div style="font-size:12px;color:#ffd166;line-height:1.45;margin-bottom:10px">Надсилайте лише в мережі TON. Не використовуйте TRC20 / ERC20 — інакше платіж може загубитися.</div>
+          <div class="section-title" style="margin-top:0">📎 Підтвердження оплати</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Скріншот квитанції</label>
+          <input type="file" id="tgCryptoReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('tgCrypto')">
+          <div id="tgCryptoReceiptPreview" style="display:none;margin-top:8px"></div>
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Або посилання на квитанцію</label>
+          <input type="url" id="tgCryptoReceiptUrl" placeholder="https://..." inputmode="url" autocomplete="off">
+          <label style="font-size:12px;color:var(--muted);display:block;margin:10px 0 6px">Хеш транзакції (необов'язково)</label>
+          <input type="text" id="tgCryptoTxHash" placeholder="TX hash" autocomplete="off">
         </div>
       </div>
       <div class="card" style="background:linear-gradient(135deg,#0d1a0d,#111e11);border-color:rgba(74,222,128,.2)">
@@ -1513,6 +1546,17 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="section-title" style="margin-top:16px">💎 Telegram Premium</div>
         <div id="aTgPremList" style="margin-top:6px"></div>
         <div class="divider"></div>
+        <div style="font-weight:700;font-size:16px;margin:8px 0">💠 Ціни Fragment</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Живі базові ціни Stars і Premium з fragment.com. Якщо Fragment недоступний, магазин лишає ваші ціни в гривнях.</div>
+        <div id="fragmentPriceBox" class="card" style="padding:12px 14px;margin-bottom:10px"><div class="muted-text">Завантаження...</div></div>
+        <button class="btn-ghost btn" style="width:100%;margin-bottom:10px" onclick="refreshFragmentPrices()">🔄 Оновити з Fragment</button>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4;margin-bottom:8px">
+          <input type="checkbox" id="fragmentAutoPriceToggle"> <span>Рахувати від ціни Fragment + націнка %</span>
+        </label>
+        <label style="font-size:12px;color:var(--muted)">Націнка %</label>
+        <input type="number" id="fragmentMarkupInput" min="0" max="500" step="0.1" placeholder="0" style="margin-bottom:10px">
+        <button class="btn-ghost btn" style="width:100%;margin-bottom:10px" onclick="saveFragmentPricing()">💾 Зберегти автоціну Fragment</button>
+        <div class="divider"></div>
         <button class="btn" onclick="doSaveTgPrices()">💾 Зберегти всі зміни</button>
       </div>
 
@@ -1896,6 +1940,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <button class="btn-primary" id="cardFormSubmitBtn" onclick="saveCard()" style="width:100%">➕ Додати</button>
           <button class="btn-ghost btn" id="cardFormCancelBtn" onclick="resetCardForm()" style="width:100%;margin-top:8px;display:none">Скасувати редагування</button>
         </div>
+        <div class="divider"></div>
+        <div style="font-weight:700;font-size:16px;margin:12px 0">💎 Crypto Wallets (Telegram)</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.45">Гаманці для оплати Telegram Stars і Premium. Покупець надсилає GRAM або USDT у мережі TON і завантажує квитанцію — так само, як для карток інших банків.</div>
+        <div id="cryptoWalletsAdmin"><div class="muted-text">Завантаження...</div></div>
       </div>
 
       <!-- Sales / Promotions -->
@@ -2549,8 +2597,8 @@ function loadAdminPane(tab) {
   else if (tab === 'apromos') loadAPromos();
   else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
   else if (tab === 'apointsprices') loadAPointsPrices();
-  else if (tab === 'acards') loadACards();
-  else if (tab === 'atgprices') loadATgPrices();
+  else if (tab === 'acards') { loadACards(); loadACryptoWallets(); }
+  else if (tab === 'atgprices') { loadATgPrices(); loadFragmentAdmin(); }
   else if (tab === 'areviews') loadAReviews();
   else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
   else if (tab === 'atickets') loadATickets();
@@ -3239,7 +3287,11 @@ function goToPaymentDirect() {
 let _payCards = [];
 let _selectedCardIdx = 0;
 let _lastOrderNeedsManualReview = false;
-const _receiptFiles = { pay: null, tgPay: null };
+const _receiptFiles = { pay: null, tgPay: null, tgCrypto: null };
+let _tgPayMethod = 'card';
+let _tgCryptoWallets = [];
+let _tgSelectedCrypto = '';
+let _tgPaymentOptions = null;
 const MONO_FALLBACK_CARD = { id: 'monobank', bank_name: 'Monobank', card_number: '4874070020367247', holder_name: '', note: '', is_monobank: true, requires_receipt: false };
 
 function selectedPayCard() {
@@ -3347,7 +3399,7 @@ function copyPaidSpinCard() {
     .catch(() => {});
 }
 
-const _receiptPreviewUrls = { pay: null, tgPay: null };
+const _receiptPreviewUrls = { pay: null, tgPay: null, tgCrypto: null };
 
 function clearReceiptInputs(prefix) {
   if (_receiptPreviewUrls[prefix]) {
@@ -3364,7 +3416,7 @@ function clearReceiptInputs(prefix) {
 }
 
 function clearAllReceiptInputs() {
-  ['pay', 'tgPay'].forEach(clearReceiptInputs);
+  ['pay', 'tgPay', 'tgCrypto'].forEach(clearReceiptInputs);
 }
 
 function onReceiptFilePicked(prefix) {
@@ -3426,9 +3478,12 @@ async function uploadReceiptFile(file) {
 }
 
 async function collectReceiptProof(prefix) {
-  if (checkoutFullyCoveredByReferral(prefix === 'tgPay' ? 'tg' : 'pay')) return { ok: true, payload: {} };
-  const card = selectedPayCard();
-  if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
+  const referralKind = (prefix === 'tgPay' || prefix === 'tgCrypto') ? 'tg' : 'pay';
+  if (checkoutFullyCoveredByReferral(referralKind)) return { ok: true, payload: {} };
+  if (prefix !== 'tgCrypto') {
+    const card = selectedPayCard();
+    if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
+  }
   const file = _receiptFiles[prefix] || (document.getElementById(prefix + 'ReceiptFile')?.files || [])[0] || null;
   const url = receiptUrlValue(prefix);
   if (url && !isValidReceiptUrl(url)) {
@@ -3732,6 +3787,7 @@ function goToTgPay() {
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
   loadPayCards();
+  loadTgPaymentOptions();
   prepareTgPayReferral();
   showWithAnim(document.getElementById('shopTgPay'));
 }
@@ -3756,6 +3812,173 @@ function copyTgCard() {
   copyCard();
 }
 
+function selectedTgCryptoWallet() {
+  return (_tgCryptoWallets || []).find(w => String(w.code) === String(_tgSelectedCrypto)) || (_tgCryptoWallets || [])[0] || null;
+}
+
+function ceilCryptoAmount(raw, currency, rateUah) {
+  const value = Number(raw) || 0;
+  if (value <= 0) return '0';
+  if (String(currency) === 'USDT_TON' || String(currency) === 'USDT') {
+    const rounded = Math.ceil((value - 1e-12) * 100) / 100;
+    return Math.max(0.01, rounded).toFixed(2);
+  }
+  if (Number(rateUah) > 0 && Number(rateUah) < 1) {
+    return String(Math.max(1, Math.ceil(value - 1e-12)));
+  }
+  const rounded = Math.ceil((value - 1e-12) * 100) / 100;
+  return Math.max(0.01, rounded).toFixed(2);
+}
+
+function tgPayableNow() {
+  const chk = document.getElementById('tgPayUseReferral');
+  const payable = checkoutPayableBeforeReferral('tg');
+  if (!chk || !chk.checked) return payable;
+  const input = document.getElementById('tgPayReferralAmount');
+  let want = parseFloat(String(input?.value || '').replace(',', '.'));
+  if (!Number.isFinite(want) || want <= 0) want = Math.min(_tgPayReferralBalance, payable);
+  const applied = Math.min(want, _tgPayReferralBalance, payable);
+  return Math.round(Math.max(0, payable - applied) * 100) / 100;
+}
+
+function refreshTgCryptoQuote() {
+  const wallet = selectedTgCryptoWallet();
+  const amountEl = document.getElementById('tgPayCryptoAmount');
+  const rateEl = document.getElementById('tgPayCryptoRate');
+  const addrEl = document.getElementById('tgPayCryptoAddress');
+  const memoEl = document.getElementById('tgPayCryptoMemo');
+  const details = document.getElementById('tgPayCryptoDetails');
+  const unavail = document.getElementById('tgPayCryptoUnavailable');
+  if (!wallet) {
+    if (details) details.style.display = 'none';
+    return;
+  }
+  if (addrEl) addrEl.textContent = wallet.address || '—';
+  if (memoEl) {
+    memoEl.style.display = wallet.memo ? '' : 'none';
+    memoEl.textContent = wallet.memo ? `Memo / коментар: ${wallet.memo}` : '';
+  }
+  if (!wallet.available) {
+    if (details) details.style.display = 'none';
+    if (unavail) {
+      unavail.style.display = '';
+      unavail.textContent = wallet.unavailable_message || 'Криптооплата тимчасово недоступна. Спробуйте оплату карткою.';
+    }
+    return;
+  }
+  if (unavail) unavail.style.display = 'none';
+  if (details) details.style.display = '';
+  const payable = tgPayableNow();
+  const original = checkoutPayableBeforeReferral('tg');
+  const rate = Number(wallet.rate_uah) || 0;
+  const opts = _tgPaymentOptions || {};
+  let display = '—';
+  let raw = 0;
+  if (opts.fragment_auto_price_enabled && opts.fragment && opts.fragment.fragment_available) {
+    const markup = 1 + (Number(opts.fragment_markup_pct) || 0) / 100;
+    const packName = String(document.getElementById('tgPayPackName')?.textContent || '');
+    let usd = 0;
+    const starsMatch = packName.match(/(\d+)\s*Зірок/i);
+    if (starsMatch && opts.fragment.stars && opts.fragment.stars.usd_per_star) {
+      usd = Number(opts.fragment.stars.usd_per_star) * parseInt(starsMatch[1], 10);
+    } else if (opts.fragment.premium) {
+      if (packName.includes('3 міс')) usd = Number((opts.fragment.premium['3'] || {}).usd || 0);
+      else if (packName.includes('6 міс')) usd = Number((opts.fragment.premium['6'] || {}).usd || 0);
+      else if (packName.includes('12 міс')) usd = Number((opts.fragment.premium['12'] || {}).usd || 0);
+    }
+    if (usd > 0) {
+      usd *= markup;
+      if (original > 0) usd *= Math.max(0, payable / original);
+      if (wallet.code === 'USDT_TON') raw = usd;
+      else if (Number(opts.rates?.gram_usd) > 0) raw = usd / Number(opts.rates.gram_usd);
+    }
+  }
+  if (!raw && rate > 0 && payable > 0) raw = payable / rate;
+  if (raw > 0) {
+    display = ceilCryptoAmount(raw, wallet.code, rate) + (wallet.code === 'GRAM' ? ' GRAM' : ' USDT');
+  } else if (payable <= 0) {
+    display = '0';
+  }
+  if (amountEl) amountEl.textContent = display;
+  if (rateEl) {
+    const unit = wallet.code === 'GRAM' ? 'GRAM' : 'USDT';
+    rateEl.textContent = rate > 0 ? `1 ${unit} ≈ ${rate.toFixed(2)} грн` : '';
+  }
+}
+
+function renderTgCryptoSelector() {
+  const sel = document.getElementById('tgPayCryptoSelector');
+  if (!sel) return;
+  sel.innerHTML = (_tgCryptoWallets || []).map(w => {
+    const active = String(w.code) === String(_tgSelectedCrypto);
+    const status = w.available ? '' : ' · тимчасово недоступно';
+    return `<div onclick="selectTgCryptoWallet('${esc(w.code)}')" style="padding:9px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--acc)' : 'var(--border)'};background:${active ? 'rgba(255,200,100,.07)' : 'var(--card2)'}">
+      <div style="font-size:13px;font-weight:700">${esc(w.label)}${status}</div>
+      <div style="font-size:11px;color:var(--muted)">Мережа: TON</div>
+    </div>`;
+  }).join('');
+  refreshTgCryptoQuote();
+}
+
+function renderTgPayMethodUi() {
+  const methodCard = document.getElementById('tgPayMethodCard');
+  const cardBox = document.getElementById('tgPayCardBox');
+  const cryptoBox = document.getElementById('tgPayCryptoBox');
+  const hasCrypto = (_tgCryptoWallets || []).length > 0;
+  if (methodCard) methodCard.style.display = hasCrypto ? '' : 'none';
+  if (!hasCrypto) _tgPayMethod = 'card';
+  const cardBtn = document.getElementById('tgPayMethodCardBtn');
+  const cryptoBtn = document.getElementById('tgPayMethodCryptoBtn');
+  if (cardBtn) cardBtn.className = _tgPayMethod === 'card' ? 'btn btn-sm' : 'btn-ghost btn btn-sm';
+  if (cryptoBtn) cryptoBtn.className = _tgPayMethod === 'crypto' ? 'btn btn-sm' : 'btn-ghost btn btn-sm';
+  if (cardBox) cardBox.style.display = _tgPayMethod === 'crypto' ? 'none' : '';
+  if (cryptoBox) cryptoBox.style.display = _tgPayMethod === 'crypto' ? '' : 'none';
+  if (_tgPayMethod === 'crypto') renderTgCryptoSelector();
+}
+
+function selectTgPayMethod(method) {
+  _tgPayMethod = method === 'crypto' ? 'crypto' : 'card';
+  renderTgPayMethodUi();
+}
+
+function selectTgCryptoWallet(code) {
+  _tgSelectedCrypto = code;
+  renderTgCryptoSelector();
+}
+
+async function loadTgPaymentOptions() {
+  _tgPayMethod = 'card';
+  _tgCryptoWallets = [];
+  _tgSelectedCrypto = '';
+  try {
+    const r = await api('/api/tg/payment_options');
+    _tgPaymentOptions = r && r.ok ? r : null;
+    _tgCryptoWallets = (r && r.crypto_wallets) || [];
+    if (_tgCryptoWallets.length) _tgSelectedCrypto = _tgCryptoWallets[0].code;
+  } catch (e) {
+    _tgPaymentOptions = null;
+    _tgCryptoWallets = [];
+  }
+  renderTgPayMethodUi();
+}
+
+function copyTgCryptoAmount() {
+  const text = String(document.getElementById('tgPayCryptoAmount')?.textContent || '').replace(/[^\d.]/g, '');
+  if (!text) return;
+  navigator.clipboard?.writeText(text)
+    .then(() => toast('Суму скопійовано!', 'success'))
+    .catch(() => {});
+}
+
+function copyTgCryptoAddress() {
+  const wallet = selectedTgCryptoWallet();
+  const addr = String(wallet?.address || document.getElementById('tgPayCryptoAddress')?.textContent || '').trim();
+  if (!addr || addr === '—') return;
+  navigator.clipboard?.writeText(addr)
+    .then(() => toast('Адресу скопійовано!', 'success'))
+    .catch(() => {});
+}
+
 async function submitTgOrder() {
   const token = currentUiNav();
   const tgTag = document.getElementById('tgPayTag').textContent.trim();
@@ -3764,7 +3987,8 @@ async function submitTgOrder() {
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
   btn.disabled = true; btn.textContent = 'Відправляємо...';
-  const proof = await collectReceiptProof('tgPay');
+  const cryptoPay = _tgPayMethod === 'crypto' && !checkoutFullyCoveredByReferral('tg');
+  const proof = await collectReceiptProof(cryptoPay ? 'tgCrypto' : 'tgPay');
   if (!proof.ok) {
     btn.disabled = false; btn.textContent = paySubmitLabel('tg');
     toast(proof.error, 'error');
@@ -3773,20 +3997,38 @@ async function submitTgOrder() {
   const tgPayload = {
     user_id: uid, username: uname,
     pack: packName, tg_tag: tgTag, amount,
-    ...paymentPayloadFields(), ...proof.payload
+    ...proof.payload
   };
+  if (cryptoPay) {
+    const wallet = selectedTgCryptoWallet();
+    if (!wallet || !wallet.available) {
+      btn.disabled = false; btn.textContent = paySubmitLabel('tg');
+      toast((wallet && wallet.unavailable_message) || 'Криптооплата тимчасово недоступна. Спробуйте оплату карткою.', 'error');
+      return;
+    }
+    tgPayload.payment_method = wallet.payment_method;
+    tgPayload.crypto_currency = wallet.code;
+    const tx = (document.getElementById('tgCryptoTxHash')?.value || '').trim();
+    if (tx) tgPayload.crypto_tx_hash = tx;
+  } else {
+    Object.assign(tgPayload, paymentPayloadFields());
+    tgPayload.payment_method = 'card';
+  }
   Object.assign(tgPayload, referralCheckoutPayload('tg'));
   const r = await api('/api/submit-tg-order', 'POST', tgPayload);
   btn.disabled = false; btn.textContent = paySubmitLabel('tg');
   if (r.ok) {
     clearReceiptInputs('tgPay');
+    clearReceiptInputs('tgCrypto');
+    const txEl = document.getElementById('tgCryptoTxHash');
+    if (txEl) txEl.value = '';
     if (!canApplyShopNav(token, 'shopTgPay')) {
       toast('Замовлення створено', 'success');
       return;
     }
     document.getElementById('shopTgPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
-    applyDonePayUi(!!r.fully_covered_by_referral || cardRequiresReceipt(selectedPayCard()));
+    applyDonePayUi(!!r.fully_covered_by_referral || cryptoPay || cardRequiresReceipt(selectedPayCard()));
     if (r.fully_covered_by_referral) {
       const hint = document.getElementById('donePayHint');
       if (hint) hint.textContent = 'Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.';
@@ -4908,7 +5150,9 @@ async function loadAOrders() {
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">
         ${esc(o.user)} · ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''}<br>
-        ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : ''}
+        ${esc(o.created_at)} · <b>${esc(o.amount)} грн</b>${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.crypto_label ? ` · <span style="color:#8ec8ff;font-weight:600">${esc(o.crypto_label)}</span>` : (o.payment_bank ? ` · <span style="color:#ffd166;font-weight:600">🏦 ${esc(o.payment_bank)}</span>` : '')}
+        ${o.crypto_wallet_address ? `<br>📬 ${esc(o.crypto_wallet_address)}` : ''}
+        ${o.crypto_tx_hash ? `<br>🔗 TX: ${esc(o.crypto_tx_hash)}` : ''}
         ${o.receipt_url ? `<br>📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}
       </div>
       ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
@@ -5357,7 +5601,7 @@ async function doFind() {
       <div class="order-header"><span class="order-id">#${esc(o.id)}</span><span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span></div>
       <div class="order-pack">${esc(o.pack)}</div>
       <div class="order-meta">${esc(o.user)} · Chat ID: ${esc(String(o.chat_id))}</div>
-      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
+      <div class="order-meta">🎮 ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(String(o.amount))} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн реф.` : ''}${o.crypto_label ? ` · <span style="color:#8ec8ff">${esc(o.crypto_label)}</span>` : (o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : '')}${o.receipt_url ? ` · 📎 <a href="${esc(o.receipt_url)}" target="_blank" rel="noopener" style="color:var(--acc)">Квитанція</a>` : ''}</div>
       ${o.receipt_id ? `<button class="btn-ghost btn btn-sm" style="width:100%;margin-top:8px" onclick="showAdminReceipt('${esc(o.receipt_id)}')">🧾 Скрін чека</button>` : ''}
       ${o.status === 'pending' ? `<div class="order-acts">
         <button class="btn btn-sm" style="background:var(--success)" onclick="aAction('${esc(o.id)}','ok')">✅ Виконано</button>
@@ -5448,9 +5692,24 @@ function applyReferralPayUi(kind) {
       ? `Спишемо ${applied.toFixed(2)} грн з реферального балансу. До сплати карткою: ${remaining.toFixed(2)} грн.`
       : '';
   }
-  const card = cardBox ? cardBox.querySelector('.card:nth-of-type(2)') : null;
-  if (card && card.querySelector(isTg ? '#tgPayCardSelector' : '#payCardSelector')) {
-    card.style.display = remaining <= 0 && applied > 0 ? 'none' : '';
+  if (isTg) {
+    const hidePay = remaining <= 0 && applied > 0;
+    const methodCard = document.getElementById('tgPayMethodCard');
+    const cardPay = document.getElementById('tgPayCardBox');
+    const cryptoPay = document.getElementById('tgPayCryptoBox');
+    if (hidePay) {
+      if (methodCard) methodCard.style.display = 'none';
+      if (cardPay) cardPay.style.display = 'none';
+      if (cryptoPay) cryptoPay.style.display = 'none';
+    } else {
+      renderTgPayMethodUi();
+    }
+    refreshTgCryptoQuote();
+  } else {
+    const card = cardBox ? cardBox.querySelector('.card:nth-of-type(2)') : null;
+    if (card && card.querySelector('#payCardSelector')) {
+      card.style.display = remaining <= 0 && applied > 0 ? 'none' : '';
+    }
   }
   if (payBtn && !payBtn.disabled) payBtn.textContent = paySubmitLabel(kind);
 }
@@ -6764,6 +7023,88 @@ async function deleteCard(id) {
 async function toggleCard(id) {
   const r = await api('/api/admin/toggle-card', 'POST', { card_id: id });
   if (r.ok) { loadACards(); } else toast(r.error || 'Помилка', 'error');
+}
+
+async function loadACryptoWallets() {
+  const el = document.getElementById('cryptoWalletsAdmin');
+  if (!el) return;
+  el.innerHTML = '<div class="empty"><div class="spinner" style="width:18px;height:18px"></div></div>';
+  const r = await api('/api/admin/crypto-wallets');
+  if (!r.ok) { el.innerHTML = `<div class="empty" style="color:#e55">${esc(r.error || 'Помилка')}</div>`; return; }
+  const wallets = r.wallets || [];
+  el.innerHTML = wallets.map(w => `
+    <div class="card" style="padding:12px 14px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div style="font-weight:700">${esc(w.label)} ${w.enabled ? '🟢' : '🔴'}</div>
+        <button class="btn-ghost btn btn-sm" onclick="toggleCryptoWallet('${esc(w.code)}')">${w.enabled ? 'Вимк.' : 'Увімк.'}</button>
+      </div>
+      <input id="cryptoAddr_${esc(w.code)}" type="text" class="input-field" placeholder="Адреса гаманця TON" value="${esc(w.address || '')}" style="margin-bottom:8px">
+      <input id="cryptoMemo_${esc(w.code)}" type="text" class="input-field" placeholder="Memo / коментар (необов'язково)" value="${esc(w.memo || '')}" style="margin-bottom:8px">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">${w.available ? `Курс: 1 ${w.code === 'GRAM' ? 'GRAM' : 'USDT'} ≈ ${Number(w.rate_uah || 0).toFixed(2)} грн` : (w.unavailable_message || 'Курс тимчасово недоступний')}</div>
+      <button class="btn btn-sm" style="width:100%" onclick="saveCryptoWallet('${esc(w.code)}')">💾 Зберегти ${esc(w.label)}</button>
+    </div>`).join('') || '<div class="empty">Гаманці ще не створені</div>';
+}
+
+async function saveCryptoWallet(code) {
+  const address = (document.getElementById('cryptoAddr_' + code)?.value || '').trim();
+  const memo = (document.getElementById('cryptoMemo_' + code)?.value || '').trim();
+  const current = ((await api('/api/admin/crypto-wallets')).wallets || []).find(w => w.code === code) || {};
+  const r = await api('/api/admin/save-crypto-wallet', 'POST', { code, address, memo, enabled: current.enabled || !!address });
+  if (r.ok) { toast(r.message || 'Збережено', 'success'); loadACryptoWallets(); }
+  else toast(r.error || 'Помилка', 'error');
+}
+
+async function toggleCryptoWallet(code) {
+  const r = await api('/api/admin/toggle-crypto-wallet', 'POST', { code });
+  if (r.ok) loadACryptoWallets();
+  else toast(r.error || 'Помилка', 'error');
+}
+
+function renderFragmentAdmin(payload) {
+  const box = document.getElementById('fragmentPriceBox');
+  const toggle = document.getElementById('fragmentAutoPriceToggle');
+  const markup = document.getElementById('fragmentMarkupInput');
+  if (toggle) toggle.checked = !!payload.fragment_auto_price_enabled;
+  if (markup && payload.fragment_markup_pct != null) markup.value = payload.fragment_markup_pct;
+  if (!box) return;
+  if (!payload.fragment_available) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--muted)">${esc(payload.error || 'Fragment тимчасово недоступний. Використовуються ваші ціни в гривнях.')}</div>`;
+    return;
+  }
+  const stars = payload.stars || {};
+  const prem = payload.premium || {};
+  const p3 = prem['3'] || {};
+  const p6 = prem['6'] || {};
+  const p12 = prem['12'] || {};
+  box.innerHTML = `
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Оновлено: ${esc(payload.updated_at_iso || '—')}${payload.stale ? ' · показано збережений курс' : ''}</div>
+    <div style="font-size:13px;margin-bottom:4px">⭐ 1 Star: <b>$${Number(stars.usd_per_star || 0).toFixed(4)}</b> · ${Number(stars.ton_per_star || 0).toFixed(4)} TON</div>
+    <div style="font-size:13px;margin-bottom:8px">⭐ 100 Stars: <b>$${Number(stars.usd_per_100 || 0).toFixed(2)}</b> · ${Number(stars.ton_per_100 || 0).toFixed(2)} TON</div>
+    <div style="font-size:13px">💎 Premium 3 міс: <b>$${Number(p3.usd || 0).toFixed(2)}</b> · ${Number(p3.ton || 0).toFixed(2)} TON</div>
+    <div style="font-size:13px">💎 Premium 6 міс: <b>$${Number(p6.usd || 0).toFixed(2)}</b> · ${Number(p6.ton || 0).toFixed(2)} TON</div>
+    <div style="font-size:13px">💎 Premium 12 міс: <b>$${Number(p12.usd || 0).toFixed(2)}</b> · ${Number(p12.ton || 0).toFixed(2)} TON</div>
+    ${payload.ton_usd ? `<div style="font-size:11px;color:var(--muted);margin-top:6px">TON/USD на Fragment: ${Number(payload.ton_usd).toFixed(4)}</div>` : ''}
+  `;
+}
+
+async function loadFragmentAdmin() {
+  const r = await api('/api/admin/fragment-prices');
+  renderFragmentAdmin(r || {});
+}
+
+async function refreshFragmentPrices() {
+  const r = await api('/api/admin/refresh-fragment-prices', 'POST', {});
+  renderFragmentAdmin(r || {});
+  if (r.fragment_available) toast('Ціни Fragment оновлено', 'success');
+  else toast(r.error || 'Fragment тимчасово недоступний', 'error');
+}
+
+async function saveFragmentPricing() {
+  const enabled = !!document.getElementById('fragmentAutoPriceToggle')?.checked;
+  const markup = parseFloat(String(document.getElementById('fragmentMarkupInput')?.value || '0').replace(',', '.')) || 0;
+  const r = await api('/api/admin/save-fragment-pricing', 'POST', { enabled, markup_pct: markup });
+  if (r.ok) { toast(r.message || 'Збережено', 'success'); loadFragmentAdmin(); loadATgPrices(); }
+  else toast(r.error || 'Помилка', 'error');
 }
 
 // ─── SALES ADMIN ────────────────────────────────────────────────────────────

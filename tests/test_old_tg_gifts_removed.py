@@ -440,7 +440,7 @@ class OldTelegramGiftsRemovedTests(unittest.TestCase):
         self.assertNotIn("GIFT_PACK_NAMES", html)
         self.assertNotIn("isGiftPackName", html)
         self.assertNotIn("gift: null", html)
-        self.assertIn("const _receiptPreviewUrls = { pay: null, tgPay: null };", html)
+        self.assertIn("const _receiptPreviewUrls = { pay: null, tgPay: null, tgCrypto: null };", html)
         scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
         self.assertTrue(scripts, "miniapp.html is missing an inline <script> block")
         extracted = Path(tempfile.mkdtemp(prefix="nezuko-gift-js-")) / "miniapp-inline.js"
