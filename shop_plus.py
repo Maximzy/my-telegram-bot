@@ -682,11 +682,9 @@ def _configured_miniapp_url():
 
 def telegram_startapp_link(start_param=""):
     """Channel/url buttons must open the Mini App inside Telegram, not a bare web URL."""
-    param = str(start_param or "").strip()
+    param = str(start_param or "").strip() or "shop"
     bot = bot_username()
-    if param:
-        return f"https://t.me/{bot}?startapp={urllib.parse.quote(param)}"
-    return f"https://t.me/{bot}"
+    return f"https://t.me/{bot}?startapp={urllib.parse.quote(param)}"
 
 
 def miniapp_webapp_url(start_param=""):
@@ -2357,17 +2355,17 @@ def _send_markup(chat_id, text, markup):
         except Exception:
             return False
         if isinstance(result, tuple):
-            return bool(result[0])
-        return result is not False
+            return bool(result[0]) is True
+        return bool(result) is True
     fn = _ctx.get("send_tg_message")
     if fn:
         try:
             result = fn(chat_id, text, reply_markup=markup)
-            return result is not False
+            return bool(result) is True
         except TypeError:
             try:
-                fn(chat_id, text)
-                return True
+                result = fn(chat_id, text)
+                return bool(result) is True
             except Exception:
                 return False
         except Exception:

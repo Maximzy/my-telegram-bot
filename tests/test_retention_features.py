@@ -348,6 +348,7 @@ class RetentionFeatureTests(unittest.TestCase):
         markup = json.loads(channel_posts[0]["payload"].get("reply_markup") or "{}")
         url = markup["inline_keyboard"][0][0]["url"]
         self.assertTrue(url.startswith("https://t.me/"), url)
+        self.assertIn("startapp=", url)
         self.assertNotIn("example.test", url)
         self.assertNotIn("60 UC", url)
 
@@ -384,6 +385,10 @@ class RetentionFeatureTests(unittest.TestCase):
         self.assertTrue(channel.startswith("https://t.me/"), channel)
         self.assertIn("startapp=pack_uc_60", channel)
         self.assertNotIn("example.test", channel)
+        root = self.plus.telegram_startapp_link("")
+        self.assertTrue(root.startswith("https://t.me/"), root)
+        self.assertIn("startapp=", root)
+        self.assertTrue(root.endswith("startapp=shop") or "?startapp" in root)
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
         self.assertIn("initDataUnsafe?.start_param", html)
         self.assertIn("startapp", html)
@@ -520,7 +525,7 @@ class RetentionFeatureTests(unittest.TestCase):
         markup = json.loads(next(call for call in self.api_calls if call["method"] == "sendMessage")["payload"]["reply_markup"])
         url = markup["inline_keyboard"][0][0]["url"]
         self.assertTrue(url.startswith("https://t.me/"), url)
-        self.assertNotIn("startapp=", url)
+        self.assertIn("startapp=", url)
         self.assertNotIn("example.test", url)
 
         self.api_calls.clear()
@@ -689,6 +694,35 @@ class RetentionFeatureTests(unittest.TestCase):
             self.assertFalse(missed)
         finally:
             self.plus.configure(telegram_sender=original)
+
+        none_user = 882097
+        none_expires = (datetime.now() + timedelta(days=2, hours=12)).strftime("%Y-%m-%d %H:%M:%S")
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO user_vip (user_id, tier, expires_at, granted_at, source, order_id) VALUES (?,?,?,?,?,?)",
+            (none_user, 1, none_expires, self.main.created_at_now(), "test", "VIPNONE"),
+        )
+
+        def none_sender(chat_id, text, markup):
+            if chat_id == none_user:
+                return None
+            return original(chat_id, text, markup)
+
+        self.plus.configure(telegram_sender=none_sender)
+        try:
+            self.plus.send_vip_renewal_reminders()
+            missed_none = self.main.db_query_one(
+                "SELECT user_id FROM vip_renewal_reminders WHERE user_id=?",
+                (none_user,),
+            )
+            self.assertFalse(missed_none)
+            self.assertFalse(self.plus._send_markup(none_user, "x", None))
+        finally:
+            self.plus.configure(telegram_sender=original)
+
+        src = Path(self.main.__file__).read_text(encoding="utf-8")
+        send_fn = src.split("def _send_tg_message(")[1].split("def _send_tg_message_async")[0]
+        self.assertIn("return bool(parsed.get(\"ok\"))", send_fn)
+        self.assertIn("return False", send_fn)
 
         src = Path(self.main.__file__).read_text(encoding="utf-8")
         self.assertIn("MAX_CHANNEL_POST_BYTES", src)

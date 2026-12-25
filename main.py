@@ -1462,9 +1462,13 @@ def _send_tg_message(chat_id, text, parse_mode=None, reply_markup=None):
             payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False) if not isinstance(reply_markup, str) else reply_markup
         params = urllib.parse.urlencode(payload).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=params)
-        urllib.request.urlopen(req, timeout=5)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        parsed = json.loads(raw) if raw else {}
+        return bool(parsed.get("ok"))
     except Exception as e:
         logging.warning(f"_send_tg_message failed: {e}")
+        return False
 
 
 def _send_tg_message_async(chat_id, text, parse_mode=None):
