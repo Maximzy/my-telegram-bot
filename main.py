@@ -6810,7 +6810,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("Головне меню", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
             return
 
-    if text == "⚙️ Адмін":
+    if i18n.is_btn(text, "btn_admin"):
         await admin_panel(update, context); return
 
     if state == "WAIT_PASS":
@@ -6903,43 +6903,45 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bot_username = context.bot.username
         ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
         stats = growth_features.get_referral_stats(uid)
-        msg = (
-            f"👥 РЕФЕРАЛЬНА СИСТЕМА\n\n"
-            f"🔗 Ваше посилання:\n{ref_link}\n\n"
-            f"👤 Запрошено людей: {stats['invited_count']}\n"
-            f"💰 Баланс: {stats['balance_uah']:.2f} грн\n"
-            f"📈 Зароблено всього: {stats['total_earned_uah']:.2f} грн\n\n"
-            f"{growth_features.referral_rules_text()}\n"
-            f"Просте запрошення або /start винагороду не нараховує.\n"
-            f"· · · Z · · ·"
+        settings = growth_features.growth_public_settings()
+        rules = i18n.tu(
+            uid, "ref_rules",
+            max_orders=int(settings["referral_max_orders"]),
+            margin_pct=f"{settings['referral_margin_pct']:g}",
+            max_uah=f"{settings['referral_max_uah']:g}",
+            min_withdraw=f"{settings['referral_min_withdraw_uah']:g}",
+        )
+        msg = i18n.tu(
+            uid, "ref_screen",
+            link=ref_link,
+            invited=stats["invited_count"],
+            balance=f"{stats['balance_uah']:.2f}",
+            earned=f"{stats['total_earned_uah']:.2f}",
+            rules=rules,
         )
         markup = None
         if stats.get("can_withdraw"):
-            markup = InlineKeyboardMarkup([[InlineKeyboardButton("💸 Вивести на карту", callback_data="ref_withdraw_start")]])
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.tu(uid, "ref_withdraw"), callback_data="ref_withdraw_start")]])
         await update.message.reply_text(msg, reply_markup=markup); return
 
     if i18n.is_btn(text, "btn_buy_uc"):
         await update.message.reply_text(i18n.tu(uid, "choose_pack"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_prime"):
-        await update.message.reply_text("Оберіть Prime:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PACKS.keys()], resize_keyboard=True)); return
+        await update.message.reply_text(i18n.tu(uid, "choose_prime"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_prime_plus"):
-        await update.message.reply_text("Оберіть Prime Plus:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PLUS_PACKS.keys()], resize_keyboard=True)); return
+        await update.message.reply_text(i18n.tu(uid, "choose_prime_plus"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PLUS_PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_rp"):
-        await update.message.reply_text("Оберіть Royal Pass:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RP_PACKS.keys()], resize_keyboard=True)); return
+        await update.message.reply_text(i18n.tu(uid, "choose_rp"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RP_PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_bonus_pass"):
-        await update.message.reply_text("Оберіть Бонус Пасс:", reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in BONUS_PASS_PACKS.keys()], resize_keyboard=True)); return
+        await update.message.reply_text(i18n.tu(uid, "choose_bonus_pass"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in BONUS_PASS_PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_rise"):
         await update.message.reply_text(
-            "⭐️ *Набори Підйом*\n\n"
-            "⚠️ Кожний набір купується лише *1 раз*!\n"
-            "Перед покупкою перевірте чи він у вас куплений.\n"
-            "Після — пишіть нам чи можна його купити 💸\n\n"
-            "Оберіть набір:",
+            i18n.tu(uid, "rise_intro"),
             reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RISE_PACKS.keys()], resize_keyboard=True),
             parse_mode="Markdown"
         ); return
@@ -6994,27 +6996,27 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         uc = 120 if "120" in text else (60 if "60" in text else 30)
         bonus = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (uid, bt))
         if not bonus:
-            await update.message.reply_text("❌ Цей бонус недоступний.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
+            await update.message.reply_text(i18n.tu(uid, "bonus_unavailable"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
         user_states[uid] = {"step": "FREE_UC_ID", "bonus_id": bonus[0], "uc": uc, "bt": bt}
-        await update.message.reply_text(f"🎮 Введіть ваш ігровий ID для нарахування {uc} UC:", reply_markup=ReplyKeyboardRemove()); return
+        await update.message.reply_text(i18n.tu(uid, "enter_game_id_uc", uc=uc), reply_markup=ReplyKeyboardRemove()); return
 
     _matched_pack = label_to_pack_key(text)
     if _matched_pack:
         price = get_effective_price(_matched_pack)
         user_states[uid] = {"pack": _matched_pack, "step": "ID", "price": price}
-        await update.message.reply_text(f"🎮 Введіть ваш ігровий ID:", reply_markup=ReplyKeyboardRemove()); return
+        await update.message.reply_text(i18n.tu(uid, "enter_game_id"), reply_markup=ReplyKeyboardRemove()); return
 
     if isinstance(state, dict) and state.get("step") == "TICKET_MSG":
         msg_text = text.strip()
         if len(msg_text) < 3:
-            await update.message.reply_text("❌ Повідомлення занадто коротке."); return
+            await update.message.reply_text(i18n.tu(uid, "ticket_short")); return
         if len(msg_text) > 1000:
-            await update.message.reply_text("❌ Повідомлення занадто довге (макс 1000 символів)."); return
+            await update.message.reply_text(i18n.tu(uid, "ticket_long")); return
         category = state.get("category", "Інше")
         uname = update.effective_user.username or ""
         open_count = db_query_one("SELECT COUNT(*) FROM tickets WHERE user_id=? AND status='open'", (uid,))
         if open_count and open_count[0] >= 5:
-            await update.message.reply_text("❌ Забагато відкритих тікетів. Зачекайте відповіді адміна.",
+            await update.message.reply_text(i18n.tu(uid, "ticket_too_many"),
                                              reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
             user_states[uid] = None; return
         cur = db_exec("INSERT INTO tickets (user_id, chat_id, username, category, message, status, created_at) VALUES (?,?,?,?,?,?,?)",
@@ -7025,7 +7027,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _notify_admin_ticket(tid, uid, uname, category, msg_text)
         user_states[uid] = None
         await update.message.reply_text(
-            f"✅ Тікет *#{tid}* створено!\n\nАдмін відповість найближчим часом. Ви отримаєте сповіщення тут 🌸",
+            i18n.tu(uid, "ticket_created", tid=tid),
             parse_mode="Markdown",
             reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         ); return
@@ -7044,7 +7046,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     (ticket_id, "admin", reply_text, created_at_now()))
             try:
                 await context.bot.send_message(ticket_user_id,
-                    f"🎫 Відповідь по тікету *#{ticket_id}* [{ticket[0]}]:\n\n{reply_text}",
+                    i18n.tu(ticket_user_id, "ticket_reply_user", tid=ticket_id, category=ticket[0], reply=reply_text),
                     parse_mode="Markdown")
             except Exception as e:
                 logging.warning(f"ticket reply send error: {e}")
@@ -7054,7 +7056,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if isinstance(state, dict) and state.get("step") == "FREE_UC_ID":
         state["game_id"] = text
         state["step"] = "FREE_UC_NICK"
-        await update.message.reply_text(f"🪪 Введіть ваш нік в PUBG Mobile (для перевірки ID):", reply_markup=ReplyKeyboardRemove()); return
+        await update.message.reply_text(i18n.tu(uid, "enter_nick"), reply_markup=ReplyKeyboardRemove()); return
 
     if isinstance(state, dict) and state.get("step") == "FREE_UC_NICK":
         game_id = state["game_id"]
@@ -7073,19 +7075,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(MY_ID, f"🎁 БЕЗКОШТОВНІ UC!\n🆔 {oid}\n👤 {user_label(update.effective_user.username, uid)}\n🎮 ID: {game_id}{nick_line}\n💵 {uc} UC (безкоштовно)", reply_markup=btns)
             except: pass
         user_states[uid] = None
-        await update.message.reply_text(f"✅ Заявку прийнято! {uc} UC буде нараховано.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
+        await update.message.reply_text(i18n.tu(uid, "free_uc_accepted", uc=uc), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
         return
 
     if isinstance(state, dict) and state.get("step") == "ID":
         state["pid"] = text
         state["step"] = "NICK"
-        await update.message.reply_text(f"🪪 Введіть ваш нік в PUBG Mobile (для перевірки ID):"); return
+        await update.message.reply_text(i18n.tu(uid, "enter_nick")); return
 
     if isinstance(state, dict) and state.get("step") == "NICK":
         state["nick"] = text.strip()
         state["step"] = "OK"
         await update.message.reply_text(
-            f"📝 {dynamic_label(state['pack'])}\n🎮 ID: {state['pid']}\n🪪 Нік: {state['nick']}\nНапишіть 'ОК' для підтвердження."
+            i18n.tu(uid, "confirm_ok", pack=dynamic_label(state['pack']), pid=state['pid'], nick=state['nick'])
         ); return
 
     if isinstance(state, dict) and state.get("step") == "OK" and text.upper() in ["ОК", "OK"]:
@@ -7109,10 +7111,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         update_user_profile(uid, username=(update.effective_user.username or None))
 
         nick_line = f"\n🪪 Нік: *{nick}*" if nick else ""
-        price_text = f"💵 Сума: *{final_price} грн*"
+        price_text = i18n.tu(uid, "amount_line", amount=final_price)
         stacked_pct = int(quote.get("discount_pct") or 0) or shop_plus.stacked_discount_pct(quote.get("vip_pct"), disc_pct)
         if stacked_pct:
-            price_text += f" _(знижка {stacked_pct}%, було {price} грн)_"
+            price_text += i18n.tu(uid, "discount_note", pct=stacked_pct, was=price)
 
         if MY_ID != 0:
             try:
@@ -7125,9 +7127,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db_exec("UPDATE orders SET notified_admin=1 WHERE id=?", (oid,))
             except: pass
 
-        btn = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Я оплатив", callback_data=f"paid_{oid}")]])
+        btn = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.tu(uid, "i_paid"), callback_data=f"paid_{oid}")]])
         await update.message.reply_text(
-            f"💳 Карта: `{PAYMENT_CARD}`\n{price_text}",
+            i18n.tu(uid, "pay_card", card=PAYMENT_CARD, price=price_text),
             reply_markup=btn, parse_mode="Markdown"
         )
         user_states[uid] = None

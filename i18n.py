@@ -7,6 +7,7 @@ Channel posts stay Ukrainian and are not translated here.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 
 SUPPORTED_LANGS = ("uk", "ru", "en")
@@ -272,6 +273,51 @@ BOT = {
         "paid_wheel_rejected": "❌ Ваш запит на платне колесо відхилено. Зверніться в підтримку.",
         "refund_btn": "💸 Повернути гроші",
         "shop_btn_uc": "🌸 Відкрити магазин UC",
+        "choose_prime": "Оберіть Prime:",
+        "choose_prime_plus": "Оберіть Prime Plus:",
+        "choose_rp": "Оберіть Royal Pass:",
+        "choose_bonus_pass": "Оберіть Бонус Пасс:",
+        "rise_intro": (
+            "⭐️ *Набори Підйом*\n\n"
+            "⚠️ Кожний набір купується лише *1 раз*!\n"
+            "Перед покупкою перевірте чи він у вас куплений.\n"
+            "Після — пишіть нам чи можна його купити 💸\n\n"
+            "Оберіть набір:"
+        ),
+        "enter_game_id": "🎮 Введіть ваш ігровий ID:",
+        "enter_game_id_uc": "🎮 Введіть ваш ігровий ID для нарахування {uc} UC:",
+        "enter_nick": "🪪 Введіть ваш нік в PUBG Mobile (для перевірки ID):",
+        "confirm_ok": "📝 {pack}\n🎮 ID: {pid}\n🪪 Нік: {nick}\nНапишіть 'ОК' для підтвердження.",
+        "pay_card": "💳 Карта: `{card}`\n{price}",
+        "amount_line": "💵 Сума: *{amount} грн*",
+        "discount_note": " _(знижка {pct}%, було {was} грн)_",
+        "i_paid": "✅ Я оплатив",
+        "bonus_unavailable": "❌ Цей бонус недоступний.",
+        "free_uc_accepted": "✅ Заявку прийнято! {uc} UC буде нараховано.",
+        "ref_screen": (
+            "👥 РЕФЕРАЛЬНА СИСТЕМА\n\n"
+            "🔗 Ваше посилання:\n{link}\n\n"
+            "👤 Запрошено людей: {invited}\n"
+            "💰 Баланс: {balance} грн\n"
+            "📈 Зароблено всього: {earned} грн\n\n"
+            "{rules}\n"
+            "Просте запрошення або /start винагороду не нараховує.\n"
+            "· · · Z · · ·"
+        ),
+        "ref_rules": (
+            "Запроси друга за своїм посиланням. З перших {max_orders} "
+            "оплачених замовлень друга ти отримуєш {margin_pct}% від маржі в гривнях "
+            "(до {max_uah} грн з одного друга). "
+            "Вивід на картку від {min_withdraw} грн."
+        ),
+        "ref_withdraw": "💸 Вивести на карту",
+        "ticket_short": "❌ Повідомлення занадто коротке.",
+        "ticket_long": "❌ Повідомлення занадто довге (макс 1000 символів).",
+        "ticket_too_many": "❌ Забагато відкритих тікетів. Зачекайте відповіді адміна.",
+        "ticket_created": "✅ Тікет *#{tid}* створено!\n\nАдмін відповість найближчим часом. Ви отримаєте сповіщення тут 🌸",
+        "ticket_reply_user": "🎫 Відповідь по тікету *#{tid}* [{category}]:\n\n{reply}",
+        "share_notice": "📣 Поділись магазином із кланом — друг отримає зручний лінк, а ти підтримаєш шоп 🌸",
+        "share_text": "Закупляю UC в Nezuko UC Shop — швидко і зручно 🌸\nЗаходь за моїм посиланням: {link}",
     },
     "ru": {
         "btn_shop": "🛍 Магазин",
@@ -421,6 +467,51 @@ BOT = {
         "paid_wheel_rejected": "❌ Ваш запрос на платное колесо отклонён. Обратитесь в поддержку.",
         "refund_btn": "💸 Вернуть деньги",
         "shop_btn_uc": "🌸 Открыть магазин UC",
+        "choose_prime": "Выберите Prime:",
+        "choose_prime_plus": "Выберите Prime Plus:",
+        "choose_rp": "Выберите Royal Pass:",
+        "choose_bonus_pass": "Выберите Бонус Пасс:",
+        "rise_intro": (
+            "⭐️ *Наборы Подъём*\n\n"
+            "⚠️ Каждый набор покупается только *1 раз*!\n"
+            "Перед покупкой проверьте, куплен ли он у вас.\n"
+            "После — напишите нам, можно ли его купить 💸\n\n"
+            "Выберите набор:"
+        ),
+        "enter_game_id": "🎮 Введите ваш игровой ID:",
+        "enter_game_id_uc": "🎮 Введите ваш игровой ID для начисления {uc} UC:",
+        "enter_nick": "🪪 Введите ваш ник в PUBG Mobile (для проверки ID):",
+        "confirm_ok": "📝 {pack}\n🎮 ID: {pid}\n🪪 Ник: {nick}\nНапишите 'ОК' для подтверждения.",
+        "pay_card": "💳 Карта: `{card}`\n{price}",
+        "amount_line": "💵 Сумма: *{amount} грн*",
+        "discount_note": " _(скидка {pct}%, было {was} грн)_",
+        "i_paid": "✅ Я оплатил",
+        "bonus_unavailable": "❌ Этот бонус недоступен.",
+        "free_uc_accepted": "✅ Заявка принята! {uc} UC будет начислено.",
+        "ref_screen": (
+            "👥 РЕФЕРАЛЬНАЯ СИСТЕМА\n\n"
+            "🔗 Ваша ссылка:\n{link}\n\n"
+            "👤 Приглашено людей: {invited}\n"
+            "💰 Баланс: {balance} грн\n"
+            "📈 Заработано всего: {earned} грн\n\n"
+            "{rules}\n"
+            "Простое приглашение или /start вознаграждение не начисляет.\n"
+            "· · · Z · · ·"
+        ),
+        "ref_rules": (
+            "Пригласи друга по своей ссылке. С первых {max_orders} "
+            "оплаченных заказов друга ты получаешь {margin_pct}% от маржи в гривнах "
+            "(до {max_uah} грн с одного друга). "
+            "Вывод на карту от {min_withdraw} грн."
+        ),
+        "ref_withdraw": "💸 Вывести на карту",
+        "ticket_short": "❌ Сообщение слишком короткое.",
+        "ticket_long": "❌ Сообщение слишком длинное (макс. 1000 символов).",
+        "ticket_too_many": "❌ Слишком много открытых тикетов. Дождитесь ответа админа.",
+        "ticket_created": "✅ Тикет *#{tid}* создан!\n\nАдмин ответит в ближайшее время. Вы получите уведомление здесь 🌸",
+        "ticket_reply_user": "🎫 Ответ по тикету *#{tid}* [{category}]:\n\n{reply}",
+        "share_notice": "📣 Поделись магазином с кланом — друг получит удобную ссылку, а ты поддержишь шоп 🌸",
+        "share_text": "Покупаю UC в Nezuko UC Shop — быстро и удобно 🌸\nЗаходи по моей ссылке: {link}",
     },
     "en": {
         "btn_shop": "🛍 Shop",
@@ -570,6 +661,51 @@ BOT = {
         "paid_wheel_rejected": "❌ Your paid wheel request was declined. Please contact support.",
         "refund_btn": "💸 Request a refund",
         "shop_btn_uc": "🌸 Open UC shop",
+        "choose_prime": "Choose Prime:",
+        "choose_prime_plus": "Choose Prime Plus:",
+        "choose_rp": "Choose Royal Pass:",
+        "choose_bonus_pass": "Choose Bonus Pass:",
+        "rise_intro": (
+            "⭐️ *Rise packs*\n\n"
+            "⚠️ Each pack can be bought only *once*!\n"
+            "Before buying, check whether you already own it.\n"
+            "After that, message us to confirm you can buy it 💸\n\n"
+            "Choose a pack:"
+        ),
+        "enter_game_id": "🎮 Enter your game ID:",
+        "enter_game_id_uc": "🎮 Enter your game ID to receive {uc} UC:",
+        "enter_nick": "🪪 Enter your PUBG Mobile nickname (to verify the ID):",
+        "confirm_ok": "📝 {pack}\n🎮 ID: {pid}\n🪪 Nickname: {nick}\nType 'OK' to confirm.",
+        "pay_card": "💳 Card: `{card}`\n{price}",
+        "amount_line": "💵 Amount: *{amount} UAH*",
+        "discount_note": " _(discount {pct}%, was {was} UAH)_",
+        "i_paid": "✅ I paid",
+        "bonus_unavailable": "❌ This bonus is unavailable.",
+        "free_uc_accepted": "✅ Request accepted! {uc} UC will be credited.",
+        "ref_screen": (
+            "👥 REFERRAL SYSTEM\n\n"
+            "🔗 Your link:\n{link}\n\n"
+            "👤 People invited: {invited}\n"
+            "💰 Balance: {balance} UAH\n"
+            "📈 Total earned: {earned} UAH\n\n"
+            "{rules}\n"
+            "A simple invite or /start does not award a reward.\n"
+            "· · · Z · · ·"
+        ),
+        "ref_rules": (
+            "Invite a friend with your link. From your friend's first {max_orders} "
+            "paid orders you receive {margin_pct}% of the margin in hryvnias "
+            "(up to {max_uah} UAH from one friend). "
+            "Card withdrawal starts from {min_withdraw} UAH."
+        ),
+        "ref_withdraw": "💸 Withdraw to card",
+        "ticket_short": "❌ The message is too short.",
+        "ticket_long": "❌ The message is too long (max 1000 characters).",
+        "ticket_too_many": "❌ Too many open tickets. Please wait for the admin reply.",
+        "ticket_created": "✅ Ticket *#{tid}* created!\n\nThe admin will reply shortly. You will get a notification here 🌸",
+        "ticket_reply_user": "🎫 Reply on ticket *#{tid}* [{category}]:\n\n{reply}",
+        "share_notice": "📣 Share the shop with your clan — your friend gets a handy link, and you support the shop 🌸",
+        "share_text": "I buy UC in Nezuko UC Shop — fast and convenient 🌸\nJoin with my link: {link}",
     },
 }
 
@@ -758,7 +894,10 @@ def default_policy(lang=DEFAULT_LANG):
 
 
 def _normalize_policy_text(text):
-    return (text or "").replace("\\_", "_").strip()
+    cleaned = (text or "").replace("\\_", "_").replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 
 def is_stock_policy(text):

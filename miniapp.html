@@ -765,14 +765,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card">
         <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
-        <div style="font-size:12px;color:var(--muted)">ID гравця: <span id="payPid"></span></div>
-        <div style="font-size:12px;color:var(--muted)">Нік: <span id="payNick"></span></div>
+        <div style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
+        <div style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
         <div id="payPointsBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
-            <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span>Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
+            <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span id="payPointsLabel">Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
           </label>
           <div id="payPointsHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
@@ -1025,7 +1025,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
       <div class="divider" style="margin:20px 0"></div>
 
-      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платна рулетка</div>
+      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> <span data-i18n="paid_wheel_title">Платна рулетка</span></div>
       <div id="paidWheelHint" style="font-size:12px;color:var(--muted);margin-bottom:8px">40 грн — Адмін особисто крутить після оплати!</div>
 
       <div class="wheel-wrap" id="pwWrap">
@@ -1045,8 +1045,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div id="paidSpinPay" style="display:none;margin-top:12px">
         <div class="back-btn" onclick="cancelPaidSpinPay()" data-i18n="str_14">← Назад</div>
         <div class="card">
-          <div class="section-title" style="margin-top:0;display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> Платне колесо</div>
-          <div style="font-size:14px;margin-bottom:4px">Вартість: <span id="paidWheelCost" style="font-weight:800;color:var(--acc)" data-i18n="s_40">40 грн</span></div>
+          <div class="section-title" style="margin-top:0;display:flex;align-items:center;gap:5px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain"> <span data-i18n="paid_wheel_name">Платне колесо</span></div>
+          <div style="font-size:14px;margin-bottom:4px"><span data-i18n="cost_lbl">Вартість:</span> <span id="paidWheelCost" style="font-weight:800;color:var(--acc)" data-i18n="s_40">40 грн</span></div>
           <div style="font-size:12px;color:var(--muted)" data-i18n="str_90">Адмін отримає запит і крутне колесо особисто</div>
         </div>
         <div class="card">
@@ -1166,11 +1166,11 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card">
         <div style="font-size:16px;font-weight:800;margin-bottom:12px" data-i18n="uc_6">ℹ️ Як купити UC</div>
         <div style="font-size:13px;line-height:2">
-          <span style="color:var(--acc);font-weight:700">1.</span> Вкладка «🛍 Магазин» → Категорія<br>
-          <span style="color:var(--acc);font-weight:700">2.</span> Обери потрібний пакет<br>
-          <span style="color:var(--acc);font-weight:700">3.</span> Введи ігровий ID PUBG Mobile<br>
-          <span style="color:var(--acc);font-weight:700">4.</span> Оплати і натисни «✅ Я оплатив»<br>
-          <span style="color:var(--acc);font-weight:700">5.</span> UC нараховуються протягом кількох хвилин
+          <span style="color:var(--acc);font-weight:700">1.</span> <span data-i18n="help_step_1">Вкладка «🛍 Магазин» → Категорія</span><br>
+          <span style="color:var(--acc);font-weight:700">2.</span> <span data-i18n="help_step_2">Обери потрібний пакет</span><br>
+          <span style="color:var(--acc);font-weight:700">3.</span> <span data-i18n="help_step_3">Введи ігровий ID PUBG Mobile</span><br>
+          <span style="color:var(--acc);font-weight:700">4.</span> <span data-i18n="help_step_4">Оплати і натисни «✅ Я оплатив»</span><br>
+          <span style="color:var(--acc);font-weight:700">5.</span> <span data-i18n="help_step_5">UC нараховуються протягом кількох хвилин</span>
         </div>
       </div>
       <div class="card">
@@ -2294,7 +2294,42 @@ const I18N = {
     "s_1_000": "1 000 грн",
     "s_2_000": "2 000 грн",
     "s_5_000": "5 000 грн",
-    "s_40": "40 грн"
+    "s_40": "40 грн",
+    "currency": "грн",
+    "uc_choose_size": "🎮 UC — Оберіть розмір",
+    "size_small": "Малі",
+    "size_medium": "Середні",
+    "size_large": "Великі",
+    "rise_packs": "Набори Підйом",
+    "player_id_lbl": "ID гравця:",
+    "nick_lbl": "Нік:",
+    "spend_points": "Списати бали (ліміт {cap}% від суми)",
+    "receipt_badge": " · квитанція",
+    "autocheck_badge": " · автоперевірка",
+    "gift_badge": "🎁 ПОДАРУНОК",
+    "help_step_1": "Вкладка «🛍 Магазин» → Категорія",
+    "help_step_2": "Обери потрібний пакет",
+    "help_step_3": "Введи ігровий ID PUBG Mobile",
+    "help_step_4": "Оплати і натисни «✅ Я оплатив»",
+    "help_step_5": "UC нараховуються протягом кількох хвилин",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Мінімальна кількість: {n} зірок",
+    "stars_min_input": "Введіть кількість (мін. {n})",
+    "stars_min_toast": "Мінімум {n} зірок",
+    "stars_max_toast": "Максимум {n} зірок",
+    "paid_wheel_hint": "{n} {cur} — Адмін особисто крутить після оплати!",
+    "paid_wheel_how": "1. Натисни кнопку нижче<br>2. Оплати {n} {cur} на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!",
+    "paid_wheel_order": "Замовити платне колесо ({n} {cur})",
+    "discount_save": "✂️ Знижка {pct}% — економія {save} {cur}",
+    "sending": "Відправляємо...",
+    "checking": "⏳ Перевіряємо...",
+    "verified": "✅ Перевірено",
+    "check_pay": "⏳ Перевірити оплату",
+    "i_paid": "✅ Я оплатив",
+    "ref_full_pay": "✅ Оформити за реферальний баланс",
+    "paid_wheel_title": "Платна рулетка",
+    "paid_wheel_name": "Платне колесо",
+    "cost_lbl": "Вартість:"
   },
   "ru": {
     "ui_language": "Язык интерфейса",
@@ -2617,7 +2652,42 @@ const I18N = {
     "s_1_000": "1 000 грн",
     "s_2_000": "2 000 грн",
     "s_5_000": "5 000 грн",
-    "s_40": "40 грн"
+    "s_40": "40 грн",
+    "currency": "грн",
+    "uc_choose_size": "🎮 UC — Выберите размер",
+    "size_small": "Малые",
+    "size_medium": "Средние",
+    "size_large": "Большие",
+    "rise_packs": "Наборы Подъём",
+    "player_id_lbl": "ID игрока:",
+    "nick_lbl": "Ник:",
+    "spend_points": "Списать баллы (лимит {cap}% от суммы)",
+    "receipt_badge": " · квитанция",
+    "autocheck_badge": " · автопроверка",
+    "gift_badge": "🎁 ПОДАРОК",
+    "help_step_1": "Вкладка «🛍 Магазин» → Категория",
+    "help_step_2": "Выбери нужный пакет",
+    "help_step_3": "Введи игровой ID PUBG Mobile",
+    "help_step_4": "Оплати и нажми «✅ Я оплатил»",
+    "help_step_5": "UC начисляются в течение нескольких минут",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Минимальное количество: {n} звёзд",
+    "stars_min_input": "Введите количество (мин. {n})",
+    "stars_min_toast": "Минимум {n} звёзд",
+    "stars_max_toast": "Максимум {n} звёзд",
+    "paid_wheel_hint": "{n} {cur} — Админ лично крутит после оплаты!",
+    "paid_wheel_how": "1. Нажми кнопку ниже<br>2. Оплати {n} {cur} на карту админа<br>3. Админ подтвердит и крутанёт колесо<br>4. Приз придёт автоматически!",
+    "paid_wheel_order": "Заказать платное колесо ({n} {cur})",
+    "discount_save": "✂️ Скидка {pct}% — экономия {save} {cur}",
+    "sending": "Отправляем...",
+    "checking": "⏳ Проверяем...",
+    "verified": "✅ Проверено",
+    "check_pay": "⏳ Проверить оплату",
+    "i_paid": "✅ Я оплатил",
+    "ref_full_pay": "✅ Оформить за реферальный баланс",
+    "paid_wheel_title": "Платная рулетка",
+    "paid_wheel_name": "Платное колесо",
+    "cost_lbl": "Стоимость:"
   },
   "en": {
     "ui_language": "Interface language",
@@ -2940,7 +3010,42 @@ const I18N = {
     "s_1_000": "1,000 UAH",
     "s_2_000": "2,000 UAH",
     "s_5_000": "5,000 UAH",
-    "s_40": "40 UAH"
+    "s_40": "40 UAH",
+    "currency": "UAH",
+    "uc_choose_size": "🎮 UC — Choose a size",
+    "size_small": "Small",
+    "size_medium": "Medium",
+    "size_large": "Large",
+    "rise_packs": "Rise packs",
+    "player_id_lbl": "Player ID:",
+    "nick_lbl": "Nickname:",
+    "spend_points": "Spend points (limit {cap}% of the amount)",
+    "receipt_badge": " · receipt",
+    "autocheck_badge": " · auto-check",
+    "gift_badge": "🎁 GIFT",
+    "help_step_1": "“🛍 Shop” tab → Category",
+    "help_step_2": "Choose the pack you need",
+    "help_step_3": "Enter your PUBG Mobile game ID",
+    "help_step_4": "Pay and tap “✅ I paid”",
+    "help_step_5": "UC is credited within a few minutes",
+    "stars_rate": "1 ⭐ = {rate} {cur}",
+    "stars_min": "Minimum amount: {n} Stars",
+    "stars_min_input": "Enter amount (min. {n})",
+    "stars_min_toast": "Minimum {n} Stars",
+    "stars_max_toast": "Maximum {n} Stars",
+    "paid_wheel_hint": "{n} {cur} — The admin spins personally after payment!",
+    "paid_wheel_how": "1. Tap the button below<br>2. Pay {n} {cur} to the admin card<br>3. The admin will confirm and spin the wheel<br>4. The prize arrives automatically!",
+    "paid_wheel_order": "Order a paid wheel ({n} {cur})",
+    "discount_save": "✂️ Discount {pct}% — save {save} {cur}",
+    "sending": "Sending...",
+    "checking": "⏳ Checking...",
+    "verified": "✅ Checked",
+    "check_pay": "⏳ Check payment",
+    "i_paid": "✅ I paid",
+    "ref_full_pay": "✅ Pay with referral balance",
+    "paid_wheel_title": "Paid wheel",
+    "paid_wheel_name": "Paid wheel",
+    "cost_lbl": "Price:"
   }
 };
 
@@ -2970,6 +3075,34 @@ function tx(msg) {
   const raw = String(msg);
   const key = UK_TO_KEY[raw];
   return key ? t(key) : raw;
+}
+function currencyLabel() {
+  return t('currency') || 'грн';
+}
+function money(amount) {
+  return String(amount) + ' ' + currencyLabel();
+}
+function refreshStarsHints() {
+  const rateEl = document.getElementById('tgStarsRateDisplay');
+  if (rateEl) rateEl.textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
+  const minHint = document.getElementById('tgStarsMinHint');
+  if (minHint) minHint.textContent = t('stars_min', {n: tgStarsMin});
+  const starsInput = document.getElementById('starsAmountInput');
+  if (starsInput) starsInput.placeholder = t('stars_min_input', {n: tgStarsMin});
+}
+function refreshCheckoutLabels() {
+  const cap = document.getElementById('payPointsCap');
+  const label = document.getElementById('payPointsLabel');
+  if (label) {
+    const capVal = cap ? cap.textContent : '15';
+    label.innerHTML = t('spend_points', {cap: capVal}).replace(String(capVal), '<span id="payPointsCap">' + capVal + '</span>');
+  }
+  const payBtn = document.getElementById('payBtn');
+  if (payBtn && !payBtn.disabled) payBtn.textContent = paySubmitLabel('pay');
+  const tgPayBtn = document.getElementById('tgPayBtn');
+  if (tgPayBtn && !tgPayBtn.disabled) tgPayBtn.textContent = paySubmitLabel('tg');
+  const verifyBtn = document.getElementById('verifyPayBtn');
+  if (verifyBtn && !verifyBtn.disabled && verifyBtn.style.display !== 'none') verifyBtn.textContent = t('check_pay');
 }
 function applyI18n(root) {
   const scope = root || document;
@@ -3009,7 +3142,19 @@ function refreshLocalizedViews() {
   try { if (typeof loadOrders === 'function' && document.getElementById('tab-orders') && document.getElementById('tab-orders').classList.contains('active')) loadOrders(); } catch (e) {}
   try { if (typeof loadCart === 'function' && document.getElementById('otab-cart') && document.getElementById('otab-cart').style.display !== 'none') loadCart(); } catch (e) {}
   try { if (typeof loadProfile === 'function' && document.getElementById('tab-profile') && document.getElementById('tab-profile').classList.contains('active')) loadProfile(); } catch (e) {}
-  try { if (typeof renderPackList === 'function' && curCat) renderPackList(curCat); } catch (e) {}
+  try { if (typeof renderPopular === 'function') renderPopular(); } catch (e) {}
+  try { if (typeof renderPackList === 'function' && curCat && document.getElementById('shopPacks') && document.getElementById('shopPacks').style.display !== 'none') renderPackList(curCat); } catch (e) {}
+  try {
+    const sub = document.getElementById('shopSubCats');
+    if (sub && sub.style.display !== 'none') {
+      if (typeof shopSubView !== 'undefined' && shopSubView === 'uc_sizes' && typeof showUCSizes === 'function') showUCSizes();
+      else if (typeof curGroup !== 'undefined' && curGroup && typeof showGroup === 'function') showGroup(curGroup);
+    }
+  } catch (e) {}
+  try { if (typeof applyPaidWheelPrice === 'function') applyPaidWheelPrice(paidWheelPrice); } catch (e) {}
+  try { if (typeof refreshStarsHints === 'function') refreshStarsHints(); } catch (e) {}
+  try { if (typeof refreshCheckoutLabels === 'function') refreshCheckoutLabels(); } catch (e) {}
+  try { if (typeof renderPayCardSelector === 'function') renderPayCardSelector(); } catch (e) {}
 }
 async function setLanguage(lang) {
   if (!I18N_LANGS.includes(lang)) return;
@@ -3030,6 +3175,7 @@ function syncLanguageFromServer(lang) {
   currentLang = lang;
   try { localStorage.setItem(I18N_STORE, lang); } catch (e) {}
   applyI18n();
+  refreshLocalizedViews();
 }
 
 // ─── INIT ────────────────────────────────────────────────────────────────────
@@ -3764,13 +3910,13 @@ function applyPaidWheelPrice(price) {
   if (!n || n < 1) return;
   paidWheelPrice = n;
   const hint = document.getElementById('paidWheelHint');
-  if (hint) hint.textContent = `${n} грн — Адмін особисто крутить після оплати!`;
+  if (hint) hint.textContent = t('paid_wheel_hint', {n, cur: currencyLabel()});
   const how = document.getElementById('paidWheelHow');
-  if (how) how.innerHTML = `1. Натисни кнопку нижче<br>2. Оплати ${n} грн на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!`;
+  if (how) how.innerHTML = t('paid_wheel_how', {n, cur: currencyLabel()});
   const btn = document.getElementById('paidSpinOrderBtn');
-  if (btn) btn.innerHTML = `<img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> Замовити платне колесо (${n} грн)`;
+  if (btn) btn.innerHTML = `<img src="/uc_icon.png" style="width:18px;height:18px;object-fit:contain;vertical-align:middle;margin-right:5px"> ${t('paid_wheel_order', {n, cur: currencyLabel()})}`;
   const cost = document.getElementById('paidWheelCost');
-  if (cost) cost.textContent = `${n} грн`;
+  if (cost) cost.textContent = money(n);
 }
 
 function applyPricesPayload(r) {
@@ -3839,7 +3985,7 @@ async function refreshShopPrices(force=true) {
       tgStarsMax = tgCfg.stars_max || tgStarsMax;
       if (tgCfg.premium_packs && tgCfg.premium_packs.length) tgPremiumPacks = tgCfg.premium_packs;
       const rateEl = document.getElementById('tgStarsRateDisplay');
-      if (rateEl) rateEl.textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      if (rateEl) rateEl.textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
       const minHint = document.getElementById('tgStarsMinHint');
       if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
       const starsInput = document.getElementById('starsAmountInput');
@@ -3864,8 +4010,8 @@ function renderPopular() {
     const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
-      : `<span class="pack-price">${base} грн</span>`;
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${money(shown)}</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+      : `<span class="pack-price">${money(base)}</span>`;
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${esc(stripPackPrice(p))}</span>
        ${priceHtml}
@@ -3904,11 +4050,28 @@ const CAT_LABEL = {
   bonuspass: '<img src="/bonus_pass.png" class="pass-icon" style="width:24px;height:24px;display:inline-block;vertical-align:middle"> Бонус Пасс',
   vip: '👑 VIP доступ'
 };
+function localizedCatLabel(cat) {
+  const names = {
+    uc: t('uc_2') || 'UC Паки',
+    uc_small: 'UC — ' + t('size_small') + ' (30–660)',
+    uc_medium: 'UC — ' + t('size_medium') + ' (1800–8100)',
+    uc_large: 'UC — ' + t('size_large') + ' (16200–81000)',
+    prime: 'Prime',
+    primeplus: 'Prime Plus',
+    rise: t('rise_packs'),
+    rp: 'Royal Pass (RP)',
+    rpplus: 'Royal Pass Plus (RP+)',
+    bonuspass: t('str_236') || 'Бонус Пасс',
+    vip: t('vip_8') || '👑 VIP доступ'
+  };
+  const icon = (CAT_LABEL[cat] || '').match(/^<img[^>]*>/);
+  return (icon ? icon[0] + ' ' : '') + (names[cat] || cat);
+}
 
 function renderPackList(cat) {
   if (curCat !== cat) return;
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
-  document.getElementById('packTitle').innerHTML = CAT_LABEL[cat];
+  document.getElementById('packTitle').innerHTML = localizedCatLabel(cat);
   const riseNote = cat === 'rise'
     ? `<div class="card" style="margin-bottom:10px;padding:12px 14px;border-color:rgba(255,209,102,.3);background:linear-gradient(135deg,#1a1000,#201600)">
         <div style="font-size:13px;font-weight:700;color:#ffd166;margin-bottom:4px">⚠️ Важливо!</div>
@@ -3928,8 +4091,8 @@ function renderPackList(cat) {
     const pct = effectivePackDiscountPct(p, userBonuses);
     const shown = pricedPack(p, userBonuses);
     const priceHtml = shown !== base
-      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${shown} грн</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
-      : `<span class="pack-price">${base} грн</span>`;
+      ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${money(shown)}</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
+      : `<span class="pack-price">${money(base)}</span>`;
     const bell = isUcCat
       ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
       : '';
@@ -3998,7 +4161,7 @@ function showGroup(group) {
         </div>
         <div class="category-card subcat-card" style="grid-column:1/-1;background:linear-gradient(135deg,#1a1000,#251a00);border-color:rgba(255,209,102,.2)" onclick="showPacks('rise')">
           <div class="subcat-icon"><img src="/crate_icon.png" style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 10px rgba(255,150,0,.55))"></div>
-          <div class="subcat-label" style="color:#ffd166">Набори Підйом</div>
+          <div class="subcat-label" style="color:#ffd166" data-i18n="rise_packs">Набори Підйом</div>
         </div>
         <div class="category-card subcat-card" onclick="showPacks('rp')">
           <div class="subcat-icon"><img src="/rp.png" class="pass-icon" draggable="false"></div>
@@ -4039,29 +4202,30 @@ function showUCSizes() {
   document.getElementById('shopPacks').style.display = 'none';
   const list = document.getElementById('subCatsList');
   list.innerHTML = `
-    <div class="section-title" style="margin-top:4px">🎮 UC — Оберіть розмір</div>
+    <div class="section-title" style="margin-top:4px" data-i18n="uc_choose_size">🎮 UC — Оберіть розмір</div>
     <div class="uc-packs-banner" style="display:block">
       <img src="/uc_packs_banner.jpg" alt="PRICE UC — NEZUKO UC SHOP" draggable="false" loading="lazy">
     </div>
     <div class="category-grid" style="margin-bottom:10px">
       <div class="category-card subcat-card" onclick="showPacks('uc_small')" style="background:linear-gradient(135deg,#0d1a0d,#152015);border-color:rgba(80,200,80,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 12px rgba(80,200,80,.6))">🟢</div>
-        <div class="subcat-label" style="color:#6de06d">Малі</div>
+        <div class="subcat-label" style="color:#6de06d" data-i18n="size_small">Малі</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">30 – 660 UC</div>
       </div>
       <div class="category-card subcat-card" onclick="showPacks('uc_medium')" style="background:linear-gradient(135deg,#0d1020,#151830);border-color:rgba(80,140,255,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 12px rgba(80,140,255,.6))">🔵</div>
-        <div class="subcat-label" style="color:#7ab4ff">Середні</div>
+        <div class="subcat-label" style="color:#7ab4ff" data-i18n="size_medium">Середні</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">1800 – 8100 UC</div>
       </div>
       <div class="category-card subcat-card" style="grid-column:1/-1" onclick="showPacks('uc_large')" style="background:linear-gradient(135deg,#12001a,#200028);border-color:rgba(180,80,255,.2)">
         <div class="subcat-icon" style="font-size:52px;filter:drop-shadow(0 0 14px rgba(180,80,255,.7))">💎</div>
-        <div class="subcat-label" style="color:#c084fc">Великі</div>
+        <div class="subcat-label" style="color:#c084fc" data-i18n="size_large">Великі</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">16200 – 81000 UC</div>
       </div>
     </div>`;
   document.getElementById('shopCats').style.display = 'none';
   showWithAnim(document.getElementById('shopSubCats'));
+  applyI18n(document.getElementById('shopSubCats'));
 }
 
 function backFromSubCats() {
@@ -4099,7 +4263,8 @@ async function selectPack(p) {
   const token = bumpUiNav();
   curPack = p;
   document.getElementById('selPackName').textContent = stripPackPrice(p);
-  document.getElementById('selPackPrice').textContent = (prices[p] || 0) + ' грн';
+  const formatMoney = (typeof money === 'function') ? money : (n) => String(n) + ' грн';
+  document.getElementById('selPackPrice').textContent = formatMoney(prices[p] || 0);
   document.getElementById('discInfo').textContent = '';
   if (uid) {
     if (!userBonuses.length) await loadUserBonuses();
@@ -4109,10 +4274,12 @@ async function selectPack(p) {
     const bestDisc = effectivePackDiscountPct(p, userBonuses);
     if (bestDisc > 0 && dp !== base) {
       document.getElementById('selPackPrice').innerHTML =
-        '<s style="opacity:.4;font-weight:600;font-size:.72em">' + base + ' грн</s> ' +
-        '<span style="color:#f9a8d4">' + dp + ' грн</span>';
+        '<s style="opacity:.4;font-weight:600;font-size:.72em">' + formatMoney(base) + '</s> ' +
+        '<span style="color:#f9a8d4">' + formatMoney(dp) + '</span>';
       document.getElementById('discInfo').innerHTML =
-        '✂️ Знижка ' + bestDisc + '% — економія ' + (base - dp) + ' грн';
+        (typeof t === 'function')
+          ? t('discount_save', {pct: bestDisc, save: base - dp, cur: (typeof currencyLabel === 'function' ? currencyLabel() : 'грн')})
+          : ('✂️ Знижка ' + bestDisc + '% — економія ' + (base - dp) + ' грн');
     }
   }
   if (!canApplyShopNav(token)) return;
@@ -4287,7 +4454,7 @@ function goToPaymentDirect() {
     mixFinalPack = `🎮 Мікс UC: ${ucLabels.join(' + ')} (${totalUC} UC)`;
     mixFinalAmount = totalPrice;
     document.getElementById('payPackName').textContent = mixFinalPack;
-    document.getElementById('payAmt').textContent = totalPrice + ' грн';
+    document.getElementById('payAmt').textContent = money(totalPrice);
     const discLine = pct > 0
       ? `✂️ Знижка ${pct}% на перший пак · <img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки разом`
       : `<img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки в одному замовленні`;
@@ -4299,10 +4466,10 @@ function goToPaymentDirect() {
     const dp = pricedPack(curPack, userBonuses);
         document.getElementById('payPackName').textContent = stripPackPrice(curPack);
     if (dp !== base) {
-      document.getElementById('payAmt').innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + dp + ' грн';
-      document.getElementById('payDisc').innerHTML = (pct > 0 ? '✂️ Знижка ' + pct + '% — ' : '') + 'платіть <b>' + dp + ' грн</b>';
+      document.getElementById('payAmt').innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + money(dp);
+      document.getElementById('payDisc').innerHTML = (pct > 0 ? '✂️ ' + t('discount_save', {pct, save: base - dp, cur: currencyLabel()}) : money(dp));
     } else {
-      document.getElementById('payAmt').textContent = base + ' грн';
+      document.getElementById('payAmt').textContent = money(base);
       document.getElementById('payDisc').textContent = '';
     }
   }
@@ -4354,7 +4521,7 @@ function _renderCardSelectorTo(selectorId, displayId, prefix) {
     sel.innerHTML = cards.map((c, i) => {
       const fmt = String(c.card_number || '').replace(/(\d{4})/g,'$1 ').trim();
       const active = i === _selectedCardIdx;
-      const badge = cardRequiresReceipt(c) ? ' · квитанція' : ' · автоперевірка';
+      const badge = cardRequiresReceipt(c) ? t('receipt_badge') : t('autocheck_badge');
       return `<div onclick="selectPayCard(${i})" style="padding:9px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--acc)' : 'var(--border)'};background:${active ? 'rgba(255,200,100,.07)' : 'var(--card2)'};transition:border .15s,background .15s">
         <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(c.bank_name)}${badge}</div>
         <div style="font-size:15px;font-weight:700;color:var(--acc);letter-spacing:2px">${fmt}</div>
@@ -4544,21 +4711,21 @@ function applyDonePayUi(needsManual) {
   const hint = document.getElementById('donePayHint');
   if (needsManual) {
     if (verifyBtn) verifyBtn.style.display = 'none';
-    if (hint) hint.textContent = 'Адмін перевірить квитанцію і підтвердить замовлення';
+    if (hint) hint.textContent = tx('Адмін перевірить квитанцію і підтвердить замовлення');
   } else {
     if (verifyBtn) {
       verifyBtn.style.display = '';
       verifyBtn.disabled = false;
-      verifyBtn.textContent = '⏳ Перевірити оплату';
+      verifyBtn.textContent = t('check_pay');
     }
-    if (hint) hint.textContent = 'Натисніть кнопку нижче, щоб перевірити оплату та отримати UC';
+    if (hint) hint.textContent = tx('Натисніть кнопку нижче, щоб перевірити оплату та отримати UC');
   }
 }
 
 async function submitOrder() {
   const token = currentUiNav();
   const btn = document.getElementById('payBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const vipPay = !!vipCheckoutActive;
   const giftOn = !vipPay && !!document.getElementById('payGiftToggle')?.checked;
   const buyerPid = document.getElementById('gameIdInput')?.value.trim() || '';
@@ -4566,7 +4733,7 @@ async function submitOrder() {
   const gid = vipPay ? String(uid) : (giftOn ? giftPid : document.getElementById('payPid').textContent);
   const gnick = vipPay ? 'VIP' : document.getElementById('payNick').textContent;
   if (giftOn && (!gid || gid.length < 5)) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast('Введіть ID отримувача подарунка', 'error');
     return;
   }
@@ -4578,7 +4745,7 @@ async function submitOrder() {
     ? mixFinalAmount
     : pricedPack(curPack, userBonuses);
   if (vipPay && !submitAmount) {
-    btn.disabled = false; btn.textContent = '✅ Я оплатив';
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast('Ціна VIP ще завантажується', 'error');
     return;
   }
@@ -4616,10 +4783,10 @@ async function submitOrder() {
       const donePayAmt = document.getElementById('donePayAmt');
       const donePayDisc = document.getElementById('donePayDisc');
       if (disc > 0 && fp !== basePrice) {
-        donePayAmt.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + basePrice + '</s> ' + fp + ' грн';
-        donePayDisc.innerHTML = '✂️ Знижка ' + disc + '% — платіть <b>' + fp + ' грн</b>';
+        donePayAmt.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + basePrice + '</s> ' + money(fp);
+        donePayDisc.innerHTML = t('discount_save', {pct: disc, save: basePrice - fp, cur: currencyLabel()});
       } else {
-        donePayAmt.textContent = fp + ' грн';
+        donePayAmt.textContent = money(fp);
         donePayDisc.textContent = '';
       }
       donePayInfo.style.display = 'block';
@@ -4649,7 +4816,7 @@ async function verifyPaymentFromMiniApp() {
   const resultDiv = document.getElementById('verifyResult');
   const orderId = document.getElementById('doneId').textContent.trim();
   if (!orderId) { toast('Замовлення не знайдено', 'error'); return; }
-  btn.disabled = true; btn.textContent = '⏳ Перевіряємо...';
+  btn.disabled = true; btn.textContent = t('checking');
   resultDiv.style.display = 'none';
   try {
     const r = await api('/api/verify-payment', 'POST', { order_id: orderId });
@@ -4659,13 +4826,13 @@ async function verifyPaymentFromMiniApp() {
       resultDiv.style.background = 'rgba(76,175,80,.15)';
       resultDiv.style.color = '#4CAF50';
       resultDiv.innerHTML = r.message || '✅ Оплата підтверджено! UC буде нараховано найближчим часом.';
-      btn.textContent = '✅ Перевірено';
+      btn.textContent = t('verified');
       btn.disabled = true;
     } else {
       resultDiv.style.background = 'rgba(255,152,0,.15)';
       resultDiv.style.color = '#FF9800';
       resultDiv.innerHTML = r.message || '❌ Платіж не знайдено. Спробуйте через хвилину.';
-      btn.disabled = false; btn.textContent = '⏳ Перевірити оплату';
+      btn.disabled = false; btn.textContent = t('check_pay');
     }
   } catch {
     if (!canApplyShopNav(token, 'shopDone')) return;
@@ -4673,7 +4840,7 @@ async function verifyPaymentFromMiniApp() {
     resultDiv.style.background = 'rgba(244,67,54,.15)';
     resultDiv.style.color = '#F44336';
     resultDiv.textContent = 'Помилка мережі. Спробуйте ще раз.';
-    btn.disabled = false; btn.textContent = '⏳ Перевірити оплату';
+    btn.disabled = false; btn.textContent = t('check_pay');
   }
 }
 
@@ -4736,13 +4903,13 @@ async function showTgShop(cat) {
       tgStarsMax = r.stars_max || 100000;
       tgShopTag = r.shop_tag || '';
       if (r.premium_packs && r.premium_packs.length > 0) tgPremiumPacks = r.premium_packs;
-      document.getElementById('tgStarsRateDisplay').textContent = `1 ⭐ = ${tgStarsRate} грн`;
+      document.getElementById('tgStarsRateDisplay').textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
       const minHint = document.getElementById('tgStarsMinHint');
-      if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
+      if (minHint) minHint.textContent = t('stars_min', {n: tgStarsMin});
       const starsInput = document.getElementById('starsAmountInput');
       if (starsInput) {
         starsInput.min = String(tgStarsMin);
-        starsInput.placeholder = `Введіть кількість (мін. ${tgStarsMin})`;
+        starsInput.placeholder = t('stars_min_input', {n: tgStarsMin});
       }
     }
   } catch(e) {}
@@ -4782,7 +4949,7 @@ function updateStarsPrice() {
   const calc = document.getElementById('starsPriceCalc');
   if (amt >= tgStarsMin && amt <= tgStarsMax) {
     const price = Math.ceil(amt * tgStarsRate);
-    document.getElementById('starsPriceValue').textContent = price + ' грн';
+    document.getElementById('starsPriceValue').textContent = money(price);
     calc.style.display = '';
   } else {
     calc.style.display = 'none';
@@ -4796,8 +4963,8 @@ function goToTgPay() {
   let packName, amount;
   if (curTgCat === 'stars') {
     const amt = parseInt(document.getElementById('starsAmountInput').value) || 0;
-    if (amt < tgStarsMin) { toast(`Мінімум ${tgStarsMin} зірок`, 'error'); return; }
-    if (amt > tgStarsMax) { toast(`Максимум ${tgStarsMax} зірок`, 'error'); return; }
+    if (amt < tgStarsMin) { toast(t('stars_min_toast', {n: tgStarsMin}), 'error'); return; }
+    if (amt > tgStarsMax) { toast(t('stars_max_toast', {n: tgStarsMax}), 'error'); return; }
     tgStarsAmount = amt;
     packName = `⭐ ${amt} Зірок Telegram`;
     amount = Math.ceil(amt * tgStarsRate);
@@ -4809,7 +4976,7 @@ function goToTgPay() {
   document.getElementById('tgPayPackName').textContent = packName;
   document.getElementById('tgPayTag').textContent = tgTag;
   setTgPayBasePayable(amount);
-  document.getElementById('tgPayAmt').textContent = amount + ' грн';
+  document.getElementById('tgPayAmt').textContent = money(amount);
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
   loadPayCards();
@@ -4844,7 +5011,7 @@ async function submitTgOrder() {
   const amount = _tgPayBaseAmount || parseInt(String(document.getElementById('tgPayAmt').textContent || '').replace(/[^\d.]/g, ''), 10) || 0;
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const proof = await collectReceiptProof('tgPay');
   if (!proof.ok) {
     btn.disabled = false; btn.textContent = paySubmitLabel('tg');
@@ -4902,10 +5069,10 @@ async function loadCart() {
   el.innerHTML = items.map(item => `
     <div class="order-card">
       <div style="font-size:13px;font-weight:600;margin-bottom:4px">${esc(stripPackPrice(item.pack))}</div>
-      <div style="font-size:20px;font-weight:800;color:var(--acc);margin-bottom:6px">${prices[item.pack] || '?'} грн</div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Збережено: ${esc(item.added_at)}</div>
+      <div style="font-size:20px;font-weight:800;color:var(--acc);margin-bottom:6px">${prices[item.pack] != null ? money(prices[item.pack]) : '?'}</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">${t('str_239')} ${esc(item.added_at)}</div>
       <div style="display:flex;gap:8px">
-        <button class="btn btn-sm" style="flex:1" onclick="buyFromCart('${esc(item.pack)}')">💳 Купити зараз</button>
+        <button class="btn btn-sm" style="flex:1" onclick="buyFromCart('${esc(item.pack)}')">💳 ${t('str_238')}</button>
         <button class="btn-ghost btn btn-sm" onclick="removeFromCart(${item.id})">🗑</button>
       </div>
     </div>`).join('');
@@ -4987,8 +5154,8 @@ async function loadOrders() {
         <span class="order-id">#${esc(o.id)}</span>
         <span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span>
       </div>
-      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">🎁 ПОДАРУНОК</span>' : ''}</div>
-      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${esc(o.amount)} грн${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} грн з реф. балансу` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
+      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
+      <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${money(o.amount)}${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} ${currencyLabel()}` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
   applyI18n(el);
@@ -5662,9 +5829,9 @@ async function submitPaidSpin() {
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
   const token = currentUiNav();
   const btn = document.getElementById('paidSpinConfirmBtn');
-  btn.disabled = true; btn.textContent = 'Відправляємо...';
+  btn.disabled = true; btn.textContent = t('sending');
   const r = await api('/api/wheel/spin-paid', 'POST', { user_id: uid, username: uname });
-  btn.disabled = false; btn.textContent = '✅ Я оплатив';
+  btn.disabled = false; btn.textContent = paySubmitLabel('tg');
   if (r.ok) {
     if (isUiNavCurrent(token) && isScreenVisible('paidSpinPay')) {
       document.getElementById('paidSpinPay').style.display = 'none';
@@ -6475,7 +6642,7 @@ function setTgPayBasePayable(amount) {
 }
 
 function paySubmitLabel(kind) {
-  return checkoutFullyCoveredByReferral(kind) ? '✅ Оформити за реферальний баланс' : '✅ Я оплатив';
+  return checkoutFullyCoveredByReferral(kind) ? t('ref_full_pay') : t('i_paid');
 }
 
 function checkoutPayableBeforeReferral(kind) {
@@ -6809,6 +6976,7 @@ async function preparePayPoints() {
   } else {
     box.style.display = 'none';
   }
+  refreshCheckoutLabels();
 }
 
 async function refreshPayPoints() {
@@ -6821,7 +6989,7 @@ async function refreshPayPoints() {
   if (!chk || !chk.checked) {
     _payPointsSpend = 0;
     setPayBasePayable(amount);
-    if (payAmt) payAmt.textContent = amount + ' грн';
+    if (payAmt) payAmt.textContent = money(amount);
     applyReferralPayUi('pay');
     return;
   }
@@ -6829,7 +6997,7 @@ async function refreshPayPoints() {
     chk.checked = false;
     _payPointsSpend = 0;
     setPayBasePayable(amount);
-    if (payAmt) payAmt.textContent = amount + ' грн';
+    if (payAmt) payAmt.textContent = money(amount);
     applyReferralPayUi('pay');
     return;
   }
@@ -6838,7 +7006,7 @@ async function refreshPayPoints() {
   _payPointsSpend = quote.points_used || 0;
   const payable = quote.final_price || amount;
   setPayBasePayable(payable);
-  if (payAmt && quote.ok !== false) payAmt.textContent = payable + ' грн';
+  if (payAmt && quote.ok !== false) payAmt.textContent = money(payable);
   const hint = document.getElementById('payPointsHint');
   if (hint && quote.ok !== false) {
     hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${payable} грн. Ліміт ${quote.cap_pct || 15}%.`;

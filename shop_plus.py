@@ -1902,13 +1902,20 @@ def maybe_offer_review_channel_post(order_id, rating, review_text=""):
 
 def share_markup(user_id):
     link = referral_link(user_id)
+    btn = "📣 Поділитися з кланом"
     text = (
         "Закупляю UC в Nezuko UC Shop — швидко і зручно 🌸\n"
         f"Заходь за моїм посиланням: {link}"
     )
+    try:
+        import i18n as _i18n
+        btn = _i18n.tu(user_id, "share_clan")
+        text = _i18n.tu(user_id, "share_text", link=link)
+    except Exception:
+        pass
     url = "https://t.me/share/url?" + urllib.parse.urlencode({"url": link, "text": text})
     return {
-        "inline_keyboard": [[{"text": "📣 Поділитися з кланом", "url": url}]]
+        "inline_keyboard": [[{"text": btn, "url": url}]]
     }
 
 
@@ -1923,11 +1930,13 @@ def send_share_notice(user_id, order_id):
             return False
     except Exception:
         pass
-    _send_markup(
-        uid,
-        "📣 Поділись магазином із кланом — друг отримає зручний лінк, а ти підтримаєш шоп 🌸",
-        share_markup(uid),
-    )
+    notice = "📣 Поділись магазином із кланом — друг отримає зручний лінк, а ти підтримаєш шоп 🌸"
+    try:
+        import i18n as _i18n
+        notice = _i18n.tu(uid, "share_notice")
+    except Exception:
+        pass
+    _send_markup(uid, notice, share_markup(uid))
     try:
         _db_exec(
             "INSERT OR IGNORE INTO order_share_notices (order_id, user_id, sent_at) VALUES (?,?,?)",

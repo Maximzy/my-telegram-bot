@@ -160,6 +160,8 @@ class LanguageUnitTests(unittest.TestCase):
         self.assertTrue(self.i18n.is_stock_policy(""))
         self.assertTrue(self.i18n.is_stock_policy(self.i18n.POLICY_TEXTS["uk"]))
         self.assertTrue(self.i18n.is_stock_policy(self.i18n.LEGACY_DEFAULT_POLICY_UK))
+        self.assertTrue(self.i18n.is_stock_policy(self.i18n.LEGACY_DEFAULT_POLICY_UK.replace("\n", "\r\n")))
+        self.assertTrue(self.i18n.is_stock_policy("  " + self.i18n.POLICY_TEXTS["uk"].replace("\n", "\r\n") + "  "))
         self.assertEqual(self.i18n.policy_for_lang("ru", self.i18n.LEGACY_DEFAULT_POLICY_UK), self.i18n.POLICY_TEXTS["ru"])
         self.assertEqual(self.i18n.policy_for_lang("en", ""), self.i18n.POLICY_TEXTS["en"])
         custom = "CUSTOM SHOP RULES ONLY"
@@ -193,7 +195,13 @@ class LanguageUnitTests(unittest.TestCase):
         self.assertTrue(self.i18n.is_btn("📄 Политика", "btn_policy"))
         self.assertTrue(self.i18n.is_btn("📄 Policy", "btn_policy"))
         self.assertTrue(self.i18n.is_btn("🛍 Shop", "btn_shop"))
+        self.assertTrue(self.i18n.is_btn("⚙️ Адмін", "btn_admin"))
+        self.assertTrue(self.i18n.is_btn("⚙️ Админ", "btn_admin"))
+        self.assertTrue(self.i18n.is_btn("⚙️ Admin", "btn_admin"))
         self.assertFalse(self.i18n.is_btn("random", "btn_shop"))
+        source = Path(self.main.__file__).read_text(encoding="utf-8")
+        self.assertIn('i18n.is_btn(text, "btn_admin")', source)
+        self.assertNotIn('if text == "⚙️ Адмін":', source)
 
     def test_bot_catalog_keys_match_across_languages(self):
         uk_keys = set(self.i18n.BOT["uk"])
@@ -223,6 +231,12 @@ class MiniAppI18nKeyTests(unittest.TestCase):
         self.assertIn("function applyI18n(", self.html)
         self.assertIn("/api/user/language", self.html)
         self.assertIn("nezuko_lang", self.html)
+        self.assertIn("function refreshLocalizedViews(", self.html)
+        self.assertIn("refreshLocalizedViews();", self.html)
+        self.assertIn("UC — Оберіть розмір", self.html)
+        self.assertIn("data-i18n=\"uc_choose_size\"", self.html)
+        self.assertIn("data-i18n=\"help_step_1\"", self.html)
+        self.assertIn("function money(", self.html)
 
     def test_translation_keys_exist_in_uk_ru_en_with_matching_placeholders(self):
         uk_keys = set(self.i18n["uk"])

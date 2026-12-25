@@ -3625,7 +3625,8 @@ def check_and_notify_price_drops(new_prices=None, now=None):
 
 
 def notify_new_rp_subscribers(custom_text=None):
-    text = str(custom_text or "").strip() or DEFAULT_NEW_RP_MESSAGE
+    custom = str(custom_text or "").strip()
+    text = custom or DEFAULT_NEW_RP_MESSAGE
     if len(text) > 3500:
         return {"ok": False, "error": "Текст повідомлення задовгий"}
     try:
@@ -3641,7 +3642,14 @@ def notify_new_rp_subscribers(custom_text=None):
         if uid <= 0 or _is_banned(uid):
             failed += 1
             continue
-        ok, kind, _detail = send_telegram_message(uid, text, attach_shop_button=True)
+        send_text = text
+        if not custom:
+            try:
+                import i18n as _i18n
+                send_text = _i18n.tu(uid, "new_rp")
+            except Exception:
+                send_text = text
+        ok, kind, _detail = send_telegram_message(uid, send_text, attach_shop_button=True)
         _db_exec("UPDATE price_alerts SET last_notified_at=? WHERE id=?", (stamp, row_id))
         if ok:
             sent += 1
