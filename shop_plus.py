@@ -1409,7 +1409,7 @@ def apply_clan_discount(item_count, subtotal):
 
 # ── Order pricing ───────────────────────────────────────────────────────────
 
-def quote_pubg_order(user_id, packs, user_discount_pct=0):
+def quote_pubg_order(user_id, packs, user_discount_pct=0, apply_vip=True):
     packs = [str(p) for p in (packs or []) if p]
     price_fn = _ctx.get("get_effective_price")
     if not packs or not price_fn:
@@ -1425,9 +1425,10 @@ def quote_pubg_order(user_id, packs, user_discount_pct=0):
     vip_pct = 0
     discount_pct = 0
     bonus_pct = max(0, int(user_discount_pct or 0))
+    use_vip = bool(apply_vip)
     for idx, pack in enumerate(packs):
         base = int(price_fn(pack) or 0)
-        pack_vip_pct = vip_discount_pct_for_pack(user_id, pack)
+        pack_vip_pct = vip_discount_pct_for_pack(user_id, pack) if use_vip else 0
         if pack_vip_pct:
             vip_pct = pack_vip_pct
         pack_bonus_pct = bonus_pct if idx == 0 else 0

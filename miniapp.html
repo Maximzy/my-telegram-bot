@@ -257,6 +257,17 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .live-feed.show{display:block}
 .ux-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:10px}
 .ux-card h4{font-size:13px;font-weight:800;margin-bottom:8px}
+.disc-select{margin-top:12px}
+.disc-select-title{font-size:12px;font-weight:800;margin-bottom:8px;color:var(--text)}
+.disc-opt{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;margin:0 0 8px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:linear-gradient(180deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03));color:var(--text);cursor:pointer}
+.disc-opt.active{border:1px solid rgba(255,170,210,0.42);background-color:rgba(255,45,120,.16);background-image:var(--lg-sheen),var(--lg-pink);color:#fff}
+.disc-opt-main{flex:1;min-width:0}
+.disc-opt-name{font-size:13px;font-weight:800;line-height:1.35}
+.disc-opt-meta{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.35}
+.disc-opt.active .disc-opt-meta{color:rgba(255,255,255,.82)}
+.disc-opt-price{font-size:13px;font-weight:800;white-space:nowrap;color:var(--acc)}
+.disc-opt.active .disc-opt-price{color:#fff}
+.disc-hint{font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4}
 .chip-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .chip{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));color:var(--text);border-radius:999px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);transition:transform .16s cubic-bezier(.2,.8,.2,1),background .18s,border-color .18s,box-shadow .18s}
 .chip:active{transform:var(--lg-press)}
@@ -770,6 +781,11 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
+        <div id="payDiscountBox" class="disc-select" style="display:none">
+          <div class="disc-select-title" data-i18n="checkout_discount_title">Знижка на це замовлення</div>
+          <div id="payDiscountOptions"></div>
+          <div id="payDiscountHint" class="disc-hint"></div>
+        </div>
         <div id="payPointsBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
             <input type="checkbox" id="payUsePoints" onchange="refreshPayPoints()"> <span id="payPointsLabel">Списати бали (ліміт <span id="payPointsCap">15</span>% від суми)</span>
@@ -2369,6 +2385,19 @@ const I18N = {
     "paid_wheel_how": "1. Натисни кнопку нижче<br>2. Оплати {n} {cur} на картку адміна<br>3. Адмін підтвердить і крутне колесо<br>4. Приз прийде автоматично!",
     "paid_wheel_order": "Замовити платне колесо ({n} {cur})",
     "discount_save": "✂️ Знижка {pct}% — економія {save} {cur}",
+    "checkout_discount_title": "Знижка на це замовлення",
+    "checkout_discount_none": "Без знижки",
+    "checkout_discount_none_hint": "Повна ціна. Купони та бонуси залишаться на наступні замовлення.",
+    "checkout_discount_vip": "VIP −{pct}%",
+    "checkout_discount_vip_hint": "Постійна VIP-знижка. Одноразові купони не списуються.",
+    "checkout_discount_keep": "Одноразову знижку буде списано після оформлення.",
+    "checkout_discount_stack": "Разом із VIP: −{pct}%",
+    "checkout_ref_discount": "Реферальна знижка 1%",
+    "checkout_discount_price": "{price}",
+    "discount_unavailable": "Ця знижка недоступна для цього замовлення",
+    "discount_missing": "Знижку не знайдено або вже використано",
+    "discount_vip_unavailable": "VIP-знижка зараз недоступна",
+    "discount_choice_invalid": "Невірний вибір знижки",
     "sending": "Відправляємо...",
     "checking": "⏳ Перевіряємо...",
     "verified": "✅ Перевірено",
@@ -2745,6 +2774,19 @@ const I18N = {
     "paid_wheel_how": "1. Нажми кнопку ниже<br>2. Оплати {n} {cur} на карту админа<br>3. Админ подтвердит и крутанёт колесо<br>4. Приз придёт автоматически!",
     "paid_wheel_order": "Заказать платное колесо ({n} {cur})",
     "discount_save": "✂️ Скидка {pct}% — экономия {save} {cur}",
+    "checkout_discount_title": "Скидка на этот заказ",
+    "checkout_discount_none": "Без скидки",
+    "checkout_discount_none_hint": "Полная цена. Купоны и бонусы останутся на следующие заказы.",
+    "checkout_discount_vip": "VIP −{pct}%",
+    "checkout_discount_vip_hint": "Постоянная VIP-скидка. Одноразовые купоны не списываются.",
+    "checkout_discount_keep": "Одноразовая скидка будет списана после оформления.",
+    "checkout_discount_stack": "Вместе с VIP: −{pct}%",
+    "checkout_ref_discount": "Реферальная скидка 1%",
+    "checkout_discount_price": "{price}",
+    "discount_unavailable": "Эта скидка недоступна для этого заказа",
+    "discount_missing": "Скидка не найдена или уже использована",
+    "discount_vip_unavailable": "VIP-скидка сейчас недоступна",
+    "discount_choice_invalid": "Неверный выбор скидки",
     "sending": "Отправляем...",
     "checking": "⏳ Проверяем...",
     "verified": "✅ Проверено",
@@ -3121,6 +3163,19 @@ const I18N = {
     "paid_wheel_how": "1. Tap the button below<br>2. Pay {n} {cur} to the admin card<br>3. The admin will confirm and spin the wheel<br>4. The prize arrives automatically!",
     "paid_wheel_order": "Order a paid wheel ({n} {cur})",
     "discount_save": "✂️ Discount {pct}% — save {save} {cur}",
+    "checkout_discount_title": "Discount for this order",
+    "checkout_discount_none": "No discount",
+    "checkout_discount_none_hint": "Full price. Coupons and bonuses stay available for later orders.",
+    "checkout_discount_vip": "VIP −{pct}%",
+    "checkout_discount_vip_hint": "Standing VIP discount. One-time coupons are not used.",
+    "checkout_discount_keep": "This one-time discount will be used after checkout.",
+    "checkout_discount_stack": "Combined with VIP: −{pct}%",
+    "checkout_ref_discount": "Referral discount 1%",
+    "checkout_discount_price": "{price}",
+    "discount_unavailable": "This discount is not available for this order",
+    "discount_missing": "Discount not found or already used",
+    "discount_vip_unavailable": "VIP discount is not available right now",
+    "discount_choice_invalid": "Invalid discount choice",
     "sending": "Sending...",
     "checking": "⏳ Checking...",
     "verified": "✅ Checked",
@@ -3257,6 +3312,8 @@ function refreshLocalizedViews() {
   try { if (typeof refreshStarsHints === 'function') refreshStarsHints(); } catch (e) {}
   try { if (typeof refreshCheckoutLabels === 'function') refreshCheckoutLabels(); } catch (e) {}
   try { if (typeof renderPayCardSelector === 'function') renderPayCardSelector(); } catch (e) {}
+  try { if (typeof renderCheckoutDiscountSelector === 'function') renderCheckoutDiscountSelector(); } catch (e) {}
+  try { if (typeof applyCheckoutDiscountUi === 'function' && document.getElementById('shopPay') && document.getElementById('shopPay').style.display !== 'none' && _payDiscountReady) applyCheckoutDiscountUi(); } catch (e) {}
   try { if (typeof renderTgPayMethodUi === 'function' && document.getElementById('shopTgPay') && document.getElementById('shopTgPay').style.display !== 'none') renderTgPayMethodUi(); } catch (e) {}
 }
 async function setLanguage(lang) {
@@ -3332,6 +3389,13 @@ let curTgCat = null, curTgPack = null, tgStarsAmount = 0;
 let tgStarsRate = 0.81, tgStarsMin = 50, tgStarsMax = 100000, tgShopTag = '', tgPremiumPacks = [];
 let paidWheelPrice = 40;
 let mixExtra = [], mixFinalPack = '', mixFinalAmount = 0, mixCounts = {}, _mixUcPacks = [];
+let _payDiscountChoice = 'auto';
+let _payDiscountOptions = [];
+let _payDiscountDefaultId = 'none';
+let _payDiscountReady = false;
+let _payDiscountBasePrice = 0;
+let _payDiscountQuotePrice = 0;
+let _payDiscountQuotePct = 0;
 let userBonuses = [];
 let bonusesFetchedAt = 0;
 let pricesFetchedAt = 0;
@@ -3441,6 +3505,148 @@ function getPackDiscount(packName, bonuses) {
 }
 function discountedPrice(price, pct) {
   return Math.max(1, Math.floor(price * (100 - pct) / 100));
+}
+
+function checkoutDiscountPacks() {
+  return mixFinalPack || (mixExtra && mixExtra.length) ? [curPack, ...(mixExtra || [])] : [curPack];
+}
+
+function selectedCheckoutDiscountOption() {
+  const choice = _payDiscountChoice && _payDiscountChoice !== 'auto' ? _payDiscountChoice : _payDiscountDefaultId;
+  return (_payDiscountOptions || []).find(opt => opt.id === choice) || null;
+}
+
+function checkoutSelectedAmount() {
+  if (vipCheckoutActive || isVipPackName(curPack)) return Number(prices[curPack] || 0);
+  if (_payDiscountReady) {
+    const opt = selectedCheckoutDiscountOption();
+    if (opt) return Math.max(0, Number(opt.price) || 0);
+    if (_payDiscountQuotePrice > 0) return _payDiscountQuotePrice;
+  }
+  if (mixFinalPack) return Number(mixFinalAmount || 0);
+  return Math.max(0, Number(pricedPack(curPack, userBonuses) || 0));
+}
+
+function checkoutDiscountChoicePayload() {
+  if (vipCheckoutActive || isVipPackName(curPack)) return {};
+  if (!_payDiscountReady || !_payDiscountChoice || _payDiscountChoice === 'auto') return {};
+  return { discount_choice: _payDiscountChoice };
+}
+
+function checkoutDiscountOptionName(opt) {
+  if (!opt) return '';
+  if (opt.kind === 'none') return t('checkout_discount_none');
+  if (opt.kind === 'vip') return t('checkout_discount_vip', {pct: opt.pct || opt.vip_pct || 0});
+  if (opt.kind === 'ref') return t('checkout_ref_discount');
+  return tx(opt.name || '');
+}
+
+function renderCheckoutDiscountSelector() {
+  const box = document.getElementById('payDiscountBox');
+  const list = document.getElementById('payDiscountOptions');
+  const hint = document.getElementById('payDiscountHint');
+  if (!box || !list) return;
+  if (vipCheckoutActive || isVipPackName(curPack) || !_payDiscountReady || !(_payDiscountOptions || []).length) {
+    box.style.display = 'none';
+    list.innerHTML = '';
+    if (hint) hint.textContent = '';
+    return;
+  }
+  const selected = selectedCheckoutDiscountOption();
+  const selectedId = selected ? selected.id : _payDiscountDefaultId;
+  box.style.display = '';
+  list.innerHTML = _payDiscountOptions.map(opt => {
+    const active = opt.id === selectedId ? ' active' : '';
+    const meta = opt.kind === 'none'
+      ? t('checkout_discount_none_hint')
+      : (opt.kind === 'vip'
+        ? t('checkout_discount_vip_hint')
+        : ((opt.vip_pct > 0 && opt.discount_pct > opt.pct)
+          ? t('checkout_discount_stack', {pct: opt.discount_pct})
+          : t('checkout_discount_keep')));
+    return `<button type="button" class="disc-opt${active}" onclick="selectCheckoutDiscount('${esc(opt.id)}')">
+      <div class="disc-opt-main">
+        <div class="disc-opt-name">${esc(checkoutDiscountOptionName(opt))}</div>
+        <div class="disc-opt-meta">${esc(meta)}</div>
+      </div>
+      <div class="disc-opt-price">${esc(money(opt.price))}</div>
+    </button>`;
+  }).join('');
+  if (hint) {
+    hint.textContent = selected && selected.kind === 'none' ? t('checkout_discount_none_hint') : '';
+  }
+}
+
+function applyCheckoutDiscountUi() {
+  const amount = checkoutSelectedAmount();
+  const opt = selectedCheckoutDiscountOption();
+  const base = _payDiscountBasePrice || (mixFinalPack ? 0 : (prices[curPack] || 0));
+  _payDiscountQuotePrice = amount;
+  _payDiscountQuotePct = opt ? Number(opt.discount_pct || opt.pct || 0) : 0;
+  if (mixFinalPack) mixFinalAmount = amount;
+  setPayBasePayable(amount);
+  const payAmt = document.getElementById('payAmt');
+  const payDisc = document.getElementById('payDisc');
+  if (mixFinalPack) {
+    if (payAmt) payAmt.textContent = money(amount);
+    if (payDisc) {
+      const pct = _payDiscountQuotePct;
+      payDisc.innerHTML = pct > 0
+        ? `✂️ ${t('discount_save', {pct, save: Math.max(0, (base || amount) - amount), cur: currencyLabel()})}`
+        : '';
+    }
+  } else if (payAmt) {
+    if (base && amount !== base) {
+      payAmt.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + money(amount);
+      if (payDisc) {
+        const pct = _payDiscountQuotePct;
+        payDisc.innerHTML = pct > 0 ? '✂️ ' + t('discount_save', {pct, save: base - amount, cur: currencyLabel()}) : money(amount);
+      }
+    } else {
+      payAmt.textContent = money(amount);
+      if (payDisc) payDisc.textContent = '';
+    }
+  }
+  renderCheckoutDiscountSelector();
+  const pointsChk = document.getElementById('payUsePoints');
+  if (pointsChk && pointsChk.checked) refreshPayPoints();
+  else applyReferralPayUi('pay');
+}
+
+async function loadCheckoutDiscounts() {
+  const token = currentUiNav();
+  _payDiscountReady = false;
+  _payDiscountOptions = [];
+  _payDiscountChoice = 'auto';
+  _payDiscountDefaultId = 'none';
+  _payDiscountBasePrice = 0;
+  if (!uid || vipCheckoutActive || isVipPackName(curPack)) {
+    renderCheckoutDiscountSelector();
+    return;
+  }
+  const packs = (mixExtra && mixExtra.length) ? [curPack, ...mixExtra] : [curPack];
+  let url = '/api/checkout-discounts?user_id=' + uid + '&pack=' + encodeURIComponent(packs[0] || '');
+  if (packs.length > 1) url += '&mix_packs=' + encodeURIComponent(JSON.stringify(packs));
+  const r = await api(url);
+  if (!canApplyShopNav(token, 'shopPay')) return;
+  if (!r || r.ok === false || !Array.isArray(r.options)) {
+    renderCheckoutDiscountSelector();
+    return;
+  }
+  _payDiscountOptions = r.options || [];
+  _payDiscountDefaultId = r.default_id || 'none';
+  _payDiscountChoice = _payDiscountDefaultId;
+  _payDiscountBasePrice = Number(r.base_price || 0);
+  _payDiscountReady = true;
+  applyCheckoutDiscountUi();
+}
+
+function selectCheckoutDiscount(choiceId) {
+  if (!_payDiscountReady) return;
+  const opt = (_payDiscountOptions || []).find(item => item.id === choiceId);
+  if (!opt) return;
+  _payDiscountChoice = opt.id;
+  applyCheckoutDiscountUi();
 }
 
 // ─── API ─────────────────────────────────────────────────────────────────────
@@ -4585,6 +4791,7 @@ function goToPaymentDirect() {
   preparePayPoints();
   preparePayReferral();
   showWithAnim(document.getElementById('shopPay'));
+  loadCheckoutDiscounts();
 }
 
 let _payCards = [];
@@ -4853,7 +5060,7 @@ async function submitOrder() {
     ? (prices[curPack] || 0)
     : mixFinalPack
     ? mixFinalAmount
-    : pricedPack(curPack, userBonuses);
+    : checkoutSelectedAmount();
   if (vipPay && !submitAmount) {
     btn.disabled = false; btn.textContent = paySubmitLabel('pay');
     toast('Ціна VIP ще завантажується', 'error');
@@ -4877,6 +5084,7 @@ async function submitOrder() {
   }
   if (!vipPay && document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
   if (mixFinalPack) payload.mix_packs = [curPack, ...mixExtra];
+  Object.assign(payload, checkoutDiscountChoicePayload());
   const r = await api('/api/submit-order', 'POST', payload);
   btn.disabled = false; btn.textContent = paySubmitLabel('pay');
   if (r.ok) {
@@ -6943,7 +7151,7 @@ function checkoutPayableBeforeReferral(kind) {
   if (_payBasePayable > 0) return Number(_payBasePayable);
   if (mixFinalPack) return Number(mixFinalAmount || 0);
   if (isVipPackName(curPack)) return Number(prices[curPack] || 0);
-  return Math.max(0, Number(pricedPack(curPack, userBonuses) || 0));
+  return Math.max(0, Number(checkoutSelectedAmount() || 0));
 }
 
 function referralCheckoutPayload(kind) {
@@ -7292,7 +7500,7 @@ async function refreshPayPoints() {
   const payAmt = document.getElementById('payAmt');
   const amount = mixFinalPack ? mixFinalAmount : (() => {
     if (isVipPackName(curPack)) return prices[curPack] || 0;
-    return pricedPack(curPack, userBonuses);
+    return checkoutSelectedAmount();
   })();
   if (!chk || !chk.checked) {
     _payPointsSpend = 0;
@@ -8847,6 +9055,10 @@ async function buyVipPack(pack) {
   if (payAmt) payAmt.textContent = base + ' грн';
   if (payDisc) payDisc.textContent = '';
   setPayBasePayable(base);
+  _payDiscountReady = false;
+  _payDiscountOptions = [];
+  _payDiscountChoice = 'auto';
+  renderCheckoutDiscountSelector();
   if (payPid) payPid.textContent = pid;
   if (payNick) payNick.textContent = nick;
   setVipPayExtrasVisible(false);
