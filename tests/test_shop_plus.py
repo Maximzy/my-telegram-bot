@@ -296,7 +296,8 @@ class ShopPlusTests(unittest.TestCase):
         self.assertEqual(quote["pct"], 3)
         self.assertEqual(quote["final_price"], 1164)
         quote2 = self.plus.clan_discount_quote(1, 1500)
-        self.assertTrue(quote2["reached"])
+        self.assertFalse(quote2["reached"])
+        self.assertEqual(quote2["final_price"], 1500)
         miss = self.plus.clan_discount_quote(2, 200)
         self.assertFalse(miss["reached"])
         self.assertIn("клану", miss["hint"])
@@ -353,6 +354,7 @@ class ShopPlusTests(unittest.TestCase):
         self.assertNotIn("/api/submit-order", buy_fn)
         self.assertIn("shopPay", buy_fn)
         self.assertIn("loadPayCards", buy_fn)
+        self.assertNotIn("preparePayPoints", buy_fn)
         for fname in ("vip_squad.png", "vip_conqueror.png", "vip_emperor.png"):
             self.assertTrue((ROOT / "attached_assets" / fname).exists(), fname)
         status, granted = self._admin("/api/admin/vip", method="POST", body={"user_id": VIP_USER, "tier": 2, "action": "grant"})

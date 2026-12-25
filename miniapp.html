@@ -1843,10 +1843,26 @@ function isVipPackName(packName) {
   return /VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''));
 }
 
+const GIFT_PACK_NAMES = [
+  '🐣 Пасхальний', '🎉 1 Квітня', '🍀 Патрика', '🌸 8 Березня',
+  '❤️ Валентина', '💝 Серце Валентина', '🧸 Новорічний', '🎄 Ялинка Новорічна'
+];
+
+function isGiftPackName(packName) {
+  const name = String(packName || '');
+  if (GIFT_PACK_NAMES.includes(name)) return true;
+  return GIFT_PACK_NAMES.some(gift => name.includes(gift) || gift.includes(name));
+}
+
 function vipDiscountForPack(packName) {
   if (!_userVip || !_userVip.active) return 0;
   if (isVipPackName(packName)) return 0;
-  if (String(packName || '').includes('Пасхальний') || String(packName || '').includes('Валентина')) return 0;
+  const giftNames = [
+    '🐣 Пасхальний', '🎉 1 Квітня', '🍀 Патрика', '🌸 8 Березня',
+    '❤️ Валентина', '💝 Серце Валентина', '🧸 Новорічний', '🎄 Ялинка Новорічна'
+  ];
+  const name = String(packName || '');
+  if (giftNames.includes(name) || giftNames.some(gift => name.includes(gift))) return 0;
   return Number(_userVip.discount_pct || 0);
 }
 
@@ -1881,7 +1897,7 @@ function clanAdjustedTotal(itemCount, subtotal) {
   const minItems = Number(s.clan_min_items ?? 3);
   const minUah = Number(s.clan_min_uah ?? 1500);
   if (!enabled || pct <= 0) return { total: subtotal, hint: '', pct: 0 };
-  const reached = itemCount >= minItems || subtotal >= minUah;
+  const reached = itemCount >= 2 && (itemCount >= minItems || subtotal >= minUah);
   if (reached) return { total: Math.max(1, Math.floor(subtotal * (100 - pct) / 100)), hint: `Клан-закупка: −${pct}% застосовано`, pct };
   const needItems = Math.max(0, minItems - itemCount);
   const needUah = Math.max(0, minUah - subtotal);
@@ -1898,6 +1914,8 @@ function getPackDiscount(packName, bonuses) {
   const basePrice = prices[packName] || 0;
   let best = 0;
   for (const b of bonuses) {
+    const minAmount = Number(b.min_amount || 0);
+    if (minAmount > 0 && basePrice < minAmount) continue;
     if (m && isSmall && b.type?.startsWith('discount_small_')) {
       const pct = parseInt(b.type.split('_').pop()) || 0;
       if (pct > best) best = pct;
@@ -1909,10 +1927,8 @@ function getPackDiscount(packName, bonuses) {
     if (b.type?.startsWith('discount_custom_')) {
       const minUc = Number(b.min_uc || 0);
       const maxUc = Number(b.max_uc || 0);
-      const minAmount = Number(b.min_amount || 0);
-      if (minAmount > 0 && basePrice < minAmount) continue;
       const unrestricted = minUc === 0 && maxUc === 0;
-      const inRange = !!m && minUc > 0 && maxUc > 0 && uc >= minUc && uc <= maxUc;
+      const inRange = !!m && (minUc > 0 || maxUc > 0) && uc >= minUc && uc <= (maxUc || 999999);
       if (unrestricted || inRange) {
         const pct = parseInt(String(b.type).split('_')[2]) || 0;
         if (pct > best) best = pct;
@@ -2955,7 +2971,7 @@ async function submitOrder() {
     payload.buyer_player_id = buyerPid;
     payload.gift_note = (document.getElementById('giftNoteInput')?.value || '').trim().slice(0, 120);
   }
-  if (document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
+  if (!vipPay && document.getElementById('payUsePoints')?.checked) payload.points_to_spend = _payPointsSpend || 0;
   if (mixFinalPack) payload.mix_packs = [curPack, ...mixExtra];
   const r = await api('/api/submit-order', 'POST', payload);
   btn.disabled = false; btn.textContent = '✅ Я оплатив';
@@ -3345,6 +3361,16 @@ async function removeFromCart(id) {
   else toast(r.error || 'Помилка', 'error');
 }
 
+function catalogCatForPack(pack) {
+  const name = String(pack || '');
+  for (const [cat, filter] of Object.entries(CAT_FILTER)) {
+    if (cat === 'uc' || cat === 'vip') continue;
+    try { if (filter(name)) return cat; } catch (e) {}
+  }
+  if (CAT_FILTER.uc && CAT_FILTER.uc(name)) return 'uc';
+  return '';
+}
+
 function buyFromCart(pack) {
   bumpUiNav();
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -3357,7 +3383,7 @@ function buyFromCart(pack) {
   document.getElementById('shopDone').style.display = 'none';
   document.getElementById('shopPacks').style.display = 'none';
   document.getElementById('shopCats').style.display = 'none';
-  curCat = 'uc';
+  curCat = catalogCatForPack(pack);
   selectPack(pack);
 }
 
@@ -4907,17 +4933,30 @@ async function preparePayPoints() {
 
 async function refreshPayPoints() {
   const chk = document.getElementById('payUsePoints');
-  if (!chk || !chk.checked) { _payPointsSpend = 0; return; }
+  const payAmt = document.getElementById('payAmt');
   const amount = mixFinalPack ? mixFinalAmount : (() => {
-    const base = prices[curPack] || 0;
+    if (isVipPackName(curPack)) return prices[curPack] || 0;
     return pricedPack(curPack, userBonuses);
   })();
+  if (!chk || !chk.checked) {
+    _payPointsSpend = 0;
+    if (payAmt) payAmt.textContent = amount + ' грн';
+    return;
+  }
+  if (isVipPackName(curPack)) {
+    chk.checked = false;
+    _payPointsSpend = 0;
+    if (payAmt) payAmt.textContent = amount + ' грн';
+    return;
+  }
   const ptsR = await api('/api/points?user_id=' + uid);
   const quote = await api('/api/points-quote', 'POST', { user_id: uid, amount, points_to_spend: ptsR.points || 0 });
   _payPointsSpend = quote.points_used || 0;
+  const payable = quote.final_price || amount;
+  if (payAmt && quote.ok !== false) payAmt.textContent = payable + ' грн';
   const hint = document.getElementById('payPointsHint');
   if (hint && quote.ok !== false) {
-    hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${quote.final_price || amount} грн. Ліміт ${quote.cap_pct || 15}%.`;
+    hint.textContent = `Спишемо ${quote.points_used || 0} балів (−${quote.discount_uah || 0} грн). До сплати: ${payable} грн. Ліміт ${quote.cap_pct || 15}%.`;
   }
 }
 
@@ -6281,7 +6320,11 @@ async function buyVipPack(pack) {
   if (payNick) payNick.textContent = nick;
   setVipPayExtrasVisible(false);
   loadPayCards();
-  preparePayPoints();
+  const payPointsBox = document.getElementById('payPointsBox');
+  const payUsePoints = document.getElementById('payUsePoints');
+  if (payUsePoints) payUsePoints.checked = false;
+  if (payPointsBox) payPointsBox.style.display = 'none';
+  _payPointsSpend = 0;
   showWithAnim(document.getElementById('shopPay'));
 }
 

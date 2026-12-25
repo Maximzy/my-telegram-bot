@@ -976,13 +976,21 @@ def clan_discount_quote(item_count, subtotal):
     min_uah = max(1, _parse_int(_get_setting("clan_min_uah", "1500"), 1500) or 1500)
     count = max(0, int(item_count or 0))
     total = max(0, int(subtotal or 0))
-    reached = enabled and pct > 0 and (count >= min_items or total >= min_uah)
-    discount_uah = int(total * pct / 100) if reached and total else 0
-    final_price = max(1, total - discount_uah) if total else 0
+    # Clan discount is a mix-order perk (2+ packs). Single packs never qualify,
+    # even when the pack price is above clan_min_uah.
+    reached = enabled and pct > 0 and count >= 2 and (count >= min_items or total >= min_uah)
+    if reached and total:
+        final_price = max(1, int(total * (100 - pct) / 100))
+        discount_uah = max(0, total - final_price)
+    else:
+        discount_uah = 0
+        final_price = total
     if not enabled or pct <= 0:
         hint = ""
     elif reached:
         hint = f"Клан-закупка: −{pct}% застосовано"
+    elif count < 2:
+        hint = f"Клан-знижка діє для мікс-замовлень: додай ще паки або набери {min_uah} грн у міксі −{pct}%"
     elif count < min_items and total < min_uah:
         need_uah = max(0, min_uah - total)
         need_items = max(0, min_items - count)
