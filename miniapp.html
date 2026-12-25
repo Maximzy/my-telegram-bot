@@ -101,6 +101,20 @@ input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .sub-tab{flex-shrink:0;background:var(--card2);border:1px solid var(--border);border-radius:20px;padding:7px 15px;font-size:12px;font-weight:700;cursor:pointer;color:var(--muted);white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
 .sub-tab.active{background:linear-gradient(135deg,var(--acc),#d4006a);color:#fff;border-color:var(--acc);box-shadow:0 3px 12px rgba(255,45,120,.3)}
 
+/* ── TELEGRAM-STYLE PILL TABS ───────────── */
+.pill-tab-sticky{position:sticky;top:50px;z-index:28;padding:8px 0 10px;margin:0 -2px 4px;background:linear-gradient(180deg,rgba(7,7,17,.96) 0%,rgba(7,7,17,.88) 78%,rgba(7,7,17,0) 100%)}
+.pill-tab-bar{display:flex;align-items:center;gap:4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px;border-radius:999px;background:rgba(21,21,42,.78);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 24px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.05);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.pill-tab-bar::-webkit-scrollbar{display:none}
+.pill-tab-bar-inner{margin-top:8px;background:rgba(14,14,28,.55);box-shadow:none}
+.pill-tab{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;background:transparent;color:var(--muted);border-radius:999px;padding:8px 14px;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer;user-select:none;transition:background .18s,color .18s,box-shadow .18s,transform .12s}
+.pill-tab:active{transform:scale(.97)}
+.pill-tab.active{background:linear-gradient(135deg,rgba(255,45,120,.95),rgba(212,0,106,.92));color:#fff;box-shadow:0 4px 14px rgba(255,45,120,.38),inset 0 1px 0 rgba(255,255,255,.18)}
+.pill-tab-badge{display:none;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:#e53935;color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pill-tab.active .pill-tab-badge{background:#fff;color:#d4006a}
+.pill-tab-badge.show{display:inline-block}
+.ptab{display:none}
+.ptab.active{display:block}
+
 /* ── SHOP ───────────────────────────────── */
 .category-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .category-card{background:linear-gradient(135deg,var(--card),var(--card2));border:1px solid var(--border);border-radius:18px;padding:22px 12px;text-align:center;cursor:pointer;transition:border-color .18s,box-shadow .18s,transform .18s;position:relative;overflow:hidden}
@@ -891,17 +905,26 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <!-- ═══ TAB: СЕРВІСИ ═══ -->
 <div id="tab-services" class="tab">
   <div class="page" style="padding-top:6px">
-    <div class="sub-tabs" id="svcTabs">
-      <div class="sub-tab active" data-svc="bonus">🎁 Бонуси</div>
-      <div class="sub-tab" data-svc="referral">👥 Реферал</div>
-      <div class="sub-tab" data-svc="wheel">🎰 Рулетка</div>
-      <div class="sub-tab" data-svc="top">🏆 Топ</div>
-      <div class="sub-tab" data-svc="reviews">🌟 Відгуки</div>
-      <div class="sub-tab" data-svc="points"><img src="/points_coin.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:3px"> Бали</div>
-      <div class="sub-tab" data-svc="support">🆘 Підтримка</div>
-      <div class="sub-tab" data-svc="calc">🧮 Калькулятор</div>
-      <div class="sub-tab" data-svc="policy">📄 Політика</div>
-      <div class="sub-tab" data-svc="help">ℹ️ Допомога</div>
+    <div class="pill-tab-sticky">
+      <div class="pill-tab-bar" id="svcCatBar" role="tablist" aria-label="Категорії сервісів">
+        <div class="pill-tab active" data-svc-cat="games">Бонуси й ігри</div>
+        <div class="pill-tab" data-svc-cat="promo">Промо й реферали</div>
+        <div class="pill-tab" data-svc-cat="community">Спільнота</div>
+        <div class="pill-tab" data-svc-cat="info">Підтримка й інфо</div>
+        <div class="pill-tab" data-svc-cat="all">Усі</div>
+      </div>
+      <div class="sub-tabs pill-tab-bar pill-tab-bar-inner" id="svcTabs">
+        <div class="sub-tab pill-tab active" data-svc="bonus">🎁 Бонуси</div>
+        <div class="sub-tab pill-tab" data-svc="referral">👥 Реферал</div>
+        <div class="sub-tab pill-tab" data-svc="wheel">🎰 Рулетка</div>
+        <div class="sub-tab pill-tab" data-svc="top">🏆 Топ</div>
+        <div class="sub-tab pill-tab" data-svc="reviews">🌟 Відгуки</div>
+        <div class="sub-tab pill-tab" data-svc="points"><img src="/points_coin.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:3px"> Бали</div>
+        <div class="sub-tab pill-tab" data-svc="support">🆘 Підтримка</div>
+        <div class="sub-tab pill-tab" data-svc="calc">🧮 Калькулятор</div>
+        <div class="sub-tab pill-tab" data-svc="policy">📄 Політика</div>
+        <div class="sub-tab pill-tab" data-svc="help">ℹ️ Допомога</div>
+      </div>
     </div>
 
     <!-- Bonus -->
@@ -1127,14 +1150,23 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <!-- ═══ TAB: ПРОФІЛЬ ═══ -->
 <div id="tab-profile" class="tab">
-  <div class="page" style="padding-top:12px">
+  <div class="page" style="padding-top:6px">
+    <div class="pill-tab-sticky">
+      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю">
+        <div class="pill-tab active" data-ptab="profile">Профіль</div>
+        <div class="pill-tab" data-ptab="achs">Досягнення <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
+        <div class="pill-tab" data-ptab="vip">VIP</div>
+      </div>
+    </div>
+
+    <div class="ptab active" id="ptab-profile">
     <div class="profile-banner" style="position:relative">
       <div class="profile-avatar">🌸</div>
       <div class="profile-name" id="pName">Гравець</div>
       <div class="profile-mini" id="pId">ID: —</div>
       <div class="profile-stats-row">
         <div class="pstat"><div class="pstat-val" style="color:var(--pts)" id="pPoints">0</div><div class="pstat-lbl" style="display:flex;align-items:center;justify-content:center;gap:2px"><img src="/points_coin.png" style="width:13px;height:13px;object-fit:contain"> балів</div></div>
-        <div class="pstat"><div class="pstat-val" style="color:var(--acc)" id="pAchs">0</div><div class="pstat-lbl">🏅 досягнень</div></div>
+        <div class="pstat" style="cursor:pointer" onclick="openProfilePane('achs')"><div class="pstat-val" style="color:var(--acc)" id="pAchs">0</div><div class="pstat-lbl">🏅 досягнень</div></div>
         <div class="pstat"><div class="pstat-val" style="color:#60a5fa" id="pDays">0</div><div class="pstat-lbl">📆 днів</div></div>
       </div>
     </div>
@@ -1143,23 +1175,12 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <span id="pBadge" style="font-size:22px"></span>
       <span id="pBadgeName" style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px;align-self:center"></span>
     </div>
-    <div id="pVipBadgeRow" style="display:none;justify-content:center;align-items:center;gap:8px;margin:0 0 10px">
+    <div id="pVipBadgeRow" style="display:none;justify-content:center;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer" onclick="openProfilePane('vip')">
       <img id="pVipIcon" src="/vip_squad.png" alt="VIP" style="width:42px;height:42px;object-fit:contain">
       <div>
         <div id="pVipName" style="font-size:13px;font-weight:800;color:#ffd166"></div>
         <div id="pVipUntil" style="font-size:11px;color:var(--muted)"></div>
       </div>
-    </div>
-
-    <div class="card" id="vipCard" style="margin-bottom:12px">
-      <div style="font-size:14px;font-weight:800;margin-bottom:6px">VIP-програма Nezuko UC Shop</div>
-      <div id="vipIntroText" style="font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:8px">Офіційна програма лояльності для постійних клієнтів магазину.</div>
-      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Оберіть рівень і оформіть VIP через стандартну оплату замовлення.</div>
-      <div id="vipTiers"></div>
-      <details id="vipTermsBox" style="margin-top:10px">
-        <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#ffd166">Умови та правила VIP-програми</summary>
-        <div id="vipTermsBody" style="font-size:12px;color:var(--muted);line-height:1.55;margin-top:8px"></div>
-      </details>
     </div>
 
     <div class="card" id="leaderboardCard" style="margin-bottom:12px">
@@ -1186,12 +1207,31 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="stat-box"><div class="stat-val" id="pUC">0</div><div class="stat-lbl" style="display:flex;align-items:center;justify-content:center;gap:3px"><img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain"> UC донатовано</div></div>
       <div class="stat-box"><div class="stat-val" style="font-size:13px" id="pSince">—</div><div class="stat-lbl">📅 в магазині з</div></div>
     </div>
+    <div style="display:flex;justify-content:flex-end;margin:2px 0 8px">
+      <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px">🔍 Профіль гравця</button>
+    </div>
+    </div>
 
+    <div class="ptab" id="ptab-achs">
     <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 2px">
       <div class="section-title" style="margin:0">🏅 Досягнення</div>
       <button class="btn-ghost btn btn-sm" onclick="openPublicProfileSearch()" style="font-size:11px">🔍 Профіль гравця</button>
     </div>
     <div id="achGrid" class="ach-grid"></div>
+    </div>
+
+    <div class="ptab" id="ptab-vip">
+    <div class="card" id="vipCard" style="margin-bottom:12px">
+      <div style="font-size:14px;font-weight:800;margin-bottom:6px">VIP-програма Nezuko UC Shop</div>
+      <div id="vipIntroText" style="font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:8px">Офіційна програма лояльності для постійних клієнтів магазину.</div>
+      <div id="vipStatusText" style="font-size:12px;color:var(--muted);margin-bottom:8px">Оберіть рівень і оформіть VIP через стандартну оплату замовлення.</div>
+      <div id="vipTiers"></div>
+      <details id="vipTermsBox" style="margin-top:10px">
+        <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#ffd166">Умови та правила VIP-програми</summary>
+        <div id="vipTermsBody" style="font-size:12px;color:var(--muted);line-height:1.55;margin-top:8px"></div>
+      </details>
+    </div>
+    </div>
   </div>
 </div>
 
@@ -1217,26 +1257,38 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
       </div>
 
-      <div class="sub-tabs" id="aTabs">
-        <div class="sub-tab active" data-atab="aords">📦 Замовлення</div>
-        <div class="sub-tab" data-atab="astats">📊 Статистика</div>
-        <div class="sub-tab" data-atab="aadmins">👤 Адміни</div>
-        <div class="sub-tab" data-atab="apromos">🎁 Промокоди</div>
-        <div class="sub-tab" data-atab="aprices">💰 Ціни UC</div>
-        <div class="sub-tab" data-atab="apointsprices">🪙 Ціни балів</div>
-        <div class="sub-tab" data-atab="atgprices">⭐ TG Ціни</div>
-        <div class="sub-tab" data-atab="areviews">🌟 Відгуки</div>
-        <div class="sub-tab" data-atab="aachiev">🏅 Досягнення</div>
-        <div class="sub-tab" data-atab="afind">🔍 Знайти</div>
-        <div class="sub-tab" data-atab="abroadcast">📢 Розсилка</div>
-        <div class="sub-tab" data-atab="agrowth">🚀 Ріст</div>
-        <div class="sub-tab" data-atab="awheel">🎰 Колесо</div>
-        <div class="sub-tab" data-atab="acart">🛒 Кошики</div>
-        <div class="sub-tab" data-atab="atickets">🎫 Тікети</div>
-        <div class="sub-tab" data-atab="apolicy">📄 Політика</div>
-        <div class="sub-tab" data-atab="asales">🎉 Акції</div>
-        <div class="sub-tab" data-atab="auserfull">👤 Юзер</div>
-        <div class="sub-tab" data-atab="acards">💳 Картки</div>
+      <div class="pill-tab-sticky">
+        <div class="pill-tab-bar" id="adminCatBar" role="tablist" aria-label="Категорії адмінки">
+          <div class="pill-tab active" data-admin-cat="orders">Замовлення <span class="pill-tab-badge" id="adminOrdersBadge"></span></div>
+          <div class="pill-tab" data-admin-cat="cards">Картки</div>
+          <div class="pill-tab" data-admin-cat="catalog">Каталог/Ціни</div>
+          <div class="pill-tab" data-admin-cat="promo">Промо/Бонуси</div>
+          <div class="pill-tab" data-admin-cat="users">Користувачі</div>
+          <div class="pill-tab" data-admin-cat="broadcast">Розсилки</div>
+          <div class="pill-tab" data-admin-cat="support">Підтримка <span class="pill-tab-badge" id="adminSupportBadge"></span></div>
+          <div class="pill-tab" data-admin-cat="settings">Налаштування</div>
+        </div>
+        <div class="sub-tabs pill-tab-bar pill-tab-bar-inner" id="aTabs">
+          <div class="sub-tab pill-tab active" data-atab="aords">📦 Замовлення <span class="pill-tab-badge" id="adminOrdersInnerBadge"></span></div>
+          <div class="sub-tab pill-tab" data-atab="astats">📊 Статистика</div>
+          <div class="sub-tab pill-tab" data-atab="aadmins">👤 Адміни</div>
+          <div class="sub-tab pill-tab" data-atab="apromos">🎁 Промокоди</div>
+          <div class="sub-tab pill-tab" data-atab="aprices">💰 Ціни UC</div>
+          <div class="sub-tab pill-tab" data-atab="apointsprices">🪙 Ціни балів</div>
+          <div class="sub-tab pill-tab" data-atab="atgprices">⭐ TG Ціни</div>
+          <div class="sub-tab pill-tab" data-atab="areviews">🌟 Відгуки</div>
+          <div class="sub-tab pill-tab" data-atab="aachiev">🏅 Досягнення</div>
+          <div class="sub-tab pill-tab" data-atab="afind">🔍 Знайти</div>
+          <div class="sub-tab pill-tab" data-atab="abroadcast">📢 Розсилка</div>
+          <div class="sub-tab pill-tab" data-atab="agrowth">🚀 Ріст</div>
+          <div class="sub-tab pill-tab" data-atab="awheel">🎰 Колесо</div>
+          <div class="sub-tab pill-tab" data-atab="acart">🛒 Кошики</div>
+          <div class="sub-tab pill-tab" data-atab="atickets">🎫 Тікети <span class="pill-tab-badge" id="adminTicketsInnerBadge"></span></div>
+          <div class="sub-tab pill-tab" data-atab="apolicy">📄 Політика</div>
+          <div class="sub-tab pill-tab" data-atab="asales">🎉 Акції</div>
+          <div class="sub-tab pill-tab" data-atab="auserfull">👤 Юзер</div>
+          <div class="sub-tab pill-tab" data-atab="acards">💳 Картки</div>
+        </div>
       </div>
 
       <!-- Orders -->
@@ -2267,14 +2319,231 @@ document.querySelectorAll('.nav-item').forEach(el => {
 
     if (tab === 'orders' && !lazyLoaded.orders) { lazyLoaded.orders = true; loadOrders(); }
     else if (tab === 'orders') loadOrders();
-    if (tab === 'services' && !lazyLoaded.svcBonus) { lazyLoaded.svcBonus = true; loadBonuses(); }
-    if (tab === 'profile') loadProfile();
+    if (tab === 'services') restoreServiceCategory(true);
+    if (tab === 'profile') {
+      restoreProfilePane();
+      loadProfile();
+    }
     if (tab !== 'shop') {
       vipCheckoutActive = false;
       setVipPayExtrasVisible(true);
     }
-    if (tab === 'admin') { if (adminPass) { showAdminPanel(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
+    if (tab === 'admin') { if (adminPass) { showAdminPanel(); restoreAdminCategory(); Promise.all([loadAOrders(), updateAdminBadge()]); } }
     setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.pack-item,.category-card,.ach-card,.calc-chip'), 350);
+  });
+});
+
+// ─── TELEGRAM-STYLE PILL TABS ────────────────────────────────────────────────
+const _pillMemory = {};
+const SVC_CATS = {
+  games: ['bonus', 'wheel', 'points'],
+  promo: ['referral'],
+  community: ['top', 'reviews'],
+  info: ['support', 'calc', 'policy', 'help'],
+  all: ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'],
+};
+const ADMIN_CATS = {
+  orders: ['aords', 'acart', 'afind'],
+  cards: ['acards'],
+  catalog: ['aprices', 'apointsprices', 'atgprices', 'asales'],
+  promo: ['apromos', 'awheel', 'agrowth'],
+  users: ['auserfull', 'aadmins', 'aachiev'],
+  broadcast: ['abroadcast'],
+  support: ['atickets', 'areviews'],
+  settings: ['astats', 'apolicy'],
+};
+const SVC_CAT_BY_PANE = {};
+Object.keys(SVC_CATS).forEach(cat => {
+  if (cat === 'all') return;
+  SVC_CATS[cat].forEach(svc => { SVC_CAT_BY_PANE[svc] = cat; });
+});
+const ADMIN_CAT_BY_PANE = {};
+Object.keys(ADMIN_CATS).forEach(cat => {
+  ADMIN_CATS[cat].forEach(tab => { ADMIN_CAT_BY_PANE[tab] = cat; });
+});
+
+function rememberPill(group, value) {
+  if (group && value) _pillMemory[group] = value;
+}
+
+function recalledPill(group, fallback) {
+  return _pillMemory[group] || fallback;
+}
+
+function scrollPillIntoView(pill) {
+  if (!pill || typeof pill.scrollIntoView !== 'function') return;
+  try {
+    pill.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    try { pill.scrollIntoView(false); } catch (err) {}
+  }
+}
+
+function setPillBarActive(bar, pill) {
+  if (!bar || !pill) return;
+  bar.querySelectorAll('.pill-tab, .sub-tab').forEach(t => t.classList.remove('active'));
+  pill.classList.add('active');
+  scrollPillIntoView(pill);
+}
+
+function setPillBadge(target, count) {
+  const el = typeof target === 'string' ? document.getElementById(target) : target;
+  if (!el) return;
+  const n = parseInt(count, 10) || 0;
+  if (n > 0) {
+    el.textContent = n > 99 ? '99+' : String(n);
+    el.classList.add('show');
+    el.style.display = 'inline-block';
+  } else {
+    el.textContent = '';
+    el.classList.remove('show');
+    el.style.display = 'none';
+  }
+}
+
+function filterInnerPills(bar, allowed, attr) {
+  if (!bar) return 0;
+  let visible = 0;
+  bar.querySelectorAll('.sub-tab').forEach(t => {
+    const key = t.dataset[attr];
+    const show = !allowed || allowed.indexOf(key) !== -1;
+    t.style.display = show ? '' : 'none';
+    if (show) visible += 1;
+  });
+  bar.style.display = visible > 1 ? '' : 'none';
+  return visible;
+}
+
+function loadServicePane(svc) {
+  if (!svc || lazyLoaded['svc_' + svc]) return;
+  lazyLoaded['svc_' + svc] = true;
+  if (svc === 'wheel') initWheel();
+  else if (svc === 'top') loadTop();
+  else if (svc === 'reviews') loadReviews();
+  else if (svc === 'points') loadPointsShop();
+  else if (svc === 'referral') loadReferral();
+  else if (svc === 'bonus') loadBonuses();
+  else if (svc === 'support') loadTickets();
+  else if (svc === 'policy') loadPolicy();
+}
+
+function activateServicePane(svc, opts) {
+  const pane = svc || 'bonus';
+  const cat = (opts && opts.cat) || SVC_CAT_BY_PANE[pane] || 'all';
+  rememberPill('svc-cat', cat);
+  rememberPill('svc-pane:' + cat, pane);
+  rememberPill('svc-pane', pane);
+  const catBar = document.getElementById('svcCatBar');
+  const catPill = catBar && catBar.querySelector('[data-svc-cat="' + cat + '"]');
+  setPillBarActive(catBar, catPill);
+  filterInnerPills(document.getElementById('svcTabs'), SVC_CATS[cat] || SVC_CATS.all, 'svc');
+  document.querySelectorAll('.svc').forEach(s => s.style.display = 'none');
+  const inner = document.querySelector('#svcTabs .sub-tab[data-svc="' + pane + '"]');
+  setPillBarActive(document.getElementById('svcTabs'), inner);
+  const el = document.getElementById('svc-' + pane);
+  if (el) showWithAnim(el);
+  if (!opts || opts.load !== false) loadServicePane(pane);
+}
+
+function switchServiceCategory(cat, load) {
+  const next = SVC_CATS[cat] ? cat : 'games';
+  const remembered = recalledPill('svc-pane:' + next, SVC_CATS[next][0]);
+  const pane = SVC_CATS[next].indexOf(remembered) !== -1 ? remembered : SVC_CATS[next][0];
+  activateServicePane(pane, { cat: next, load: load !== false });
+}
+
+function restoreServiceCategory(load) {
+  const cat = recalledPill('svc-cat', 'games');
+  switchServiceCategory(cat, load);
+}
+
+function openServicePane(svc) {
+  activateMiniTab('services');
+  activateServicePane(svc || 'bonus');
+}
+
+function loadAdminPane(tab) {
+  if (tab === 'aords') loadAOrders();
+  else if (tab === 'astats') loadAStats();
+  else if (tab === 'aadmins') loadAdmins();
+  else if (tab === 'apromos') loadAPromos();
+  else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
+  else if (tab === 'apointsprices') loadAPointsPrices();
+  else if (tab === 'acards') loadACards();
+  else if (tab === 'atgprices') loadATgPrices();
+  else if (tab === 'areviews') loadAReviews();
+  else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
+  else if (tab === 'atickets') loadATickets();
+  else if (tab === 'apolicy') loadAPolicy();
+  else if (tab === 'asales') loadASales();
+  else if (tab === 'acart') loadAdminCarts();
+  else if (tab === 'abroadcast') loadPushPanel();
+  else if (tab === 'agrowth') loadGrowthSettings();
+}
+
+function activateAdminPane(tab, opts) {
+  const pane = tab || 'aords';
+  const cat = (opts && opts.cat) || ADMIN_CAT_BY_PANE[pane] || 'orders';
+  rememberPill('admin-cat', cat);
+  rememberPill('admin-pane:' + cat, pane);
+  rememberPill('admin-pane', pane);
+  const catBar = document.getElementById('adminCatBar');
+  const catPill = catBar && catBar.querySelector('[data-admin-cat="' + cat + '"]');
+  setPillBarActive(catBar, catPill);
+  filterInnerPills(document.getElementById('aTabs'), ADMIN_CATS[cat] || ADMIN_CATS.orders, 'atab');
+  document.querySelectorAll('.atab').forEach(t => t.style.display = 'none');
+  const inner = document.querySelector('#aTabs .sub-tab[data-atab="' + pane + '"]');
+  setPillBarActive(document.getElementById('aTabs'), inner);
+  const el = document.getElementById('atab-' + pane);
+  if (el) showWithAnim(el);
+  loadAdminPane(pane);
+}
+
+function switchAdminCategory(cat) {
+  const next = ADMIN_CATS[cat] ? cat : 'orders';
+  const remembered = recalledPill('admin-pane:' + next, ADMIN_CATS[next][0]);
+  const pane = ADMIN_CATS[next].indexOf(remembered) !== -1 ? remembered : ADMIN_CATS[next][0];
+  activateAdminPane(pane, { cat: next });
+}
+
+function restoreAdminCategory() {
+  const cat = recalledPill('admin-cat', 'orders');
+  switchAdminCategory(cat);
+}
+
+function openAdminPane(tab) {
+  activateMiniTab('admin');
+  if (adminPass) showAdminPanel();
+  activateAdminPane(tab || 'aords');
+}
+
+function switchProfilePane(pane) {
+  const next = (pane === 'achs' || pane === 'vip') ? pane : 'profile';
+  rememberPill('profile-pane', next);
+  const bar = document.getElementById('profilePillBar');
+  const pill = bar && bar.querySelector('[data-ptab="' + next + '"]');
+  setPillBarActive(bar, pill);
+  document.querySelectorAll('#tab-profile .ptab').forEach(p => {
+    const on = p.id === 'ptab-' + next;
+    p.classList.toggle('active', on);
+    p.style.display = on ? '' : 'none';
+  });
+}
+
+function restoreProfilePane() {
+  switchProfilePane(recalledPill('profile-pane', 'profile'));
+}
+
+function openProfilePane(pane) {
+  activateMiniTab('profile');
+  switchProfilePane(pane || 'profile');
+  if (typeof loadProfile === 'function') loadProfile();
+}
+
+document.querySelectorAll('#svcCatBar .pill-tab').forEach(el => {
+  el.addEventListener('click', () => {
+    bumpUiNav();
+    switchServiceCategory(el.dataset.svcCat);
   });
 });
 
@@ -2283,21 +2552,14 @@ document.querySelectorAll('#svcTabs .sub-tab').forEach(el => {
   el.addEventListener('click', () => {
     const svc = el.dataset.svc;
     bumpUiNav();
-    document.querySelectorAll('.svc').forEach(s => s.style.display = 'none');
-    document.querySelectorAll('#svcTabs .sub-tab').forEach(t => t.classList.remove('active'));
-    showWithAnim(document.getElementById('svc-' + svc));
-    el.classList.add('active');
-    if (!lazyLoaded['svc_' + svc]) {
-      lazyLoaded['svc_' + svc] = true;
-      if (svc === 'wheel') initWheel();
-      else if (svc === 'top') loadTop();
-      else if (svc === 'reviews') loadReviews();
-      else if (svc === 'points') loadPointsShop();
-      else if (svc === 'referral') loadReferral();
-      else if (svc === 'bonus') loadBonuses();
-      else if (svc === 'support') loadTickets();
-      else if (svc === 'policy') loadPolicy();
-    }
+    activateServicePane(svc);
+  });
+});
+
+document.querySelectorAll('#adminCatBar .pill-tab').forEach(el => {
+  el.addEventListener('click', () => {
+    bumpUiNav();
+    switchAdminCategory(el.dataset.adminCat);
   });
 });
 
@@ -2306,28 +2568,20 @@ document.querySelectorAll('#aTabs .sub-tab').forEach(el => {
   el.addEventListener('click', () => {
     const tab = el.dataset.atab;
     bumpUiNav();
-    document.querySelectorAll('.atab').forEach(t => t.style.display = 'none');
-    document.querySelectorAll('#aTabs .sub-tab').forEach(t => t.classList.remove('active'));
-    showWithAnim(document.getElementById('atab-' + tab));
-    el.classList.add('active');
-    if (tab === 'aords') loadAOrders();
-    else if (tab === 'astats') loadAStats();
-    else if (tab === 'aadmins') loadAdmins();
-    else if (tab === 'apromos') loadAPromos();
-    else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
-    else if (tab === 'apointsprices') loadAPointsPrices();
-    else if (tab === 'acards') loadACards();
-    else if (tab === 'atgprices') loadATgPrices();
-    else if (tab === 'areviews') loadAReviews();
-    else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
-    else if (tab === 'atickets') loadATickets();
-    else if (tab === 'apolicy') loadAPolicy();
-    else if (tab === 'asales') loadASales();
-    else if (tab === 'acart') loadAdminCarts();
-    else if (tab === 'abroadcast') loadPushPanel();
-    else if (tab === 'agrowth') loadGrowthSettings();
+    activateAdminPane(tab);
   });
 });
+
+document.querySelectorAll('#profilePillBar .pill-tab').forEach(el => {
+  el.addEventListener('click', () => {
+    bumpUiNav();
+    switchProfilePane(el.dataset.ptab);
+  });
+});
+
+restoreServiceCategory(false);
+restoreProfilePane();
+filterInnerPills(document.getElementById('aTabs'), ADMIN_CATS.orders, 'atab');
 
 // ─── PRICES ──────────────────────────────────────────────────────────────────
 function applySaleBanner(sale) {
@@ -2785,6 +3039,7 @@ function backFromPay() {
     vipCheckoutActive = false;
     setVipPayExtrasVisible(true);
     activateMiniTab('profile');
+    switchProfilePane('vip');
     if (typeof loadProfile === 'function') loadProfile();
     return;
   }
@@ -4465,6 +4720,7 @@ async function loadProfile() {
     if (r.ok) {
       document.getElementById('pPoints').textContent = r.points || 0;
       document.getElementById('pAchs').textContent = r.achievements || 0;
+      setPillBadge('profileAchsBadge', r.achievements || 0);
       const _daysSince = r.first_seen ? Math.max(1, Math.floor((Date.now() - new Date(r.first_seen).getTime()) / 86400000) + 1) : (r.consecutive_days || 0);
       document.getElementById('pDays').textContent = _daysSince;
       document.getElementById('pSpent').textContent = r.total_spent || 0;
@@ -4524,7 +4780,7 @@ function showAch(a) {
 function aLogin() {
   const pwd = document.getElementById('aPassInput').value;
   api('/api/admin/auth', 'POST', { password: pwd }).then(r => {
-    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); Promise.all([loadAOrders(), updateAdminBadge()]); }
+    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); restoreAdminCategory(); Promise.all([loadAOrders(), updateAdminBadge()]); }
     else toast(r.error || 'Невірний пароль', 'error');
   });
 }
@@ -4539,6 +4795,11 @@ async function updateAdminBadge() {
   const cnt = (r && r.ok && r.open_tickets > 0) ? r.open_tickets : 0;
   if (cnt > 0) { badge.textContent = cnt > 99 ? '99+' : cnt; badge.style.display = 'block'; }
   else { badge.style.display = 'none'; }
+  const pending = (r && r.ok) ? (r.pending || 0) : 0;
+  setPillBadge('adminOrdersBadge', pending);
+  setPillBadge('adminOrdersInnerBadge', pending);
+  setPillBadge('adminSupportBadge', cnt);
+  setPillBadge('adminTicketsInnerBadge', cnt);
 }
 
 let adminHeartbeatInterval = null;
