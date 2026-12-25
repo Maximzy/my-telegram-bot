@@ -6731,7 +6731,12 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text("❌ Запит не знайдено."); return
         if spin[2] != "pending":
             await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
-        db_exec("UPDATE pending_wheel_spins SET status='denied' WHERE id=?", (spin_id,))
+        cur = db_exec(
+            "UPDATE pending_wheel_spins SET status='denied' WHERE id=? AND status='pending'",
+            (spin_id,),
+        )
+        if _exec_rowcount(cur) != 1:
+            await q.edit_message_text("⚠️ Цей запит вже оброблено."); return
         try: await context.bot.send_message(spin[0], "❌ Ваш запит на платне колесо відхилено. Зверніться в підтримку.")
         except: pass
         await q.edit_message_text(f"❌ Запит #{spin_id} відхилено.\n👤 {'@'+spin[1] if spin[1] else str(spin[0])}")
