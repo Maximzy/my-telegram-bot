@@ -5925,6 +5925,24 @@ class PolicyHandler(BaseHTTPRequestHandler):
             result = json.loads(fragment_delivery.redact(json.dumps(result, ensure_ascii=False)))
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
+        if path == "/api/admin/fragment/clear-tests":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            fd_raw_id = data.get("order_id") if isinstance(data, dict) else None
+            fd_test_id = None
+            if fd_raw_id is not None and str(fd_raw_id).strip() != "":
+                if not isinstance(fd_raw_id, str):
+                    _json_response(self, {"ok": False, "error": "order_id має бути рядком"}, 400); return
+                fd_test_id = fd_raw_id.strip()
+            try:
+                fd_deleted = fragment_delivery.delete_test_deliveries(fd_test_id)
+            except ValueError:
+                _json_response(self, {"ok": False, "error": "Можна видаляти лише тестові записи TEST-"}, 400); return
+            log_admin_action(MY_ID, "FRAGMENT_CLEAR_TESTS", f"order={fd_test_id or '*'} deleted={fd_deleted}")
+            _json_response(self, {"ok": True, "deleted": int(fd_deleted)}); return
+
         if path == "/api/admin/fragment-delivery/retry":
             pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)

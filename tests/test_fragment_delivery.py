@@ -1005,5 +1005,109 @@ class FragmentCurrencyTests(FragmentFlowTests):
         self.assertEqual(self.jetton_hits, 2)
 
 
+
+class FragmentClearTestsTests(FragmentFlowTests):
+    """Hide/delete controls for TEST-... rows in the Fragment delivery history."""
+
+    def _insert(self, oid, status):
+        self.main.db_exec(
+            "INSERT INTO fragment_deliveries (order_id, kind, recipient, quantity, status, attempts, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (oid, 'stars', 'someone', 50, status, 1, self.main.created_at_now(), self.main.created_at_now()),
+        )
+
+    def _ids(self):
+        rows = self.main.db_query("SELECT order_id FROM fragment_deliveries") or []
+        return sorted(str(r[0]) for r in rows)
+
+    def _seed(self):
+        self._insert('TEST-DONE0001', 'delivered')
+        self._insert('TEST-FAIL0002', 'failed')
+        self._insert('TEST-MANU0003', 'manual')
+        self._insert('TEST-PEND0004', 'pending')
+        self._insert('TEST-PROC0005', 'processing')
+        self._insert('REAL-ORDER-1', 'delivered')
+        self._insert('REAL-ORDER-2', 'failed')
+        self._insert('TESTX-LOOKS', 'delivered')
+        self._insert('test-lower01', 'delivered')
+
+    def test_delete_all_finished_tests_keeps_real_and_running(self):
+        self._seed()
+        deleted = self.fd.delete_test_deliveries()
+        self.assertEqual(deleted, 3)
+        self.assertEqual(self._ids(), sorted([
+            'TEST-PEND0004', 'TEST-PROC0005', 'REAL-ORDER-1', 'REAL-ORDER-2', 'TESTX-LOOKS', 'test-lower01',
+        ]))
+        self.assertEqual(self.fd.delete_test_deliveries(), 0)
+
+    def test_delete_single_test_row(self):
+        self._seed()
+        self.assertEqual(self.fd.delete_test_deliveries('TEST-DONE0001'), 1)
+        self.assertNotIn('TEST-DONE0001', self._ids())
+        self.assertIn('TEST-FAIL0002', self._ids())
+        # Running test rows are kept even when addressed directly.
+        self.assertEqual(self.fd.delete_test_deliveries('TEST-PROC0005'), 0)
+        self.assertIn('TEST-PROC0005', self._ids())
+        self.assertEqual(self.fd.delete_test_deliveries('TEST-PEND0004'), 0)
+        self.assertIn('TEST-PEND0004', self._ids())
+
+    def test_delete_rejects_real_order_id(self):
+        self._seed()
+        before = self._ids()
+        for bad in ('REAL-ORDER-1', 'TESTX-LOOKS', 'test-lower01', ''):
+            with self.assertRaises(ValueError, msg=bad):
+                self.fd.delete_test_deliveries(bad)
+        self.assertEqual(self._ids(), before)
+        # Looks like a TEST- id but is passed as a bound parameter, so it matches nothing.
+        self.assertEqual(self.fd.delete_test_deliveries("TEST-DONE0001' OR '1'='1"), 0)
+        self.assertEqual(self._ids(), before)
+
+    def test_clear_tests_endpoint_requires_admin(self):
+        self._seed()
+        before = self._ids()
+        status, _ = self._admin('/api/admin/fragment/clear-tests', 'POST', {}, token=False)
+        self.assertIn(status, (401, 403))
+        status, _ = _http_json(f'{self.base}/api/admin/fragment/clear-tests', method='POST', body={},
+                              headers={'X-Admin-Token': 'wrong-token'})
+        self.assertIn(status, (401, 403))
+        self.assertEqual(self._ids(), before)
+
+    def test_clear_tests_endpoint_rejects_non_test_order_id(self):
+        self._seed()
+        before = self._ids()
+        for bad in ('REAL-ORDER-1', 'TESTX-LOOKS', 123):
+            status, payload = self._admin('/api/admin/fragment/clear-tests', 'POST', {'order_id': bad})
+            self.assertEqual(status, 400, (bad, payload))
+            self.assertFalse(payload.get('ok'))
+        self.assertEqual(self._ids(), before)
+
+    def test_clear_tests_endpoint_deletes_single_and_all(self):
+        self._seed()
+        status, payload = self._admin('/api/admin/fragment/clear-tests', 'POST', {'order_id': 'TEST-FAIL0002'})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload, {'ok': True, 'deleted': 1})
+        self.assertNotIn('TEST-FAIL0002', self._ids())
+        status, payload = self._admin('/api/admin/fragment/clear-tests', 'POST', {'order_id': 'TEST-PROC0005'})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload['deleted'], 0)
+        status, payload = self._admin('/api/admin/fragment/clear-tests', 'POST', {})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload, {'ok': True, 'deleted': 2})
+        self.assertEqual(self._ids(), sorted([
+            'TEST-PEND0004', 'TEST-PROC0005', 'REAL-ORDER-1', 'REAL-ORDER-2', 'TESTX-LOOKS', 'test-lower01',
+        ]))
+        _, st = self._admin('/api/admin/fragment-delivery')
+        self.assertEqual(sorted(d['order_id'] for d in st['recent']), self._ids())
+
+    def test_miniapp_has_test_hide_and_delete_controls(self):
+        html = (ROOT / 'miniapp.html').read_text(encoding='utf-8')
+        self.assertIn('Приховати тести', html)
+        self.assertIn('Показати тести', html)
+        self.assertIn('Очистити тести', html)
+        self.assertIn('nezuko_hide_frag_tests', html)
+        self.assertIn('/api/admin/fragment/clear-tests', html)
+        self.assertIn('deleteFragmentTestEntry', html)
+
+
 if __name__ == "__main__":
     unittest.main()
