@@ -16,6 +16,8 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+import threading
+import time
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
@@ -29,6 +31,10 @@ TIME_SKEW_SEC = 60
 SUPPORTED_CURRENCIES = ("GRAM", "USDT_TON")
 
 _http_impl = None
+# Anonymous TonCenter allows about 1 request per second.
+_TONCENTER_MIN_INTERVAL_SEC = 1.1
+_toncenter_gate = threading.Lock()
+_toncenter_last = 0.0
 
 
 def set_http_impl(fn):
@@ -59,6 +65,18 @@ def _default_http(url, headers=None, timeout=HTTP_TIMEOUT_SEC):
 def _http(url, headers=None, timeout=HTTP_TIMEOUT_SEC):
     impl = _http_impl or _default_http
     return impl(url, headers, timeout)
+
+
+def _toncenter_pace():
+    """Space TonCenter calls by >= 1.1 s. No sleep while a test transport is injected."""
+    global _toncenter_last
+    with _toncenter_gate:
+        interval = float(_TONCENTER_MIN_INTERVAL_SEC or 0)
+        if _toncenter_last and interval > 0 and _http_impl is None:
+            wait = interval - (time.monotonic() - _toncenter_last)
+            if wait > 0:
+                time.sleep(wait)
+        _toncenter_last = time.monotonic()
 
 
 # ── address / hash normalisation ──────────────────────────────────────────
@@ -388,6 +406,7 @@ def _toncenter_fetch(wallet, currency):
     quoted = urllib.parse.quote(wallet, safe="")
     if currency == "GRAM":
         url = f"{TONCENTER_BASE}/api/v3/transactions?account={quoted}&limit={FETCH_LIMIT}&sort=desc"
+        _toncenter_pace()
         st, data = _http(url, TONCENTER_HEADERS, HTTP_TIMEOUT_SEC)
         if st != 200 or not isinstance(data, dict) or not isinstance(data.get("transactions"), list):
             raise FetchError(f"toncenter HTTP {st}")
@@ -399,6 +418,7 @@ def _toncenter_fetch(wallet, currency):
         f"{TONCENTER_BASE}/api/v3/jetton/transfers?owner_address={quoted}"
         f"&jetton_master={master}&limit={FETCH_LIMIT}&sort=desc"
     )
+    _toncenter_pace()
     st, data = _http(url, TONCENTER_HEADERS, HTTP_TIMEOUT_SEC)
     if st != 200 or not isinstance(data, dict) or not isinstance(data.get("jetton_transfers"), list):
         raise FetchError(f"toncenter HTTP {st}")

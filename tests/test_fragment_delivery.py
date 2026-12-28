@@ -606,8 +606,19 @@ class FragmentCurrencyTests(FragmentFlowTests):
                     return 500, {"success": False, "error": {"error_code": "INTERNAL", "message": "boom"}}
                 if behaviour == "queued_then_insufficient":
                     return 200, {"success": True, "data": {"request_id": "req_low", "status": "queued"}}
+                if behaviour == "queued_then_usdt_insufficient":
+                    return 200, {"success": True, "data": {"request_id": "req_usdt_low", "status": "queued"}}
+                if behaviour == "queued_then_user_missing":
+                    return 200, {"success": True, "data": {"request_id": "req_user", "status": "queued"}}
         if "/api/v1/queue/req_low" in url:
             return 200, {"success": True, "data": {"status": "failed", "error": "INSUFFICIENT_BALANCE"}}
+        if "/api/v1/queue/req_usdt_low" in url:
+            return 200, {"success": True, "data": {
+                "status": "failed",
+                "error": "INSUFFICIENT_USDT_BALANCE: USDT balance is 0.000000, but 0.750000 is required",
+            }}
+        if "/api/v1/queue/req_user" in url:
+            return 200, {"success": True, "data": {"status": "failed", "error": "USER_NOT_FOUND"}}
         return self.fake(method, url, headers, body, timeout)
 
     def _use_router(self):
@@ -946,6 +957,52 @@ class FragmentCurrencyTests(FragmentFlowTests):
         got = self.fd.wallet_balances()
         self.assertEqual((got["ton"], got["usdt"]), (2.0, 7.0))
         self.assertEqual(self._toncenter_calls(), [])
+
+
+    def test_async_usdt_insufficient_falls_back_to_ton(self):
+        self._use_router()
+        self.script = {"usdt_ton": "queued_then_usdt_insufficient"}
+        self._order("FDAASYNCUSDT")
+        res = self.fd.deliver_order("FDAASYNCUSDT")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["status"], "delivered")
+        self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        delivery = self._delivery("FDAASYNCUSDT")
+        self.assertEqual(delivery["status"], "delivered")
+        self.assertEqual(delivery["payment_method"], "ton")
+        self.assertNotEqual(delivery.get("provider_ref"), "req_usdt_low")
+
+    def test_async_user_not_found_does_not_fall_back_to_ton(self):
+        self._use_router()
+        self.script = {"usdt_ton": "queued_then_user_missing"}
+        self._order("FDAASYNCUSER")
+        res = self.fd.deliver_order("FDAASYNCUSER")
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+        self.assertEqual(self._delivery("FDAASYNCUSER")["status"], "failed")
+
+    def test_toncenter_jettons_429_retries_and_returns_balances(self):
+        self._setup_balance_sources()
+        self.jetton_hits = 0
+        original = self._balance_router
+
+        def flaky(method, url, headers, body, timeout):
+            if "toncenter.com/api/v3/jetton/wallets" in url:
+                self.jetton_hits += 1
+                self.calls.append(url)
+                if self.jetton_hits == 1:
+                    return 429, {}
+                return 200, {"jetton_wallets": [
+                    {"balance": "2500000", "jetton": USDT_MASTER},
+                ]}
+            return original(method, url, headers, body, timeout)
+
+        self.fd.set_http_impl(flaky)
+        got = self.fd.wallet_balances()
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got["ton"], 0.498942729)
+        self.assertAlmostEqual(got["usdt"], 2.5)
+        self.assertEqual(self.jetton_hits, 2)
 
 
 if __name__ == "__main__":

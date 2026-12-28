@@ -69,6 +69,11 @@ _http_impl = None  # tests inject a fake transport
 _lock = threading.Lock()
 _balance_cache = {}  # address -> (monotonic time, balances dict)
 _balance_cache_lock = threading.Lock()
+# Anonymous TonCenter allows about 1 request per second. Keep >= 1.1 s between calls.
+_TONCENTER_MIN_INTERVAL_SEC = 1.1
+_TONCENTER_RETRY_429_SEC = 1.5
+_toncenter_gate = threading.Lock()
+_toncenter_last = 0.0
 
 
 def configure(**kwargs):
@@ -370,7 +375,7 @@ def _http(method, url, headers=None, body=None, timeout=HTTP_TIMEOUT_SEC):
 
 class ProviderError(Exception):
     def __init__(self, message, uncertain=False, ref="", insufficient=False, payment_method="",
-                 unsupported_method=False):
+                 unsupported_method=False, async_insufficient_usdt=False):
         super().__init__(message)
         self.uncertain = uncertain
         self.ref = ref
@@ -379,6 +384,8 @@ class ProviderError(Exception):
         # True only for an explicit pre-purchase rejection of the payment method itself.
         self.unsupported_method = unsupported_method
         self.payment_method = payment_method
+        # True only when an accepted job later failed because the wallet has no USDT.
+        self.async_insufficient_usdt = async_insufficient_usdt
 
 
 def _err_text(status, payload):
@@ -540,23 +547,43 @@ def _tonapi_wallet_balances(address):
     return {"ton": ton, "usdt": usdt, "address": address}, ""
 
 
+def _toncenter_pace():
+    """Wait so consecutive TonCenter requests are at least _TONCENTER_MIN_INTERVAL_SEC apart.
+
+    Skipped while tests inject a fake HTTP transport, so the suite stays fast.
+    """
+    global _toncenter_last
+    with _toncenter_gate:
+        interval = float(_TONCENTER_MIN_INTERVAL_SEC or 0)
+        if _toncenter_last and interval > 0 and _http_impl is None:
+            wait = interval - (time.monotonic() - _toncenter_last)
+            if wait > 0:
+                time.sleep(wait)
+        _toncenter_last = time.monotonic()
+
+
+def _toncenter_get(url):
+    _toncenter_pace()
+    return _http("GET", url, headers=TONCENTER_HEADERS, timeout=BALANCE_TIMEOUT_SEC)
+
+
 def _toncenter_wallet_balances(address):
     """Return (balances, '') from TonCenter, or (None, reason)."""
     quoted = urllib.parse.quote(address, safe="")
     master_q = urllib.parse.quote(USDT_TON_JETTON_MASTER, safe="")
     try:
-        st, acc = _http(
-            "GET", f"{TONCENTER_BASE}/api/v2/getAddressBalance?address={quoted}",
-            headers=TONCENTER_HEADERS, timeout=BALANCE_TIMEOUT_SEC,
-        )
+        st, acc = _toncenter_get(f"{TONCENTER_BASE}/api/v2/getAddressBalance?address={quoted}")
         if st != 200 or not isinstance(acc, dict) or acc.get("ok") is not True or acc.get("result") is None:
             return None, f"HTTP {st}"
         ton = int(str(acc.get("result"))) / 1e9
-        st, jets = _http(
-            "GET",
-            f"{TONCENTER_BASE}/api/v3/jetton/wallets?owner_address={quoted}&jetton_address={master_q}",
-            headers=TONCENTER_HEADERS, timeout=BALANCE_TIMEOUT_SEC,
+        jet_url = (
+            f"{TONCENTER_BASE}/api/v3/jetton/wallets?owner_address={quoted}&jetton_address={master_q}"
         )
+        st, jets = _toncenter_get(jet_url)
+        if st == 429:
+            if _http_impl is None:
+                time.sleep(float(_TONCENTER_RETRY_429_SEC or 0))
+            st, jets = _toncenter_get(jet_url)
         if st != 200 or not isinstance(jets, dict) or not isinstance(jets.get("jetton_wallets"), list):
             return None, f"jettons HTTP {st}"
     except Exception as exc:
@@ -642,6 +669,21 @@ def _estimate_cost_ton(item):
         return None
 
 
+def _is_async_insufficient_usdt(state, err):
+    """True only for a finished failed job whose error is specifically missing USDT.
+
+    Generic INSUFFICIENT_BALANCE, timeouts and other failures are not included:
+    those do not prove the USDT payment was rejected before funds moved.
+    """
+    if str(state or "").lower() != "failed":
+        return False
+    text = str(err or "")
+    low = text.lower()
+    if "insufficient_usdt" in low or "insufficient usdt" in low:
+        return True
+    return "usdt balance is" in low and ("required" in low or "insufficient" in low)
+
+
 def _space_poll(request_id):
     deadline = time.time() + POLL_MAX_SEC
     while True:
@@ -658,10 +700,17 @@ def _space_poll(request_id):
         if state in ("failed", "timeout", "reconciliation_required"):
             err = data.get("error") or data.get("error_details") or state
             if isinstance(err, dict):
-                err = err.get("error_code") or err.get("message") or state
+                code = err.get("error_code") or err.get("code") or ""
+                msg = err.get("message") or ""
+                err = f"{code}: {msg}".strip(": ") or state
             # failed/timeout does not prove funds did not move -> uncertain unless clearly rejected
             uncertain = state in ("timeout", "reconciliation_required")
-            raise ProviderError(redact(f"Fragment: {state} ({err})"), uncertain=uncertain, ref=request_id)
+            raise ProviderError(
+                redact(f"Fragment: {state} ({err})"),
+                uncertain=uncertain,
+                ref=request_id,
+                async_insufficient_usdt=_is_async_insufficient_usdt(state, err),
+            )
         if time.time() >= deadline:
             raise ProviderError(f"Fragment ще обробляє запит ({state or 'queued'})", uncertain=True, ref=request_id)
         time.sleep(POLL_INTERVAL_SEC)
@@ -734,17 +783,27 @@ def _buy_fragment_space(item, username, order_id, mode=None):
             raise
         rejected_method = item["kind"] == "premium" and exc.unsupported_method
         low_balance_in_auto = mode == "auto" and exc.insufficient
-        if not (rejected_method or low_balance_in_auto):
+        async_usdt_in_auto = mode == "auto" and bool(getattr(exc, "async_insufficient_usdt", False))
+        if not (rejected_method or low_balance_in_auto or async_usdt_in_auto):
             raise
         logging.info(
-            "fragment: USDT on TON rejected before purchase (%s), trying TON for %s",
-            "unsupported method" if rejected_method else "low balance", order_id,
+            "fragment: USDT on TON rejected (%s), trying TON for %s",
+            "unsupported method" if rejected_method else (
+                "insufficient USDT after accept" if async_usdt_in_auto else "low balance"
+            ),
+            order_id,
         )
         _record_method(order_id, "ton")
+        if async_usdt_in_auto:
+            # Drop the failed USDT job id before submitting the TON purchase.
+            try:
+                _update(order_id, provider_ref="")
+            except Exception as clear_exc:
+                logging.info("fragment provider ref not cleared: %s", redact(clear_exc))
         try:
             result = _space_buy_once(item, username, order_id, "ton")
         except ProviderError as exc2:
-            if exc2.insufficient and low_balance_in_auto:
+            if exc2.insufficient and (low_balance_in_auto or async_usdt_in_auto):
                 raise ProviderError(
                     "Недостатньо USDT і TON на гаманці: " + str(exc2),
                     uncertain=exc2.uncertain, ref=exc2.ref, insufficient=True, payment_method="ton",
