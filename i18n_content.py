@@ -9,6 +9,7 @@ import re
 
 # Exact Ukrainian source -> {ru, en}
 PHRASES = {
+    "Ця послуга тимчасово недоступна": {"ru": "Эта услуга временно недоступна", "en": "This service is temporarily unavailable"},
     # Achievements
     "Новачок": {"ru": "Новичок", "en": "Newbie"},
     "Ти зробив перший крок у світ UC 😄": {"ru": "Ты сделал первый шаг в мир UC 😄", "en": "You took the first step into the world of UC 😄"},
