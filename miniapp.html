@@ -796,7 +796,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div id="shopPay" style="display:none">
       <div class="back-btn" onclick="backFromPay()" data-i18n="str_14">← Назад</div>
       <div class="card">
-        <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
+        <div class="section-title" style="margin-top:0" data-i18n="order_summary_title">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
         <div style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
         <div style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
@@ -912,7 +912,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div id="shopTgPay" style="display:none">
       <div class="back-btn" onclick="backToTgStep1()" data-i18n="str_14">← Назад</div>
       <div class="card">
-        <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
+        <div class="section-title" style="margin-top:0" data-i18n="order_summary_title">Замовлення</div>
         <div style="font-size:15px;font-weight:700;margin-bottom:6px" id="tgPayPackName"></div>
         <div style="font-size:12px;color:var(--muted)"><span data-i18n="telegram_3">Telegram тег:</span> <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
         <div class="divider"></div>
@@ -2112,6 +2112,49 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <script>
 'use strict';
+// --- SERVICE VISIBILITY STATE (declared first so early startup renders never hit TDZ) ---
+var serviceVisibility = {};
+var SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'];
+var SHOP_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass', 'vip', 'tg_stars', 'tg_premium'];
+var PUBG_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass'];
+var CAT_VIS_KEY = { uc: 'uc', uc_small: 'uc', uc_medium: 'uc', uc_large: 'uc', prime: 'prime', primeplus: 'prime_plus', rise: 'rise', rp: 'rp', rpplus: 'rp_plus', bonuspass: 'bonus_pass', vip: 'vip' };
+
+function svcVisible(key) {
+  if (!key) return true;
+  return serviceVisibility[key] !== false;
+}
+
+function svcUnavailableText() {
+  const lang = (typeof currentLang !== 'undefined') ? currentLang : 'uk';
+  if (lang === 'ru') return 'Эта услуга временно недоступна';
+  if (lang === 'en') return 'This service is temporarily unavailable';
+  return 'Ця послуга тимчасово недоступна';
+}
+
+function serviceKeyForPack(p) {
+  const s = String(p || '');
+  if (!s) return '';
+  if (s.includes('VIP Сквад') || s.includes('VIP Завойовник') || s.includes('VIP Імператор') || /\bVIP\b/.test(s)) return 'vip';
+  if (s.includes('Бонус Пасс') || s.includes('Bonus Pass')) return 'bonus_pass';
+  if (s.includes('Royal Pass Plus') || s.includes('RP+')) return 'rp_plus';
+  if (s.includes('Royal Pass')) return 'rp';
+  if (s.includes('Prime Plus')) return 'prime_plus';
+  if (s.includes('Prime')) return 'prime';
+  if (s.includes('Набір Підйом')) return 'rise';
+  if (s.includes('Stars (бонус)')) return 'tg_stars';
+  if (s.includes('UC Free (бонус)')) return 'bonus';
+  if (/\d+\s*UC/.test(s)) return 'uc';
+  return '';
+}
+
+function packVisible(p) { return svcVisible(serviceKeyForPack(p)); }
+
+function blockIfHidden(key) {
+  if (svcVisible(key)) return false;
+  toast(svcUnavailableText(), 'error');
+  return true;
+}
+
 const I18N = {
   "uk": {
 
@@ -2213,6 +2256,7 @@ const I18N = {
     "str_20": "✅ Оформити замовлення →",
     "str_21": "Продовжити без міксу →",
     "str_22": "Замовлення",
+    "order_summary_title": "Замовлення",
     "id_3": "ID гравця:",
     "str_23": "Нік:",
     "str_24": "Сплатити реферальним балансом",
@@ -2664,6 +2708,7 @@ const I18N = {
     "str_20": "✅ Оформить заказ →",
     "str_21": "Продолжить без микса →",
     "str_22": "Заказы",
+    "order_summary_title": "Заказ",
     "id_3": "ID игрока:",
     "str_23": "Ник:",
     "str_24": "Оплатить реферальным балансом",
@@ -3115,6 +3160,7 @@ const I18N = {
     "str_20": "✅ Place order →",
     "str_21": "Continue without mix →",
     "str_22": "Orders",
+    "order_summary_title": "Order",
     "id_3": "Player ID:",
     "str_23": "Nickname:",
     "str_24": "Pay with referral balance",
@@ -3624,6 +3670,8 @@ function refreshLocalizedViews() {
   try { if (typeof applyPaidWheelPrice === 'function') applyPaidWheelPrice(paidWheelPrice); } catch (e) {}
   try { if (typeof refreshStarsHints === 'function') refreshStarsHints(); } catch (e) {}
   try { if (typeof refreshCheckoutLabels === 'function') refreshCheckoutLabels(); } catch (e) {}
+  try { if (typeof refreshTgPayPackLabel === 'function') refreshTgPayPackLabel(); } catch (e) {}
+  try { if (typeof refreshTgCryptoQuote === 'function' && document.getElementById('shopTgPay') && document.getElementById('shopTgPay').style.display !== 'none') refreshTgCryptoQuote(); } catch (e) {}
   try { if (typeof renderPayCardSelector === 'function') renderPayCardSelector(); } catch (e) {}
   try { if (typeof renderCheckoutDiscountSelector === 'function') renderCheckoutDiscountSelector(); } catch (e) {}
   try { if (typeof applyCheckoutDiscountUi === 'function' && document.getElementById('shopPay') && document.getElementById('shopPay').style.display !== 'none' && _payDiscountReady) applyCheckoutDiscountUi(); } catch (e) {}
@@ -4623,9 +4671,8 @@ function refreshPrices(force=false) {
   });
 }
 
-if (loadPricesFromStorage()) {
-  renderPopular();
-}
+// Cached prices are rendered at the very end of the script (after every declaration).
+var _cachedPricesLoaded = loadPricesFromStorage();
 api('/api/prices').then(r => {
   if (applyPricesPayload(r)) {
     if (uid) loadUserBonuses().then(renderPopular);
@@ -4803,12 +4850,22 @@ async function showPacks(cat) {
 let curGroup = '';
 let shopSubView = 'group';
 
+function hideAllShopScreens() {
+  var ids = ['shopCats','shopSubCats','shopPacks','shopId','shopMix','shopPay','shopDone','shopTg','shopTgPay'];
+  try { if (typeof SHOP_SCREEN_IDS !== 'undefined' && SHOP_SCREEN_IDS && SHOP_SCREEN_IDS.length) ids = SHOP_SCREEN_IDS; } catch (e) {}
+  ids.forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+}
+
 function showGroup(group) {
   if (typeof svcVisible === 'function' && group === 'pubg' && !PUBG_VIS_KEYS.some(svcVisible)) { toast(svcUnavailableText(), 'error'); return; }
   if (typeof svcVisible === 'function' && group === 'tg' && !svcVisible('tg_stars') && !svcVisible('tg_premium')) { toast(svcUnavailableText(), 'error'); return; }
   bumpUiNav();
   curGroup = group;
   shopSubView = 'group';
+  hideAllShopScreens();
   document.getElementById('shopPacks').style.display = 'none';
   const list = document.getElementById('subCatsList');
   if (group === 'pubg') {
@@ -5567,6 +5624,7 @@ async function showTgShop(cat) {
   curTgCat = cat;
   curTgPack = null;
   curCat = '';
+  hideAllShopScreens();
   document.getElementById('shopCats').style.display = 'none';
   document.getElementById('shopSubCats').style.display = 'none';
   document.getElementById('shopPacks').style.display = 'none';
@@ -5638,6 +5696,34 @@ function updateStarsPrice() {
   }
 }
 
+function localizedTgPayPackName(canonical) {
+  const raw = String(canonical || '');
+  if (curTgCat === 'stars') {
+    const amt = tgStarsAmount || parseInt((raw.match(/(\d+)/) || [])[1] || '0', 10) || 0;
+    if (currentLang === 'ru') return '⭐ ' + amt + ' Звёзд Telegram';
+    if (currentLang === 'en') return '⭐ ' + amt + ' Telegram Stars';
+    return '⭐ ' + amt + ' Зірок Telegram';
+  }
+  if (curTgCat === 'premium') {
+    const id = (curTgPack && curTgPack.id) || '';
+    const m = (id.match(/(\d+)/) || raw.match(/(\d+)\s*міс/i) || [])[1];
+    if (m) {
+      if (currentLang === 'ru') return 'Telegram Premium ' + m + ' мес';
+      if (currentLang === 'en') return 'Telegram Premium ' + m + ' mo';
+      return 'Telegram Premium ' + m + ' міс';
+    }
+  }
+  return raw;
+}
+
+function refreshTgPayPackLabel() {
+  const el = document.getElementById('tgPayPackName');
+  if (!el) return;
+  const canonical = el.dataset.pack || '';
+  if (!canonical) return;
+  el.textContent = localizedTgPayPackName(canonical);
+}
+
 function goToTgPay() {
   bumpUiNav();
   const tgTag = document.getElementById('tgTagInput').value.trim();
@@ -5655,7 +5741,9 @@ function goToTgPay() {
     packName = curTgPack.label;
     amount = curTgPack.price;
   }
-  document.getElementById('tgPayPackName').textContent = packName;
+  const tgPayNameEl = document.getElementById('tgPayPackName');
+  tgPayNameEl.dataset.pack = packName;
+  tgPayNameEl.textContent = localizedTgPayPackName(packName);
   document.getElementById('tgPayTag').textContent = tgTag;
   setTgPayBasePayable(amount);
   document.getElementById('tgPayAmt').textContent = money(amount);
@@ -5744,15 +5832,26 @@ function refreshTgCryptoQuote() {
   let raw = 0;
   if (opts.fragment_auto_price_enabled && opts.fragment && opts.fragment.fragment_available) {
     const markup = 1 + (Number(opts.fragment_markup_pct) || 0) / 100;
-    const packName = String(document.getElementById('tgPayPackName')?.textContent || '');
+    const nameEl = document.getElementById('tgPayPackName');
+    const packName = String((nameEl && nameEl.dataset && nameEl.dataset.pack) || (nameEl && nameEl.textContent) || '');
     let usd = 0;
-    const starsMatch = packName.match(/(\d+)\s*Зірок/i);
-    if (starsMatch && opts.fragment.stars && opts.fragment.stars.usd_per_star) {
-      usd = Number(opts.fragment.stars.usd_per_star) * parseInt(starsMatch[1], 10);
-    } else if (opts.fragment.premium) {
-      if (packName.includes('3 міс')) usd = Number((opts.fragment.premium['3'] || {}).usd || 0);
-      else if (packName.includes('6 міс')) usd = Number((opts.fragment.premium['6'] || {}).usd || 0);
-      else if (packName.includes('12 міс')) usd = Number((opts.fragment.premium['12'] || {}).usd || 0);
+    if (curTgCat === 'stars' && opts.fragment.stars && opts.fragment.stars.usd_per_star) {
+      const amt = tgStarsAmount || parseInt((packName.match(/(\d+)/) || [])[1] || '0', 10) || 0;
+      usd = Number(opts.fragment.stars.usd_per_star) * amt;
+    } else if (curTgCat === 'premium' && opts.fragment.premium) {
+      const id = String((curTgPack && curTgPack.id) || '');
+      const src = id || packName;
+      const mm = src.match(/(\d+)/);
+      const months = mm ? mm[1] : '';
+      if (months === '3' || months === '6' || months === '12') usd = Number((opts.fragment.premium[months] || {}).usd || 0);
+    } else {
+      const starsMatch = packName.match(/(\d+)\s*(?:Зірок|Звёзд|Звезд|Stars)/i);
+      if (starsMatch && opts.fragment.stars && opts.fragment.stars.usd_per_star) {
+        usd = Number(opts.fragment.stars.usd_per_star) * parseInt(starsMatch[1], 10);
+      } else if (opts.fragment.premium) {
+        const pm = packName.match(/(3|6|12)\s*(?:міс|мес|mo|month)/i);
+        if (pm) usd = Number((opts.fragment.premium[pm[1]] || {}).usd || 0);
+      }
     }
     if (usd > 0) {
       usd *= markup;
@@ -5850,7 +5949,8 @@ function copyTgCryptoAddress() {
 async function submitTgOrder() {
   const token = currentUiNav();
   const tgTag = document.getElementById('tgPayTag').textContent.trim();
-  const packName = document.getElementById('tgPayPackName').textContent;
+  const tgPayNameEl = document.getElementById('tgPayPackName');
+  const packName = tgPayNameEl.dataset.pack || tgPayNameEl.textContent;
   const amount = _tgPayBaseAmount || parseInt(String(document.getElementById('tgPayAmt').textContent || '').replace(/[^\d.]/g, ''), 10) || 0;
   if (!tgTag || !packName || amount <= 0) { toast('Помилка даних', 'error'); return; }
   const btn = document.getElementById('tgPayBtn');
@@ -6558,6 +6658,7 @@ function rarityColor(r) {
 }
 
 function buildTapeItems(prizes, total = 54, winnerPrize = null, winnerPos = 45) {
+  if (!Array.isArray(prizes) || !prizes.length) return [];
   const items = [];
   for (let i = 0; i < total; i++) {
     if (winnerPrize && i === winnerPos) { items.push(winnerPrize); continue; }
@@ -6570,9 +6671,11 @@ function buildTapeItems(prizes, total = 54, winnerPrize = null, winnerPos = 45) 
 }
 
 function renderTape(tapeEl, items) {
+  if (!tapeEl) return;
   tapeEl.style.transition = 'none';
   tapeEl.style.transform = 'translateX(0)';
-  tapeEl.innerHTML = items.map(p => `
+  if (!items || !items.length) { tapeEl.innerHTML = ''; return; }
+  tapeEl.innerHTML = items.filter(p => !!p).map(p => `
     <div class="wheel-item ri-${p.rarity}">
       <div class="wheel-item-icon">${prizeEmoji(p)}</div>
       <div class="wheel-item-name" style="color:${rarityColor(p.rarity)}">${esc(tx(p.name))}</div>
@@ -9799,11 +9902,7 @@ if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip
 applyI18n();
 renderQuickReplyChips();
 // ─── SERVICE VISIBILITY (admin toggles) ──────────────────────────────────────
-let serviceVisibility = {};
-const SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'];
-const SHOP_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass', 'vip', 'tg_stars', 'tg_premium'];
-const PUBG_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass'];
-const CAT_VIS_KEY = { uc: 'uc', uc_small: 'uc', uc_medium: 'uc', uc_large: 'uc', prime: 'prime', primeplus: 'prime_plus', rise: 'rise', rp: 'rp', rpplus: 'rp_plus', bonuspass: 'bonus_pass', vip: 'vip' };
+// service visibility state is declared at the top of this script
 
 function svcVisible(key) {
   if (!key) return true;
@@ -10007,6 +10106,11 @@ async function showAllServices() {
   toast('Усі послуги показано', 'success');
 }
 
+
+// Render cached prices only after every let/const in this script is initialized.
+if (_cachedPricesLoaded) {
+  try { renderPopular(); } catch (e) {}
+}
 </script>
 </body>
 </html>

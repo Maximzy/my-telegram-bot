@@ -1683,7 +1683,8 @@ def _html_response(handler, html):
     handler.send_header("Content-Security-Policy",
         "default-src 'self' https://telegram.org https://*.telegram.org; "
         "script-src 'self' 'unsafe-inline' https://telegram.org https://*.telegram.org; "
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; "
         "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org https://telegram.org")
     handler.end_headers()
     handler.wfile.write(body)
