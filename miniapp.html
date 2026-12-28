@@ -194,15 +194,17 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 @keyframes navBounce{0%{transform:scale(1)}35%{transform:scale(.82)}65%{transform:scale(1.12)}85%{transform:scale(.96)}100%{transform:scale(1)}}
 @keyframes rippleAnim{to{transform:scale(4.5);opacity:0}}
 @keyframes staggerUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
-.tab{display:none}.tab.active{display:block;animation:tabFadeUp .26s cubic-bezier(.25,.46,.45,.94)}
-.tab.active.tab-from-right{animation:slideFromRight .28s cubic-bezier(.25,.46,.45,.94)}
-.tab.active.tab-from-left{animation:slideFromLeft .28s cubic-bezier(.25,.46,.45,.94)}
+/* Tab switches are instant: an opacity fade from 0 made the new tab blank for a frame and
+   disabled backdrop-filter on glass buttons until the fade ended (visible flicker). */
+.tab{display:none}.tab.active{display:block;animation:none}
+.tab.active.tab-from-right{animation:none}
+.tab.active.tab-from-left{animation:none}
 .page{padding:0 14px;max-width:100%;overflow-x:clip}
-.anim-in{animation:svcBlurIn .2s cubic-bezier(.25,.46,.45,.94) forwards!important;will-change:transform,opacity}
+.anim-in{animation:none!important;opacity:1;transform:none}
 .nav-bounce{animation:navBounce .4s cubic-bezier(.34,1.56,.64,1)!important}
 .ripple-wrap{position:relative;overflow:hidden}
 .ripple{position:absolute;border-radius:50%;background:rgba(255,255,255,.2);transform:scale(0);animation:rippleAnim .55s linear;pointer-events:none;z-index:10}
-.stagger-item{opacity:0;transform:translateY(18px);transition:opacity .3s ease,transform .3s ease}
+.stagger-item{opacity:1;transform:none}
 
 /* ── SUB-TABS ───────────────────────────── */
 .sub-tabs{display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none;-ms-overflow-style:none}
@@ -618,6 +620,26 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 @media (max-width:390px){.lang-pill{font-size:12px;padding:9px 4px}}
 @media (min-width:720px){:root{--header-h:62px}.header{padding-left:18px;padding-right:18px}}
 
+
+/* ── UX FIXES: scroll containment + desktop/tablet layout ── */
+html,body{overscroll-behavior-y:contain}
+.pill-tab-bar,.sub-tabs,.modal,.modal-overlay,[style*="overflow-y:auto"],[style*="overflow-y: auto"]{overscroll-behavior:contain}
+@media (min-width:720px){
+  :root{--app-max:680px}
+  body{padding-left:max(0px, calc((100% - var(--app-max)) / 2));padding-right:max(0px, calc((100% - var(--app-max)) / 2))}
+  .header,.bottom-nav{left:max(0px, calc((100% - var(--app-max)) / 2));right:max(0px, calc((100% - var(--app-max)) / 2))}
+  .header{border-left:1px solid rgba(255,255,255,0.08);border-right:1px solid rgba(255,255,255,0.08)}
+  .bottom-nav{border-left:1px solid rgba(255,255,255,0.08);border-right:1px solid rgba(255,255,255,0.08);border-radius:18px 18px 0 0}
+  .page{padding-left:20px;padding-right:20px}
+  .group-card{height:220px}
+  .modal{max-width:var(--app-max);margin:0 auto}
+  .toast{max-width:min(90vw, 560px)}
+  .pn-wrap{left:max(0px, calc((100% - var(--app-max)) / 2));right:max(0px, calc((100% - var(--app-max)) / 2))}
+}
+@media (min-width:1100px){
+  :root{--app-max:760px}
+  .category-grid,.ach-grid{grid-template-columns:repeat(3,1fr)}
+}
 </style>
 </head>
 <body>
@@ -719,10 +741,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <div class="header-top">
     <div class="header-logo">🌸 UC Shop · Nezuko</div>
     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
-      <div class="online-badge">
-        <span class="online-dot"></span>
-        <span id="onlineCnt">0</span> <span data-i18n="str">онлайн</span>
-      </div>
       <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
     </div>
   </div>
@@ -4018,7 +4036,14 @@ function syncLanguageFromServer(lang) {
 
 // ─── INIT ────────────────────────────────────────────────────────────────────
 const tg = window.Telegram?.WebApp;
-if (tg) { tg.ready(); tg.expand(); tg.setHeaderColor?.('#070711'); tg.setBackgroundColor?.('#070711'); }
+if (tg) {
+  tg.ready(); tg.expand(); tg.setHeaderColor?.('#070711'); tg.setBackgroundColor?.('#070711');
+  // Bot API 7.7+: stop vertical swipes inside the app from closing the Mini App.
+  try {
+    const swipeOk = typeof tg.isVersionAtLeast === 'function' ? tg.isVersionAtLeast('7.7') : true;
+    if (swipeOk && typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
+  } catch (e) {}
+}
 
 const BASE = window.location.origin;
 let uid = 0, uname = '';
@@ -4502,7 +4527,6 @@ function startSSE() {
           try {
             const d = JSON.parse(line.slice(6));
             if (d.online !== undefined) {
-              document.getElementById('onlineCnt').textContent = d.online;
               const nz = document.getElementById('nezukoOnlineCnt');
               if (nz) nz.textContent = d.online;
             }
@@ -4523,7 +4547,6 @@ function startSSE() {
   } catch(_) {
     // SSE не підтримується — fallback на polling
     setInterval(pollNotifications, 15000);
-    setInterval(refreshOnline, 30000);
   }
 }
 
@@ -4549,14 +4572,8 @@ function sakura() {
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
-// ─── ONLINE COUNT (fallback якщо SSE не запущено) ────────────────────────────
-async function refreshOnline() {
-  const r = await api('/api/online-count');
-  document.getElementById('onlineCnt').textContent = r.online || 0;
-  const nz = document.getElementById('nezukoOnlineCnt');
-  if (nz) nz.textContent = r.online || 0;
-}
-refreshOnline();
+// ─── ONLINE COUNT ────────────────────────────────────────────────────────────
+// Header online counter removed; the client no longer calls /api/online-count.
 
 // ─── INIT USER (клієнт + сервер fallback) ────────────────────────────────────
 async function initUser() {
@@ -4649,9 +4666,12 @@ function _initRipple(selector) {
   });
 }
 function staggerShow(items, delay = 55) {
-  items.forEach((el, i) => {
-    el.classList.add('stagger-item');
-    setTimeout(() => { el.style.opacity = '1'; el.style.transform = 'translateY(0)'; }, i * delay + 30);
+  // No staggered fade-in: items used to start at opacity 0 and pop in one by one,
+  // which looked like flicker when lists re-rendered on tab switches.
+  (items || []).forEach((el) => {
+    if (!el) return;
+    el.classList.remove('stagger-item');
+    if (el.style.opacity === '0') el.style.opacity = '';
   });
 }
 setTimeout(() => _initRipple('.btn,.btn-ghost,.btn-purple,.spin-btn,.nav-item,.pack-item,.category-card,.ach-card,.calc-chip'), 500);
@@ -10938,6 +10958,159 @@ async function showAllServices() {
 if (_cachedPricesLoaded) {
   try { renderPopular(); } catch (e) {}
 }
+
+// ─── TELEGRAM BACK BUTTON + NAVIGATION STACK ────────────────────────────────
+// The Telegram header back button (and the Android back gesture, which Telegram
+// routes to it) goes one level back: open modal/sheet first, then shop
+// sub-screens, orders cart, profile sub-panes, paid-spin payment, then the
+// previously visited bottom tab. Hidden on the root screen (shop categories).
+(function initTelegramBackNavigation() {
+  const tgApp = window.Telegram && window.Telegram.WebApp;
+  const bb = tgApp && tgApp.BackButton;
+  const tabStack = [];
+  let lastTab = currentTab();
+  let fromBack = false;
+  let syncQueued = false;
+
+  function currentTab() {
+    const el = document.querySelector('.tab.active');
+    return el ? el.id.replace(/^tab-/, '') : 'shop';
+  }
+  function shown(id) {
+    const el = document.getElementById(id);
+    if (!el) return false;
+    if (el.style.display === 'none') return false;
+    return getComputedStyle(el).display !== 'none';
+  }
+  function visibleOverlay() {
+    const dyn = ['_confirmModal', '_dblModal', '_inputModal', 'publicProfileModal'];
+    for (const id of dyn) {
+      const el = document.getElementById(id);
+      if (el && el.style.display && el.style.display !== 'none') return el;
+    }
+    const open = document.querySelectorAll('.modal-overlay.open');
+    return open.length ? open[open.length - 1] : null;
+  }
+  function closeOverlay(el) {
+    if (!el) return;
+    if (el.id === '_confirmModal' && typeof _cmCancel === 'function') { _cmCancel(); return; }
+    if (el.id === '_inputModal' && typeof _imCancel === 'function') { _imCancel(); return; }
+    if (el.id === '_dblModal' && typeof _dmCancel === 'function') { _dmCancel(); return; }
+    if (el.id === 'publicProfileModal' && typeof closePublicProfile === 'function') { closePublicProfile(); return; }
+    if (el.classList.contains('modal-overlay')) { el.classList.remove('open'); return; }
+    el.style.display = 'none';
+  }
+  function shopDepthScreen() {
+    const order = ['shopDone', 'shopPay', 'shopMix', 'shopId', 'shopTgPay', 'shopTg', 'shopPacks', 'shopSubCats'];
+    for (const id of order) if (shown(id)) return id;
+    return null;
+  }
+  function ordersCartOpen() {
+    const cart = document.getElementById('otab-cart');
+    return !!(cart && cart.style.display !== 'none');
+  }
+  function profileSubPane() {
+    const p = document.querySelector('#tab-profile .ptab.active');
+    return p && p.id !== 'ptab-profile' ? p.id : null;
+  }
+
+  // Returns a function that goes one level back, or null if we are at the root.
+  function backAction() {
+    const overlay = visibleOverlay();
+    if (overlay) return () => closeOverlay(overlay);
+    const tab = currentTab();
+    if (tab === 'shop') {
+      const scr = shopDepthScreen();
+      if (scr === 'shopDone') return () => resetShop();
+      if (scr === 'shopPay') return () => backFromPay();
+      if (scr === 'shopMix') return () => backMixToId();
+      if (scr === 'shopId') return () => backToPacks();
+      if (scr === 'shopTgPay') return () => backToTgStep1();
+      if (scr === 'shopTg') return () => backTgToCats();
+      if (scr === 'shopPacks') return () => backToCats();
+      if (scr === 'shopSubCats') return () => backFromSubCats();
+    }
+    if (tab === 'services' && shown('paidSpinPay')) return () => cancelPaidSpinPay();
+    if (tab === 'orders' && ordersCartOpen()) {
+      return () => {
+        const btn = document.querySelector('#tab-orders .sub-tab');
+        if (btn && typeof switchOrdersTab === 'function') switchOrdersTab(btn, 'orders');
+      };
+    }
+    if (tab === 'profile' && profileSubPane()) return () => switchProfilePane('profile');
+    if (tabStack.length) {
+      return () => {
+        const prev = tabStack.pop();
+        fromBack = true;
+        activateMiniTab(prev); loadTabData(prev);
+      };
+    }
+    if (tab !== 'shop') {
+      return () => {
+        fromBack = true;
+        activateMiniTab('shop');
+      };
+    }
+    return null;
+  }
+
+  function loadTabData(tab) {
+    try {
+      if (tab === 'orders') loadOrders();
+      if (tab === 'services') restoreServiceCategory(true);
+      if (tab === 'profile') { restoreProfilePane(); loadProfile(); }
+      if (tab === 'shop') ensureShopScreenVisible();
+      if (tab === 'admin' && adminPass) { showAdminPanel(); restoreAdminCategory(); }
+    } catch (e) {}
+  }
+
+  function sync() {
+    syncQueued = false;
+    const tab = currentTab();
+    if (tab !== lastTab) {
+      if (!fromBack) {
+        // Leaving a tab via the bottom nav: remember it so Back returns there.
+        const idx = tabStack.lastIndexOf(tab);
+        if (idx !== -1) tabStack.splice(idx); // going back to a tab already in history
+        else tabStack.push(lastTab);
+        if (tabStack.length > 20) tabStack.shift();
+      }
+      lastTab = tab;
+    }
+    fromBack = false;
+    if (!bb) return;
+    const canBack = !!backAction();
+    try { if (canBack) bb.show(); else bb.hide(); } catch (e) {}
+  }
+  function queueSync() {
+    if (syncQueued) return;
+    syncQueued = true;
+    setTimeout(sync, 0);
+  }
+
+  window.__uxBack = function () {
+    const overlay = visibleOverlay();
+    const action = backAction();
+    if (!action) { sync(); return false; }
+    try { action(); } catch (e) {}
+    // backFromPay (VIP) and others may change tabs; mark handled by observer naturally.
+    queueSync();
+    return true;
+  };
+  window.__uxNavState = function () {
+    return { tab: currentTab(), stack: tabStack.slice(), canBack: !!backAction(), overlay: (visibleOverlay() || {}).id || null, shop: shopDepthScreen() };
+  };
+
+  if (bb && typeof bb.onClick === 'function') {
+    try { bb.onClick(function () { window.__uxBack(); }); } catch (e) {}
+  }
+
+  const obs = new MutationObserver(queueSync);
+  obs.observe(document.body, { attributes: true, subtree: true, childList: true, attributeFilter: ['class', 'style'] });
+  document.addEventListener('click', queueSync, true);
+  queueSync();
+})();
+
 </script>
 </body>
 </html>
