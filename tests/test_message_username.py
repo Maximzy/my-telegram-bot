@@ -16,6 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from auth_security import build_telegram_init_data  # noqa: E402
+
 BOT_TOKEN = "123456:TESTTOKENFORSECURITYTESTS"
 ADMIN_PASSWORD = "unit-test-admin-password"
 OWNER_ID = 1440236609
@@ -23,6 +25,16 @@ MSG_USER = 881201
 OLDER_USER = 881202
 PROFILE_ONLY_USER = 881203
 BLOCKED_MSG_USER = 881210
+
+
+def _signed_init_data(user_id: int) -> str:
+    user = json.dumps({"id": user_id, "first_name": "MsgUser", "username": "vasya"}, separators=(",", ":"))
+    fields = {
+        "auth_date": str(int(__import__("time").time())),
+        "query_id": "AAEmsguser",
+        "user": user,
+    }
+    return build_telegram_init_data(fields, BOT_TOKEN)
 
 
 def _http_json(url, method="GET", body=None, headers=None):
@@ -285,20 +297,32 @@ class MessageUsernameTests(unittest.TestCase):
         )
         self.assertTrue(row)
         self.assertEqual((row[0] or "").lower(), "sometag")
-        status, payload = _http_json(
-            f"{self.base}/api/public-profile?username=@SomeTag"
-        )
-        self.assertEqual(status, 200, payload)
-        self.assertTrue(payload.get("ok"), payload)
-        self.assertEqual(payload.get("user_id"), PROFILE_ONLY_USER)
-        self.assertEqual(str(payload.get("username") or "").lstrip("@").lower(), "sometag")
-        self.assertEqual(payload.get("total_orders"), 0)
-        status_case, payload_case = _http_json(
-            f"{self.base}/api/public-profile?username=sOmEtAg"
-        )
-        self.assertEqual(status_case, 200, payload_case)
-        self.assertEqual(payload_case.get("user_id"), PROFILE_ONLY_USER)
-        self.main.update_user_profile(PROFILE_ONLY_USER, username="profiletag")
+        try:
+            # Without signed initData the profile is still found, but order counts are hidden.
+            status, payload = _http_json(
+                f"{self.base}/api/public-profile?username=@SomeTag"
+            )
+            self.assertEqual(status, 200, payload)
+            self.assertTrue(payload.get("ok"), payload)
+            self.assertEqual(payload.get("user_id"), PROFILE_ONLY_USER)
+            self.assertEqual(str(payload.get("username") or "").lstrip("@").lower(), "sometag")
+            self.assertNotIn("total_orders", payload)
+            # With valid signed initData the order count is returned.
+            status_auth, payload_auth = _http_json(
+                f"{self.base}/api/public-profile?username=@SomeTag",
+                headers={"X-Telegram-Init-Data": _signed_init_data(PROFILE_ONLY_USER)},
+            )
+            self.assertEqual(status_auth, 200, payload_auth)
+            self.assertEqual(payload_auth.get("user_id"), PROFILE_ONLY_USER)
+            self.assertEqual(payload_auth.get("total_orders"), 0)
+            status_case, payload_case = _http_json(
+                f"{self.base}/api/public-profile?username=sOmEtAg"
+            )
+            self.assertEqual(status_case, 200, payload_case)
+            self.assertEqual(payload_case.get("user_id"), PROFILE_ONLY_USER)
+        finally:
+            # Always restore, so later tests (test_resolver_username_variants) still find @profiletag.
+            self.main.update_user_profile(PROFILE_ONLY_USER, username="profiletag")
 
     def test_miniapp_admin_dm_accepts_username_placeholder(self):
         html = (ROOT / "miniapp.html").read_text(encoding="utf-8")

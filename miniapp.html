@@ -4875,7 +4875,8 @@ function renderPopular() {
   _initRipple('.pack-item');
 }
 
-function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escMultiline(s) { return esc(s).replace(/\r?\n/g, '<br>'); }
 
 // ─── SHOP ────────────────────────────────────────────────────────────────────
 const CAT_FILTER = {
@@ -5705,13 +5706,13 @@ async function verifyPaymentFromMiniApp() {
     if (r.ok && r.verified) {
       resultDiv.style.background = 'rgba(76,175,80,.15)';
       resultDiv.style.color = '#4CAF50';
-      resultDiv.innerHTML = r.message || '✅ Оплата підтверджено! UC буде нараховано найближчим часом.';
+      resultDiv.innerHTML = r.message ? escMultiline(r.message) : '✅ Оплата підтверджено! UC буде нараховано найближчим часом.';
       btn.textContent = t('verified');
       btn.disabled = true;
     } else {
       resultDiv.style.background = 'rgba(255,152,0,.15)';
       resultDiv.style.color = '#FF9800';
-      resultDiv.innerHTML = r.message || '❌ Платіж не знайдено. Спробуйте через хвилину.';
+      resultDiv.innerHTML = r.message ? escMultiline(r.message) : '❌ Платіж не знайдено. Спробуйте через хвилину.';
       btn.disabled = false; btn.textContent = t('check_pay');
     }
   } catch {
@@ -8848,14 +8849,14 @@ async function loadATickets(filter) {
   if (!r.ok) { el.innerHTML = `<div class="empty">${r.error || 'Помилка'}</div>`; return; }
   if (!r.tickets.length) { el.innerHTML = '<div class="empty">Тікетів немає</div>'; return; }
   el.innerHTML = r.tickets.map(t => `
-    <div class="card" style="cursor:pointer;margin-bottom:8px;border-left:3px solid ${t.status==='open'?'#fbbf24':t.status==='waiting'?'#a78bfa':t.status==='answered'?'var(--green)':'var(--muted)'}" onclick="openAdminTicketChat(${t.id})">${t.rating ? `<div style="float:right;font-size:11px;color:#fbbf24">${'★'.repeat(t.rating)}${'☆'.repeat(5-t.rating)}</div>` : ''}
+    <div class="card" style="cursor:pointer;margin-bottom:8px;border-left:3px solid ${t.status==='open'?'#fbbf24':t.status==='waiting'?'#a78bfa':t.status==='answered'?'var(--green)':'var(--muted)'}" onclick="openAdminTicketChat(${Number(t.id) || 0})">${t.rating ? `<div style="float:right;font-size:11px;color:#fbbf24">${'★'.repeat(t.rating)}${'☆'.repeat(5-t.rating)}</div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
-        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${t.id} ${t.category}${t.vip_badge ? ` · ${esc(t.vip_badge)}` : ''}${t.support_priority ? ' · 💎 пріоритет' : ''}</span>
-        ${ticketStatusLabel[t.status] || `<span style="font-size:11px">${t.status}</span>`}
+        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${esc(t.id)} ${esc(t.category)}${t.vip_badge ? ` · ${esc(t.vip_badge)}` : ''}${t.support_priority ? ' · 💎 пріоритет' : ''}</span>
+        ${ticketStatusLabel[t.status] || `<span style="font-size:11px">${esc(t.status)}</span>`}
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:2px">👤 ${t.user}</div>
-      <div style="font-size:12px">${(t.message||'').substring(0,80)}${(t.message||'').length>80?'…':''}</div>
-      <div style="font-size:10px;color:var(--muted);margin-top:3px">${t.created_at}</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:2px">👤 ${esc(t.user)}${t.username ? ' @' + esc(t.username) : ''}</div>
+      <div style="font-size:12px">${esc((t.message||'').substring(0,80))}${(t.message||'').length>80?'…':''}</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:3px">${esc(t.created_at)}</div>
     </div>`).join('');
 }
 
@@ -8963,12 +8964,12 @@ async function loadTickets() {
     waiting: '<span style="color:#a78bfa" data-i18n="str_217">🕐 Очікування</span>'
   };
   el.innerHTML = r.tickets.map(ticket => `
-    <div class="ticket-item" style="cursor:pointer${ticket.status==='answered'?';border-color:var(--green)':''}" onclick="openTicketChat(${ticket.id})">
+    <div class="ticket-item" style="cursor:pointer${ticket.status==='answered'?';border-color:var(--green)':''}" onclick="openTicketChat(${Number(ticket.id) || 0})">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
         <span style="font-size:12px;font-weight:700;color:var(--acc)">#${ticket.id} ${esc(tx(ticket.category))}</span>
-        <span style="font-size:11px">${statusLabel[ticket.status] || ticket.status}</span>
+        <span style="font-size:11px">${statusLabel[ticket.status] || esc(ticket.status)}</span>
       </div>
-      <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ticket.message}</div>
+      <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ticket.message)}</div>
       ${ticket.rating ? `<div style="font-size:11px;color:#fbbf24;margin-top:5px">${'★'.repeat(ticket.rating)}${'☆'.repeat(5-ticket.rating)} ${t('ticket_rated')}</div>` : ''}
     </div>`).join('');
   applyI18n(el);

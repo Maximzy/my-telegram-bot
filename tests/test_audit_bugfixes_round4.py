@@ -424,8 +424,9 @@ class AuditBugfixRound4Tests(unittest.TestCase):
         card = self._add_card()
         status, payload = self._submit_extra_order(card, receipt_url="https://example.com/verify-guard")
         self.assertEqual(status, 200, payload)
-        status, verified = _http_json(
-            f"{self.base}/api/verify-payment",
+        # verify-payment now requires the order owner's signed initData.
+        status, verified = self._user(
+            "/api/verify-payment",
             method="POST",
             body={"order_id": payload["order_id"]},
         )
@@ -449,8 +450,8 @@ class AuditBugfixRound4Tests(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200, mono)
-        status, verified_mono = _http_json(
-            f"{self.base}/api/verify-payment",
+        status, verified_mono = self._user(
+            "/api/verify-payment",
             method="POST",
             body={"order_id": mono["order_id"]},
         )

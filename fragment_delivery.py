@@ -191,13 +191,65 @@ def _float_env(name):
     return value if value > 0 else None
 
 
+DEFAULT_MAX_ORDER_STARS = 10000
+DEFAULT_MAX_ORDER_TON = 50.0
+DEFAULT_DAILY_MAX_TON = 200.0
+DEFAULT_DAILY_MAX_STARS = 50000
+
+
+def _limit_env(name, default):
+    """Env limit; unset/invalid -> safe default. Explicit '0'/'off' disables."""
+    raw = (os.environ.get(name) or "").strip().lower().replace(",", ".")
+    if raw in ("0", "off", "none", "unlimited"):
+        return None
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 def max_order_stars():
-    v = _float_env("FRAGMENT_MAX_ORDER_STARS")
+    v = _limit_env("FRAGMENT_MAX_ORDER_STARS", DEFAULT_MAX_ORDER_STARS)
     return int(v) if v else None
 
 
 def max_order_ton():
-    return _float_env("FRAGMENT_MAX_ORDER_TON")
+    return _limit_env("FRAGMENT_MAX_ORDER_TON", DEFAULT_MAX_ORDER_TON)
+
+
+def daily_max_ton():
+    return _limit_env("FRAGMENT_DAILY_MAX_TON", DEFAULT_DAILY_MAX_TON)
+
+
+def daily_max_stars():
+    v = _limit_env("FRAGMENT_DAILY_MAX_STARS", DEFAULT_DAILY_MAX_STARS)
+    return int(v) if v else None
+
+
+def _daily_usage(exclude_order_id=""):
+    """Stars and TON spent (or in flight) by auto-delivery since local midnight."""
+    day = datetime.now().strftime("%Y-%m-%d")
+    rows = _db_all(
+        "SELECT kind, quantity, cost_ton, status FROM fragment_deliveries "
+        "WHERE order_id != ? AND status IN ('delivered', 'processing', 'uncertain') "
+        "AND COALESCE(updated_at, created_at, '') LIKE ?",
+        (str(exclude_order_id or ""), day + "%"),
+    )
+    stars, ton = 0, 0.0
+    for kind, qty, cost, _status in rows or []:
+        if str(kind or "") == "stars":
+            try:
+                stars += int(qty or 0)
+            except (TypeError, ValueError):
+                pass
+        try:
+            ton += float(cost or 0)
+        except (TypeError, ValueError):
+            pass
+    return stars, ton
 
 
 def _wallet_seed_b64():
@@ -857,11 +909,33 @@ def _deliver_order(order_id, retry=False, trigger="auto"):
 
     estimate = _estimate_cost_ton(item)
     ton_cap = max_order_ton()
+    ton_cap_explicit = bool((os.environ.get("FRAGMENT_MAX_ORDER_TON") or "").strip())
     if ton_cap:
-        if estimate is None:
+        if estimate is None and ton_cap_explicit:
             return _fallback(order_id, "Не вдалося оцінити вартість у TON для перевірки ліміту", item=item, recipient=recipient)
-        if estimate > ton_cap:
+        if estimate is not None and estimate > ton_cap:
             return _fallback(order_id, f"Вартість ~{estimate:.3f} TON перевищує ліміт {ton_cap} TON", item=item, recipient=recipient)
+    try:
+        used_stars, used_ton = _daily_usage(order_id)
+    except Exception as exc:
+        logging.warning("fragment daily usage check failed: %s", redact(exc))
+        used_stars, used_ton = None, None
+    day_stars_cap = daily_max_stars()
+    if day_stars_cap and item["kind"] == "stars" and used_stars is not None:
+        if used_stars + int(item["stars"]) > day_stars_cap:
+            return _fallback(
+                order_id,
+                f"Перевищено денний ліміт {day_stars_cap} зірок (сьогодні вже {used_stars})",
+                item=item, recipient=recipient,
+            )
+    day_ton_cap = daily_max_ton()
+    if day_ton_cap and used_ton is not None and estimate is not None:
+        if used_ton + float(estimate) > day_ton_cap:
+            return _fallback(
+                order_id,
+                f"Перевищено денний ліміт {day_ton_cap} TON (сьогодні вже ~{used_ton:.3f} TON)",
+                item=item, recipient=recipient,
+            )
     if estimate is not None:
         _update(order_id, cost_ton=round(estimate, 6))
 
