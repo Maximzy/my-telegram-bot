@@ -224,7 +224,7 @@ def _fetch_gram_usd_coingecko():
 
 
 def _fetch_gram_usd_binance():
-    data = _http_json("https://api.binance.com/api/v3/ticker/price?symbol=TONUSDT")
+    data = _http_json("https://api.binance.com/api/v3/ticker/price?symbol=GRAMUSDT")
     rate = _positive_float((data or {}).get("price"))
     if rate:
         return _entry(rate, "binance")
@@ -277,9 +277,9 @@ def get_gram_usd(force=False):
             if fresh:
                 return fresh
     fetched = _try_sources((
+        _fetch_gram_usd_binance,
         _fetch_gram_usd_tonapi,
         _fetch_gram_usd_coingecko,
-        _fetch_gram_usd_binance,
     ))
     with _lock:
         if fetched:
