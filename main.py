@@ -25,6 +25,7 @@ import shop_plus
 import crypto_rates
 import fragment_prices
 import fragment_delivery
+import crypto_verifier
 import i18n
 from auth_security import (
     INIT_DATA_HEADER,
@@ -809,6 +810,11 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "crypto_wallet_address", "TEXT")
     _migration_add_column(connection, "orders", "crypto_tx_hash", "TEXT")
     _migration_add_column(connection, "orders", "crypto_memo", "TEXT")
+    _migration_execute(
+        connection,
+        "CREATE TABLE IF NOT EXISTS crypto_verified_txs (tx_hash TEXT PRIMARY KEY, order_id TEXT UNIQUE NOT NULL, currency TEXT, amount TEXT, verified_at TEXT)",
+        optional=True,
+    )
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS order_receipts (id TEXT PRIMARY KEY, user_id {id_type}, mime TEXT, image_b64 TEXT, created_at TEXT)")
     _migration_execute(connection, "CREATE TABLE IF NOT EXISTS hidden_points_items (item_id TEXT PRIMARY KEY)")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS referral_balances (user_id {id_type} PRIMARY KEY, balance_uah REAL DEFAULT 0, total_earned_uah REAL DEFAULT 0, total_withdrawn_uah REAL DEFAULT 0, updated_at TEXT)")
@@ -2581,8 +2587,7 @@ def _resolve_tg_crypto_payment(data, user_id, resolved, payable_uah, original_ua
     tx_hash = _sanitize(str(data.get("crypto_tx_hash") or data.get("tx_hash") or ""), 128).strip()
     if tx_hash and not re.fullmatch(r"[A-Za-z0-9_\-:+/=]{6,128}", tx_hash):
         return None, "Невірний хеш транзакції"
-    if not receipt_url and not image_bytes:
-        return None, "Додайте скріншот квитанції або посилання на чек"
+    # Receipt is optional for crypto: payment is confirmed on-chain by the unique order memo.
     label = _format_crypto_admin_line(currency, quote.get("amount_display"), quote.get("rate_uah"), payable_uah)
     method = "crypto_gram" if currency == "GRAM" else "crypto_usdt_ton"
     return {
@@ -2591,7 +2596,7 @@ def _resolve_tg_crypto_payment(data, user_id, resolved, payable_uah, original_ua
         "payment_card_label": label,
         "receipt_url": receipt_url,
         "receipt_id": receipt_id,
-        "requires_receipt": True,
+        "requires_receipt": False,
         "is_monobank": False,
         "image_bytes": image_bytes,
         "image_mime": image_mime,
@@ -4755,6 +4760,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         restore_review_discount(user_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
             tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
+            if str(pay_info.get("payment_method") or "").startswith("crypto_") and not referral_pay.get("fully_covered"):
+                # Unique per-order comment: the buyer puts the order id into the transfer comment.
+                pay_info["crypto_memo"] = order_id
             try:
                 db_exec(
                     "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -4823,6 +4831,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                   "referral_paid_uah": referral_pay.get("applied_uah") or 0,
                                   "original_amount": original_amount,
                                   "fully_covered_by_referral": bool(referral_pay.get("fully_covered")),
+                                  "crypto_payment": ({
+                                      "currency": pay_info.get("crypto_currency") or "",
+                                      "amount": pay_info.get("crypto_amount") or "",
+                                      "wallet_address": pay_info.get("crypto_wallet_address") or "",
+                                      "memo": pay_info.get("crypto_memo") or "",
+                                      "payment_method": pay_info.get("payment_method") or "",
+                                  } if str(pay_info.get("payment_method") or "").startswith("crypto_") and not referral_pay.get("fully_covered") else None),
                                   "review_discount_used": bool(tg_review_discount_used),
                                   "review_discount_pct": REVIEW_DISCOUNT_PCT if tg_review_discount_used else 0}); return
 
@@ -6339,6 +6354,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             payment_card_id = str((res[5] if len(res) > 5 else "") or "").strip()
             payment_bank = str((res[6] if len(res) > 6 else "") or "").strip()
             payment_method = res[7] if len(res) > 7 else None
+            if str(payment_method or "").strip().lower() in ("crypto_gram", "crypto_usdt_ton"):
+                if caller_id and not _rl_allow(f"cryptoverify:{caller_id}", 6, 60):
+                    _json_response(self, {"ok": False, "verified": False, "error": "Забагато перевірок. Зачекайте хвилину."}, 429); return
+                _json_response(self, verify_crypto_order(order_id, via="Mini App")); return
             payment_kind = res[8] if len(res) > 8 else None
             if status != "pending":
                 _json_response(self, {"ok": True, "verified": True, "message": "Замовлення вже оброблено", "status": status}); return
@@ -6676,6 +6695,193 @@ def _claim_monobank_tx(order_id, tx_id) -> bool:
 
 
 payment_service.set_monobank_dedup_hooks(_monobank_used_tx_ids, _claim_monobank_tx)
+
+
+
+# ── Automatic on-chain verification of incoming crypto payments (GRAM / USDT TON) ──
+_crypto_claim_lock = threading.Lock()
+_crypto_poller_started = False
+CRYPTO_POLL_INTERVAL_SEC = 25
+
+
+def _crypto_order_row(order_id):
+    row = db_query_one(
+        "SELECT id, pack, player_id, amount, status, chat_id, payment_method, crypto_currency, crypto_amount, "
+        "crypto_wallet_address, crypto_memo, crypto_tx_hash, COALESCE(payment_verified,0), created_at "
+        "FROM orders WHERE id=?",
+        (str(order_id),),
+    )
+    if not row:
+        return None
+    return {
+        "id": row[0], "pack": row[1], "player_id": row[2], "amount": row[3], "status": row[4],
+        "chat_id": row[5], "payment_method": row[6] or "", "crypto_currency": row[7] or "",
+        "crypto_amount": row[8] or "", "crypto_wallet_address": row[9] or "", "crypto_memo": row[10] or "",
+        "crypto_tx_hash": row[11] or "", "payment_verified": int(row[12] or 0), "created_at": row[13],
+    }
+
+
+def _is_crypto_order(order):
+    return bool(order) and str(order.get("payment_method") or "").startswith("crypto_")
+
+
+def _claim_crypto_payment(order_id, tx_hash, currency, amount) -> bool:
+    """Atomically bind one on-chain tx to one unpaid pending order."""
+    order_id = str(order_id or "").strip()
+    tx_hash = str(tx_hash or "").strip().lower()
+    if not order_id or not tx_hash:
+        return False
+    with _crypto_claim_lock:
+        try:
+            if db_query_one("SELECT order_id FROM crypto_verified_txs WHERE tx_hash=?", (tx_hash,)):
+                return False  # replay: this transfer already paid an order
+            if db_query_one("SELECT tx_hash FROM crypto_verified_txs WHERE order_id=?", (order_id,)):
+                return False
+            db_exec(
+                "INSERT INTO crypto_verified_txs (tx_hash, order_id, currency, amount, verified_at) VALUES (?,?,?,?,?)",
+                (tx_hash, order_id, str(currency or ""), str(amount or ""), created_at_now()),
+            )
+        except Exception as exc:
+            logging.warning("crypto tx claim rejected for order %s: %s", order_id, exc)
+            return False
+        owner = db_query_one("SELECT order_id FROM crypto_verified_txs WHERE tx_hash=?", (tx_hash,))
+        if not owner or str(owner[0]) != order_id:
+            return False
+        try:
+            cur = db_exec(
+                "UPDATE orders SET payment_verified=1, crypto_tx_hash=? WHERE id=? "
+                "AND COALESCE(payment_verified,0)=0 AND status IN ('pending','waiting')",
+                (tx_hash, order_id),
+            )
+        except Exception as exc:
+            logging.warning("crypto order update failed for %s: %s", order_id, exc)
+            cur = None
+        if cur is None or _exec_rowcount(cur) != 1:
+            try:
+                db_exec("DELETE FROM crypto_verified_txs WHERE tx_hash=? AND order_id=?", (tx_hash, order_id))
+            except Exception:
+                pass
+            return False
+        return True
+
+
+def _confirm_crypto_order(order, transfer, via=""):
+    """Claim the transfer for the order and trigger delivery + notifications once."""
+    order_id = str(order["id"])
+    if not _claim_crypto_payment(order_id, transfer.get("tx_hash"), order.get("crypto_currency"), order.get("crypto_amount")):
+        return False
+    try:
+        fragment_delivery.maybe_schedule_for_paid_order(order_id)
+    except Exception as exc:
+        logging.warning("fragment schedule after crypto payment failed for %s: %s", order_id, exc)
+    unit = "GRAM" if str(order.get("crypto_currency")).upper() == "GRAM" else "USDT"
+    try:
+        _send_tg_message(order.get("chat_id"), "✅ Оплата підтверджена!")
+    except Exception:
+        pass
+    try:
+        _send_tg_message(
+            MY_ID,
+            f"🤖 АВТО-ПЕРЕВІРКА КРИПТИ{(' (' + via + ')') if via else ''}\n🆔 {order_id}\n📦 {order.get('pack')}\n"
+            f"📲 {order.get('player_id')}\n💎 {order.get('crypto_amount')} {unit}\n🔗 TX: {transfer.get('tx_hash')}",
+        )
+    except Exception:
+        pass
+    logging.info("crypto payment auto-verified order=%s tx=%s", order_id, transfer.get("tx_hash"))
+    return True
+
+
+def verify_crypto_order(order_id, via="Mini App", transfers=None):
+    """Check one crypto order on-chain. Returns dict for API responses."""
+    order = _crypto_order_row(order_id)
+    if not order or not _is_crypto_order(order):
+        return {"ok": False, "verified": False, "message": "Це не крипто-замовлення"}
+    if order["payment_verified"] or str(order["status"]) != "pending":
+        return {"ok": True, "verified": True, "message": "Оплату вже підтверджено" if order["payment_verified"] else "Замовлення вже оброблено", "status": order["status"]}
+    eligible, _reason = crypto_verifier.order_eligible(order)
+    if not eligible:
+        return {"ok": True, "verified": False, "manual_review": True,
+                "message": "Це замовлення перевірить адмін за квитанцією."}
+    if transfers is None:
+        try:
+            transfers, _src = crypto_verifier.fetch_incoming(order["crypto_wallet_address"], order["crypto_currency"])
+        except Exception as exc:
+            logging.warning("crypto verify fetch failed for %s: %s", order_id, exc)
+            return {"ok": True, "verified": False,
+                    "message": "Не вдалося перевірити блокчейн зараз. Спробуйте ще раз за хвилину."}
+    match = crypto_verifier.find_matching_transfer(order, transfers)
+    if not match:
+        return {"ok": True, "verified": False,
+                "message": "Оплату поки не знайдено. Переконайтесь, що вказали коментар (Memo) і точну суму, та спробуйте за хвилину."}
+    if _confirm_crypto_order(order, match, via=via):
+        return {"ok": True, "verified": True, "message": "✅ Оплата підтверджена! Замовлення передано на автовидачу."}
+    fresh = _crypto_order_row(order_id)
+    if fresh and fresh["payment_verified"]:
+        return {"ok": True, "verified": True, "message": "✅ Оплата вже підтверджена."}
+    return {"ok": True, "verified": False, "manual_review": True,
+            "message": "Цей переказ уже використано для іншого замовлення. Адмін перевірить оплату."}
+
+
+def _pending_crypto_orders():
+    since = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = db_query(
+        "SELECT id FROM orders WHERE payment_method IN ('crypto_gram','crypto_usdt_ton') "
+        "AND COALESCE(payment_verified,0)=0 AND status='pending' AND created_at >= ? ORDER BY created_at ASC",
+        (since,),
+    )
+    orders = []
+    for r in rows or []:
+        o = _crypto_order_row(r[0])
+        if o and crypto_verifier.order_eligible(o)[0]:
+            orders.append(o)
+    return orders
+
+
+def poll_pending_crypto_orders_once():
+    """One background pass. Zero HTTP calls when there are no open crypto orders."""
+    orders = _pending_crypto_orders()
+    if not orders:
+        return {"orders": 0, "fetches": 0, "confirmed": 0}
+    groups = {}
+    for o in orders:
+        key = (crypto_verifier._b64_addr_key(o["crypto_wallet_address"]), str(o["crypto_currency"]).upper())
+        groups.setdefault(key, []).append(o)
+    fetches = 0
+    confirmed = 0
+    for (_wallet_key, currency), group in groups.items():
+        try:
+            transfers, _src = crypto_verifier.fetch_incoming(group[0]["crypto_wallet_address"], currency)
+            fetches += 1
+        except Exception as exc:
+            fetches += 1
+            logging.warning("crypto poller fetch failed (%s): %s", currency, exc)
+            continue
+        for o in group:
+            try:
+                match = crypto_verifier.find_matching_transfer(o, transfers)
+                if match and _confirm_crypto_order(o, match, via="фон"):
+                    confirmed += 1
+            except Exception as exc:
+                logging.warning("crypto poller verify failed for %s: %s", o.get("id"), exc)
+    return {"orders": len(orders), "fetches": fetches, "groups": len(groups), "confirmed": confirmed}
+
+
+def _crypto_poller_worker():
+    while True:
+        try:
+            poll_pending_crypto_orders_once()
+        except Exception as exc:
+            logging.warning("crypto poller error: %s", exc)
+        time.sleep(CRYPTO_POLL_INTERVAL_SEC)
+
+
+def start_crypto_poller():
+    global _crypto_poller_started
+    if _crypto_poller_started or os.environ.get("DISABLE_BOT") == "1":
+        return
+    _crypto_poller_started = True
+    threading.Thread(target=_crypto_poller_worker, daemon=True, name="crypto-payment-poller").start()
+    logging.info("Crypto payment poller started (every %s sec)", CRYPTO_POLL_INTERVAL_SEC)
 
 
 def _order_belongs_to(chat_id, caller_id) -> bool:
@@ -10100,6 +10306,7 @@ if __name__ == "__main__":
     start_db_backup()
     start_payment_webhooks()
     start_fazercards_poller()
+    start_crypto_poller()
     if os.environ.get("DISABLE_BOT") == "1":
         logging.info("DISABLE_BOT=1 — бот вимкнено. Веб-сервер працює на порту 5000.")
         while True:

@@ -937,6 +937,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:12px;color:var(--success);margin-top:2px" id="donePayDisc"></div>
       </div>
       <div id="verifyResult" style="display:none;padding:12px;border-radius:12px;margin-bottom:12px"></div>
+      <div id="doneCryptoPay" style="display:none;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px">
+        <div style="display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(90,170,255,.15);color:#8ec8ff;margin-bottom:8px" data-i18n="ton_network">Мережа: TON</div>
+        <div style="font-size:12px;color:var(--muted)" data-i18n="crypto_amount_lbl">Сума до сплати</div>
+        <div id="doneCryptoAmount" style="font-size:22px;font-weight:900;color:var(--acc);margin-bottom:6px">—</div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyDoneCrypto('amount')" data-i18n="copy_amount">📋 Скопіювати суму</button>
+        <div style="font-size:12px;color:var(--muted)" data-i18n="wallet_address">Адреса гаманця</div>
+        <div id="doneCryptoAddress" style="font-size:13px;font-weight:700;word-break:break-all;color:var(--acc);margin-bottom:6px">—</div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyDoneCrypto('address')" data-i18n="copy_address">📋 Скопіювати адресу</button>
+        <div style="font-size:12px;color:var(--muted)" data-i18n="crypto_memo_lbl">Коментар (Memo)</div>
+        <div id="doneCryptoMemo" style="font-size:20px;font-weight:900;font-family:monospace;color:#ffd166;margin-bottom:6px">—</div>
+        <button type="button" class="btn-ghost btn btn-sm" style="width:100%;margin-bottom:8px" onclick="copyDoneCrypto('memo')" data-i18n="copy_memo">📋 Скопіювати коментар</button>
+        <div style="font-size:12px;color:#ffd166;line-height:1.45" data-i18n="crypto_memo_required">Обов'язково вкажіть цей коментар (Memo) при переказі — оплата підтвердиться автоматично.</div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.45;margin-top:6px" data-i18n="crypto_memo_fallback">Якщо ви вже оплатили без коментаря, надішліть скріншот чека адміну в чат бота — він перевірить вручну.</div>
+      </div>
       <button class="btn" id="verifyPayBtn" onclick="verifyPaymentFromMiniApp()" data-i18n="str_37">⏳ Перевірити оплату</button>
       <button class="btn mt-16" onclick="resetShop()" data-i18n="str_38">На головну</button>
     </div>
@@ -1041,7 +1055,8 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div id="tgPayCryptoMemo" style="display:none;font-size:12px;color:var(--muted);margin-bottom:8px"></div>
           <div style="font-size:12px;color:#ffd166;line-height:1.45;margin-bottom:10px" data-i18n="ton_network_warn">Надсилайте лише в мережі TON. Не використовуйте TRC20 / ERC20 — інакше платіж може загубитися.</div>
           <div class="section-title" style="margin-top:0" data-i18n="str_30">📎 Підтвердження оплати</div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="crypto_receipt_hint">Додайте скріншот квитанції або посилання на чек. Можна надіслати обидва.</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="crypto_auto_hint">Після створення замовлення ви отримаєте унікальний коментар (Memo). Вкажіть його при переказі — оплата підтвердиться автоматично.</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45" data-i18n="crypto_receipt_optional">Необов'язково: скріншот квитанції або посилання на чек, якщо платите без коментаря.</div>
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px" data-i18n="str_32">Скріншот квитанції</label>
           <input type="file" id="tgCryptoReceiptFile" accept="image/jpeg,image/png,image/webp,image/gif,image/*" onchange="onReceiptFilePicked('tgCrypto')">
           <div id="tgCryptoReceiptPreview" style="display:none;margin-top:8px"></div>
@@ -2684,7 +2699,15 @@ const I18N = {
     "amount_copied": "Суму скопійовано!",
     "address_copied": "Адресу скопійовано!",
     "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
-    "crypto_memo_hint": "Memo / коментар: {memo}"
+    "crypto_memo_hint": "Memo / коментар: {memo}",
+    "crypto_auto_hint": "Після створення замовлення ви отримаєте унікальний коментар (Memo). Вкажіть його при переказі — оплата підтвердиться автоматично.",
+    "crypto_receipt_optional": "Необов'язково: скріншот квитанції або посилання на чек, якщо платите без коментаря.",
+    "crypto_memo_lbl": "Коментар (Memo)",
+    "copy_memo": "📋 Скопіювати коментар",
+    "crypto_memo_required": "Обов'язково вкажіть цей коментар (Memo) при переказі — оплата підтвердиться автоматично.",
+    "crypto_memo_fallback": "Якщо ви вже оплатили без коментаря, надішліть скріншот чека адміну в чат бота — він перевірить вручну.",
+    "crypto_create_order": "💎 Створити замовлення і отримати реквізити",
+    "crypto_pay_hint": "Перекажіть точну суму з коментарем (Memo). Оплата перевіриться автоматично."
   },
   "ru": {
 
@@ -3142,7 +3165,15 @@ const I18N = {
     "amount_copied": "Сумма скопирована!",
     "address_copied": "Адрес скопирован!",
     "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
-    "crypto_memo_hint": "Memo / комментарий: {memo}"
+    "crypto_memo_hint": "Memo / комментарий: {memo}",
+    "crypto_auto_hint": "После создания заказа вы получите уникальный комментарий (Memo). Укажите его при переводе — оплата подтвердится автоматически.",
+    "crypto_receipt_optional": "Необязательно: скриншот квитанции или ссылка на чек, если платите без комментария.",
+    "crypto_memo_lbl": "Комментарий (Memo)",
+    "copy_memo": "📋 Скопировать комментарий",
+    "crypto_memo_required": "Обязательно укажите этот комментарий (Memo) при переводе — оплата подтвердится автоматически.",
+    "crypto_memo_fallback": "Если вы уже оплатили без комментария, отправьте скриншот чека админу в чат бота — он проверит вручную.",
+    "crypto_create_order": "💎 Создать заказ и получить реквизиты",
+    "crypto_pay_hint": "Переведите точную сумму с комментарием (Memo). Оплата проверится автоматически."
   },
   "en": {
 
@@ -3600,7 +3631,15 @@ const I18N = {
     "amount_copied": "Amount copied!",
     "address_copied": "Address copied!",
     "crypto_rate_note": "1 {unit} ≈ {rate} {cur}",
-    "crypto_memo_hint": "Memo / comment: {memo}"
+    "crypto_memo_hint": "Memo / comment: {memo}",
+    "crypto_auto_hint": "After the order is created you will get a unique comment (Memo). Include it in the transfer and the payment will be confirmed automatically.",
+    "crypto_receipt_optional": "Optional: receipt screenshot or receipt link if you pay without a comment.",
+    "crypto_memo_lbl": "Comment (Memo)",
+    "copy_memo": "📋 Copy comment",
+    "crypto_memo_required": "Be sure to include this comment (Memo) in the transfer — the payment will be confirmed automatically.",
+    "crypto_memo_fallback": "If you already paid without the comment, send the receipt screenshot to the admin in the bot chat for a manual check.",
+    "crypto_create_order": "💎 Create order and get payment details",
+    "crypto_pay_hint": "Send the exact amount with the comment (Memo). The payment will be checked automatically."
   }
 };
 
@@ -5559,6 +5598,11 @@ async function collectReceiptProof(prefix) {
     const card = selectedPayCard();
     if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
   }
+  if (prefix === 'tgCrypto') {
+    const cfile = _receiptFiles[prefix] || (document.getElementById(prefix + 'ReceiptFile')?.files || [])[0] || null;
+    const curl = receiptUrlValue(prefix);
+    if (!cfile && !curl) return { ok: true, payload: {} };
+  }
   const file = _receiptFiles[prefix] || (document.getElementById(prefix + 'ReceiptFile')?.files || [])[0] || null;
   const url = receiptUrlValue(prefix);
   if (url && !isValidReceiptUrl(url)) {
@@ -5745,6 +5789,7 @@ function resetShop() {
   applyDonePayUi(false);
   const vRes = document.getElementById('verifyResult');
   if (vRes) vRes.style.display = 'none';
+  showDoneCryptoPay(null);
   showWithAnim(document.getElementById('shopCats'));
   document.getElementById('gameIdInput').value = '';
   document.getElementById('gameNickInput').value = '';
@@ -6052,6 +6097,10 @@ function renderTgPayMethodUi() {
   if (cardBox) cardBox.style.display = _tgPayMethod === 'crypto' ? 'none' : '';
   if (cryptoBox) cryptoBox.style.display = _tgPayMethod === 'crypto' ? '' : 'none';
   if (_tgPayMethod === 'crypto') renderTgCryptoSelector();
+  const payBtn = document.getElementById('tgPayBtn');
+  if (payBtn && !payBtn.disabled) {
+    payBtn.textContent = (_tgPayMethod === 'crypto' && !checkoutFullyCoveredByReferral('tg')) ? t('crypto_create_order') : paySubmitLabel('tg');
+  }
 }
 
 function selectTgPayMethod(method) {
@@ -6094,6 +6143,29 @@ function copyTgCryptoAddress() {
   if (!addr || addr === '—') return;
   navigator.clipboard?.writeText(addr)
     .then(() => toast(t('address_copied'), 'success'))
+    .catch(() => {});
+}
+
+let _doneCryptoInfo = null;
+
+function showDoneCryptoPay(info) {
+  _doneCryptoInfo = info || null;
+  const box = document.getElementById('doneCryptoPay');
+  if (!box) return;
+  if (!info || !info.memo) { box.style.display = 'none'; return; }
+  const unit = String(info.currency || '') === 'GRAM' ? 'GRAM' : 'USDT';
+  document.getElementById('doneCryptoAmount').textContent = `${info.amount || '—'} ${unit}`;
+  document.getElementById('doneCryptoAddress').textContent = info.wallet_address || '—';
+  document.getElementById('doneCryptoMemo').textContent = info.memo || '—';
+  box.style.display = '';
+}
+
+function copyDoneCrypto(kind) {
+  const info = _doneCryptoInfo || {};
+  const text = String(kind === 'amount' ? (info.amount || '') : kind === 'address' ? (info.wallet_address || '') : (info.memo || '')).trim();
+  if (!text) return;
+  navigator.clipboard?.writeText(text)
+    .then(() => toast(kind === 'amount' ? t('amount_copied') : kind === 'address' ? t('address_copied') : t('copy_memo'), 'success'))
     .catch(() => {});
 }
 
@@ -6147,7 +6219,13 @@ async function submitTgOrder() {
     }
     document.getElementById('shopTgPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
-    applyDonePayUi(!!r.fully_covered_by_referral || cryptoPay || cardRequiresReceipt(selectedPayCard()));
+    const cryptoAuto = cryptoPay && r.crypto_payment && r.crypto_payment.memo;
+    applyDonePayUi(!!r.fully_covered_by_referral || (cryptoPay && !cryptoAuto) || (!cryptoPay && cardRequiresReceipt(selectedPayCard())));
+    showDoneCryptoPay(cryptoAuto ? r.crypto_payment : null);
+    if (cryptoAuto) {
+      const hint = document.getElementById('donePayHint');
+      if (hint) hint.textContent = t('crypto_pay_hint');
+    }
     if (r.fully_covered_by_referral) {
       const hint = document.getElementById('donePayHint');
       if (hint) hint.textContent = 'Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.';

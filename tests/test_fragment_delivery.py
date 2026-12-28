@@ -433,7 +433,7 @@ class FragmentFlowTests(unittest.TestCase):
 
     def test_payment_paths_call_fragment_hook(self):
         src = (ROOT / "main.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count("fragment_delivery.maybe_schedule_for_paid_order("), 4)
+        self.assertEqual(src.count("fragment_delivery.maybe_schedule_for_paid_order("), 5)
 
     def test_admin_status_toggle_and_no_secret_leak(self):
         status, payload = self._admin("/api/admin/fragment-delivery", token=False)
