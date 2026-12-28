@@ -25,6 +25,7 @@ import shop_plus
 import crypto_rates
 import fragment_prices
 import fragment_delivery
+import owner_alerts
 import crypto_verifier
 import i18n
 from auth_security import (
@@ -898,6 +899,15 @@ fragment_delivery.configure(
     complete_order=_fragment_complete_order,
 )
 fragment_delivery.recover_interrupted()
+
+owner_alerts.configure(
+    db_exec=db_exec,
+    db_query=db_query,
+    db_query_one=db_query_one,
+    set_setting=set_setting,
+    owner_id=MY_ID,
+)
+fragment_delivery.configure(on_insufficient_balance=owner_alerts.on_insufficient_balance)
 
 def _ensure_reviews_id_column():
     """PostgreSQL has no SQLite rowid; give reviews a stable integer id."""
@@ -3625,7 +3635,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
             if not _ok_adm:
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
-            _json_response(self, fragment_delivery.admin_status()); return
+            fd_payload = fragment_delivery.admin_status()
+            fd_payload["owner_notifications"] = owner_alerts.settings()
+            _json_response(self, fd_payload); return
 
         if path == "/api/admin/fragment-prices":
             pwd = _admin_token_from_request(self)
@@ -5891,6 +5903,18 @@ class PolicyHandler(BaseHTTPRequestHandler):
             payload = fragment_delivery.admin_status()
             payload["message"] = "Автовидачу Fragment увімкнено" if enabled else "Автовидачу Fragment вимкнено"
             _json_response(self, payload); return
+
+        if path == "/api/admin/fragment-delivery/owner-notifications":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            try:
+                fd_notifications = owner_alerts.save_settings(data)
+            except ValueError as exc:
+                _json_response(self, {"ok": False, "error": str(exc)}, 400); return
+            log_admin_action(MY_ID, "OWNER_NOTIFICATIONS", json.dumps(fd_notifications))
+            _json_response(self, {"ok": True, "owner_notifications": fd_notifications, "message": "Налаштування сповіщень збережено"}); return
 
         if path == "/api/admin/fragment-delivery/payment-method":
             pwd = _admin_token_from_request(self)
@@ -10238,6 +10262,9 @@ def main():
         app.job_queue.run_repeating(_send_db_to_owner, interval=3600, first=3600)
         app.job_queue.run_repeating(growth_features.job_queue_tick, interval=300, first=60)
         app.job_queue.run_repeating(shop_plus.job_queue_tick, interval=300, first=90)
+        app.job_queue.run_repeating(owner_alerts.job_queue_tick, interval=60, first=30)
+    else:
+        owner_alerts.start_fallback_worker()
     logging.info("Бот запущено!")
     app.run_polling(drop_pending_updates=True)
 

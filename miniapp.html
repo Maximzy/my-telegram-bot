@@ -1720,6 +1720,19 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           </div>
           <div style="font-size:12px;color:var(--muted);line-height:1.45">В режимі «Авто» бот сам обирає USDT (TON) або TON залежно від балансу гаманця: якщо USDT вистачає (і є трохи TON на комісію мережі) — платить USDT, інакше TON. Якщо баланс перевірити не вдалося, спочатку пробує USDT (TON) і переходить на TON лише тоді, коли Fragment ще до покупки відповів, що USDT не вистачає. При збої зв'язку повторної покупки не буде.</div>
         </div>
+        <div class="card" style="padding:12px 14px;margin-bottom:10px" id="ownerNotificationsCard">
+          <div style="font-weight:700;font-size:14px;margin-bottom:8px">🔔 Сповіщення власнику</div>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4;margin-bottom:8px">
+            <input type="checkbox" id="ownerWalletAlertToggle" checked> <span>Повідомляти, коли на гаманці мало GRAM</span>
+          </label>
+          <label for="ownerWalletAlertThreshold" style="font-size:12px;color:var(--muted)">Попереджати, якщо GRAM менше ніж</label>
+          <input type="number" id="ownerWalletAlertThreshold" min="0" max="100000" step="0.1" value="1.5" inputmode="decimal" style="margin-bottom:6px">
+          <div style="font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:8px">Якщо на гаманці менше 1 GRAM, попередження надходить у будь-якому разі.</div>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4;margin-bottom:10px">
+            <input type="checkbox" id="ownerDailyReportToggle" checked> <span>Щоденний звіт о 23:00 за Києвом</span>
+          </label>
+          <button type="button" class="btn-ghost btn" style="width:100%" id="ownerNotificationsSaveBtn" onclick="saveOwnerNotifications()">💾 Зберегти сповіщення</button>
+        </div>
         <div id="fragmentDeliveryList" style="margin-bottom:10px"></div>
         <div class="card" style="padding:12px 14px;margin-bottom:10px">
           <div style="font-weight:700;font-size:14px;margin-bottom:6px">🧪 Тестова відправка</div>
@@ -9503,6 +9516,7 @@ function renderFragmentDelivery(payload) {
     return;
   }
   _fragmentDeliveryEnabled = !!payload.enabled;
+  if (payload.owner_notifications) renderOwnerNotifications(payload.owner_notifications);
   const starsCap = payload.max_order_stars ? `${esc(String(payload.max_order_stars))} ⭐` : 'не задано';
   const tonCap = payload.max_order_ton ? `${esc(String(payload.max_order_ton))} TON` : 'не задано';
   const pm = ['auto', 'usdt_ton', 'ton'].includes(payload.payment_method) ? payload.payment_method : 'auto';
@@ -9565,6 +9579,51 @@ function renderFragmentDelivery(payload) {
     </div>`;
   }).join('');
 }
+let _ownerNotificationsDirty = false;
+function renderOwnerNotifications(s) {
+  if (!s || _ownerNotificationsDirty) return;
+  const alertToggle = document.getElementById('ownerWalletAlertToggle');
+  const thresholdInput = document.getElementById('ownerWalletAlertThreshold');
+  const reportToggle = document.getElementById('ownerDailyReportToggle');
+  if (alertToggle) alertToggle.checked = s.wallet_alert_enabled !== false;
+  if (thresholdInput) thresholdInput.value = String(s.wallet_alert_threshold ?? 1.5);
+  if (reportToggle) reportToggle.checked = s.daily_report_enabled !== false;
+}
+document.addEventListener('input', (e) => {
+  if (e.target && ['ownerWalletAlertToggle', 'ownerWalletAlertThreshold', 'ownerDailyReportToggle'].includes(e.target.id)) {
+    _ownerNotificationsDirty = true;
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target && ['ownerWalletAlertToggle', 'ownerWalletAlertThreshold', 'ownerDailyReportToggle'].includes(e.target.id)) {
+    _ownerNotificationsDirty = true;
+  }
+});
+async function saveOwnerNotifications() {
+  const raw = document.getElementById('ownerWalletAlertThreshold').value.trim().replace(',', '.');
+  const threshold = Number(raw);
+  if (!raw || !Number.isFinite(threshold) || threshold < 0 || threshold > 100000) {
+    toast('Вкажіть поріг від 0 до 100000 GRAM', 'error'); return;
+  }
+  const btn = document.getElementById('ownerNotificationsSaveBtn');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('/api/admin/fragment-delivery/owner-notifications', 'POST', {
+      wallet_alert_enabled: document.getElementById('ownerWalletAlertToggle').checked,
+      wallet_alert_threshold: threshold,
+      daily_report_enabled: document.getElementById('ownerDailyReportToggle').checked
+    });
+    if (r && r.ok) {
+      _ownerNotificationsDirty = false;
+      renderOwnerNotifications(r.owner_notifications);
+      toast(r.message || 'Збережено', 'success');
+    } else toast((r && r.error) || 'Не вдалося зберегти сповіщення', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadFragmentDelivery() {
   const r = await api('/api/admin/fragment-delivery');
   renderFragmentDelivery(r || {});

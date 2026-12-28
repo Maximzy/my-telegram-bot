@@ -979,6 +979,27 @@ def _item_label(item):
     return f"Premium {item.get('months')} міс."
 
 
+def _is_insufficient_delivery_error(exc):
+    if getattr(exc, "insufficient", False) or getattr(exc, "async_insufficient_usdt", False):
+        return True
+    low = str(exc or "").lower()
+    return (
+        any(code.lower() in low for code in _INSUFFICIENT_CODES)
+        or ("insufficient" in low and any(w in low for w in ("balance", "fund", "usdt", "ton", "gram")))
+        or ("usdt balance is" in low and "required" in low)
+        or "недостатньо" in low
+    )
+
+
+def _notify_insufficient_balance(exc):
+    fn = _ctx.get("on_insufficient_balance")
+    if fn and _is_insufficient_delivery_error(exc):
+        try:
+            fn()
+        except Exception as hook_exc:
+            logging.warning("fragment insufficient balance hook failed: %s", type(hook_exc).__name__)
+
+
 def _fallback(order_id, reason, status="manual", item=None, recipient="", ref=""):
     _update(order_id, status=status, error=redact(reason), **({"provider_ref": ref} if ref else {}))
     label = _item_label(item) if item else ""
@@ -1088,7 +1109,9 @@ def _deliver_order(order_id, retry=False, trigger="auto"):
         result = _buy(item, recipient, order_id)
     except ProviderError as exc:
         status = "uncertain" if exc.uncertain else "failed"
-        return _fallback(order_id, str(exc), status=status, item=item, recipient=recipient, ref=exc.ref)
+        result = _fallback(order_id, str(exc), status=status, item=item, recipient=recipient, ref=exc.ref)
+        _notify_insufficient_balance(exc)
+        return result
     except Exception as exc:
         return _fallback(order_id, f"Невідомий результат: {redact(exc)}", status="uncertain", item=item, recipient=recipient)
 
@@ -1294,6 +1317,7 @@ def admin_test_send(recipient_username, product_type, amount, payment_method=Non
         status = "uncertain" if exc.uncertain else "failed"
         err = redact(str(exc))
         _update(test_id, status=status, error=err, **({"provider_ref": exc.ref} if exc.ref else {}))
+        _notify_insufficient_balance(exc)
         friendly = _friendly_error(err) or f"Fragment повернув помилку: {err}"
         if status == "uncertain":
             friendly = "Результат невідомий (збій зв'язку або таймаут). Перевірте гаманець перед повторною спробою. " + friendly
