@@ -1,4 +1,4 @@
-import sqlite3, uuid, logging, threading, os, re, json, math, sys, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod, copy, base64
+import sqlite3, uuid, logging, threading, os, re, json, math, sys, urllib.request, urllib.parse, random, asyncio, time, collections, secrets, hmac as _hmac_mod, hashlib as _hashlib_mod, copy, base64, ipaddress
 from email.parser import BytesParser
 from email.policy import default as _email_policy
 from datetime import datetime, timedelta
@@ -754,6 +754,20 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "fazercards_order_id", "TEXT")
     _migration_add_column(connection, "orders", "fazercards_status", "TEXT")
     _migration_add_column(connection, "orders", "payment_verified", "INTEGER DEFAULT 0")
+    # One Monobank transaction may confirm at most one order. If historical
+    # duplicates exist the index is skipped (logged) and the code-level
+    # SELECT + atomic UPDATE check still blocks reuse.
+    _migration_execute(
+        connection,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_monobank_tx_id_unique ON orders (monobank_tx_id) "
+        "WHERE monobank_tx_id IS NOT NULL AND monobank_tx_id != ''",
+        optional=True,
+    )
+    _migration_execute(
+        connection,
+        "CREATE TABLE IF NOT EXISTS telegram_star_charges (charge_id TEXT PRIMARY KEY, user_id TEXT, payload TEXT, amount INTEGER, created_at TEXT)",
+        optional=True,
+    )
     _migration_add_column(connection, "orders", "auto_delivered", "INTEGER DEFAULT 0")
     _migration_add_column(connection, "orders", "bonus_id", "INTEGER")
     _migration_add_column(connection, "orders", "ref_discount_used", "INTEGER DEFAULT 0")
@@ -1293,6 +1307,19 @@ def _issue_admin_session(user_id: int = 0) -> str:
     return token
 
 
+def _admin_session_user_still_admin(cred: str, session) -> bool:
+    """Sessions tied to a Telegram user must still belong to a current admin."""
+    try:
+        s_uid = int(session[0] or 0)
+    except (TypeError, ValueError, IndexError):
+        s_uid = 0
+    if s_uid and not is_admin(s_uid):
+        _admin_sessions.pop(cred, None)
+        logging.warning(f"[SECURITY] Admin session revoked: user {s_uid} is no longer an admin")
+        return False
+    return True
+
+
 def _rl_admin_check(ip: str, password: str) -> tuple:
     cred = str(password or "")
     if not cred:
@@ -1302,16 +1329,103 @@ def _rl_admin_check(ip: str, password: str) -> tuple:
     if session:
         s_uid, s_exp = session
         if time.time() < s_exp:
-            return True, ""
+            if _admin_session_user_still_admin(cred, session):
+                return True, ""
+            return False, "Невірний пароль."
         del _admin_sessions[cred]
     logging.warning(f"[SECURITY] Failed admin login from {ip}")
     return False, "Невірний пароль."
 
+def _parse_ip(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.startswith("[") and "]" in text:
+        text = text[1:text.index("]")]
+    elif text.count(":") == 1 and "." in text:
+        text = text.split(":", 1)[0]
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
+def _ip_is_private(addr) -> bool:
+    return bool(addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast)
+
+
 def _get_client_ip(handler) -> str:
-    xff = handler.headers.get("X-Forwarded-For", "")
-    if xff:
-        return xff.split(",")[0].strip()
+    """Client IP behind Render's reverse proxy.
+
+    The leftmost X-Forwarded-For entry is client-controlled and spoofable, so
+    prefer Cloudflare's header when present, otherwise the rightmost public
+    address appended by the trusted proxy chain.
+    """
+    cf = _parse_ip(handler.headers.get("CF-Connecting-IP", ""))
+    if cf is not None:
+        return str(cf)
+    xff = handler.headers.get("X-Forwarded-For", "") or ""
+    parsed = [a for a in (_parse_ip(part) for part in xff.split(",")) if a is not None]
+    for addr in reversed(parsed):
+        if not _ip_is_private(addr):
+            return str(addr)
+    if parsed:
+        return str(parsed[-1])
     return handler.client_address[0] if handler.client_address else "unknown"
+
+
+# ── Mini App admin password brute-force protection ──
+_rl_admin_global_fails: list = []
+_rl_admin_global_lockout = {"until": 0.0}
+ADMIN_WEB_MAX_FAILS_PER_IP = 5
+ADMIN_WEB_MAX_FAILS_GLOBAL = 10
+ADMIN_WEB_FAIL_WINDOW_SEC = 15 * 60
+ADMIN_WEB_LOCKOUT_SEC = 15 * 60
+
+
+def _admin_web_lock_remaining(ip: str) -> int:
+    now = time.time()
+    with _rl_lock:
+        until = max(float(_rl_admin_lockout.get(ip, 0) or 0), float(_rl_admin_global_lockout.get("until", 0) or 0))
+    return int(until - now) + 1 if until > now else 0
+
+
+def _admin_web_record_failure(ip: str) -> bool:
+    """Record a failed password attempt. Returns True if a lockout was triggered now."""
+    now = time.time()
+    triggered = False
+    with _rl_lock:
+        fails = _rl_admin_fails[ip]
+        fails[:] = [t for t in fails if now - t < ADMIN_WEB_FAIL_WINDOW_SEC]
+        fails.append(now)
+        _rl_admin_global_fails[:] = [t for t in _rl_admin_global_fails if now - t < ADMIN_WEB_FAIL_WINDOW_SEC]
+        _rl_admin_global_fails.append(now)
+        if len(fails) >= ADMIN_WEB_MAX_FAILS_PER_IP and float(_rl_admin_lockout.get(ip, 0) or 0) <= now:
+            _rl_admin_lockout[ip] = now + ADMIN_WEB_LOCKOUT_SEC
+            _rl_admin_fails[ip] = []
+            triggered = True
+        if len(_rl_admin_global_fails) >= ADMIN_WEB_MAX_FAILS_GLOBAL and float(_rl_admin_global_lockout.get("until", 0) or 0) <= now:
+            _rl_admin_global_lockout["until"] = now + ADMIN_WEB_LOCKOUT_SEC
+            _rl_admin_global_fails[:] = []
+            triggered = True
+    if triggered:
+        logging.warning(f"[SECURITY] Mini App admin password lockout triggered (ip={ip})")
+        try:
+            _send_tg_message(
+                MY_ID,
+                "🚨 Безпека: забагато невдалих спроб входу в адмінку Mini App за паролем.\n"
+                f"🌐 IP: {ip}\n🔒 Вхід за паролем заблоковано на 15 хвилин.",
+            )
+        except Exception as exc:
+            logging.warning(f"admin lockout alert failed: {exc}")
+    return triggered
+
+
+def _admin_web_reset_failures(ip: str):
+    with _rl_lock:
+        _rl_admin_fails[ip] = []
+        _rl_admin_lockout.pop(ip, None)
+        _rl_admin_global_fails[:] = []
 
 _ip_blacklist: dict = {}
 _ip_violation_count: dict = collections.defaultdict(int)
@@ -2782,7 +2896,7 @@ def check_achievements(user_id):
 
 def spin_wheel_random(prizes):
     total = sum(p["weight"] for p in prizes)
-    r = random.randint(1, total)
+    r = secrets.SystemRandom().randint(1, total)
     cumulative = 0
     for prize in prizes:
         cumulative += prize["weight"]
@@ -3236,6 +3350,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/public-profile":
+            # Note: ?user_id= here is the TARGET profile, not the caller, so do not
+            # compare it with the signed initData user.
+            _pp_auth = validate_telegram_init_data(_init_data_from_request(self), TOKEN)
+            _pp_authenticated = bool(_pp_auth.get("ok"))
             try:
                 target_id = int(params.get("user_id", 0))
             except Exception:
@@ -3259,6 +3377,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     a = ACHIEVEMENTS[aid]
                     achs.append({"id": aid, "emoji": a["emoji"], "name": a["name"]})
             username = _admin_username_for_user(target_id)
+            if not _pp_authenticated:
+                # Unauthenticated callers see the public badge/achievements only,
+                # never exact spend or order counts.
+                _json_response(self, {
+                    "ok": True, "user_id": target_id,
+                    "username": username,
+                    "badge": badge,
+                    "achievements": achs,
+                    "ach_count": len(achs),
+                }); return
             _json_response(self, {
                 "ok": True, "user_id": target_id,
                 "username": username,
@@ -4330,6 +4458,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     _json_response(self, {"ok": False, "error": pack_err}, 400); return
                 _json_response(self, {"ok": False, "error": pack_err}); return
             checkout_pack = packs[0]
+            if mix_packs is not None:
+                pack = _canonical_mix_pack_name(packs)
             resolved = resolve_checkout_discount_choice(user_id, checkout_pack, data)
             if not resolved.get("ok"):
                 _json_response(self, {"ok": False, "error": resolved.get("error") or "Невірний вибір знижки"}, 400); return
@@ -4823,7 +4953,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _reject_user_auth(self, _auth_err); return
             if user_id and not _rl_allow(f"review:{user_id}", 3, 3600):
                 _json_response(self, {"ok": False, "error": "Забагато відгуків. Зачекайте годину."}, 429); return
-            username = str(data.get("username", "")).strip()[:64]
+            _rv = validate_telegram_init_data(_init_data_from_request(self, data), TOKEN)
+            _rv_user = _rv.get("user") if _rv.get("ok") else None
+            _rv_user = _rv_user if isinstance(_rv_user, dict) else {}
+            username = str(_rv_user.get("username") or "").strip().lstrip("@")[:64]
+            if not username:
+                username = str(_rv_user.get("first_name") or "").strip()[:64]
             text = str(data.get("text", "")).strip()
             if not text or len(text) < 3:
                 _json_response(self, {"ok": False, "error": "Відгук занадто короткий"}); return
@@ -4859,7 +4994,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             bonus = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (user_id, bonus_type))
             if not bonus:
                 _json_response(self, {"ok": False, "error": f"Бонус {BONUS_TYPES.get(bonus_type,'')} недоступний"}); return
-            db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (bonus[0],))
+            _claim_cur = db_exec("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0", (bonus[0],))
+            if _exec_rowcount(_claim_cur) != 1:
+                _json_response(self, {"ok": False, "error": f"Бонус {BONUS_TYPES.get(bonus_type,'')} недоступний"}); return
             oid = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment) VALUES (?,?,?,?,?,?,?,?,?)",
                     (oid, username, f"⭐ {stars_count} Stars (бонус)", "pending", user_id, tg_tag, created_at_now(), 0, "bonus"))
@@ -4889,7 +5026,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             bonus = db_query_one("SELECT id FROM user_bonuses WHERE user_id=? AND bonus_type=? AND used=0 LIMIT 1", (user_id, bonus_type))
             if not bonus:
                 _json_response(self, {"ok": False, "error": f"Бонус {BONUS_TYPES.get(bonus_type,'')} недоступний"}); return
-            db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (bonus[0],))
+            _claim_cur = db_exec("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0", (bonus[0],))
+            if _exec_rowcount(_claim_cur) != 1:
+                _json_response(self, {"ok": False, "error": f"Бонус {BONUS_TYPES.get(bonus_type,'')} недоступний"}); return
             oid = str(uuid.uuid4()).replace("-", "")[:12].upper()
             db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment, player_nick) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (oid, username, f"🎁 {uc_count} UC Free (бонус)", "pending", user_id, player_id, created_at_now(), 0, "bonus", player_nick or None))
@@ -5020,9 +5159,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
             pwd = str(data.get("password", ""))
             if not admin_password_configured(ADMIN_PASSWORD):
                 _json_response(self, {"ok": False, "error": "ADMIN_PASSWORD is not configured"}, 403); return
+            lock_left = _admin_web_lock_remaining(ip)
+            if lock_left:
+                logging.warning(f"[SECURITY] Admin password login blocked by lockout from {ip}")
+                _json_response(self, {"ok": False, "error": "Забагато невдалих спроб. Спробуйте пізніше."}, 429); return
             if not admin_password_matches(pwd, ADMIN_PASSWORD):
                 logging.warning(f"[SECURITY] Failed admin login from {ip}")
+                _admin_web_record_failure(ip)
+                if _admin_web_lock_remaining(ip):
+                    _json_response(self, {"ok": False, "error": "Забагато невдалих спроб. Спробуйте пізніше."}, 429); return
                 _json_response(self, {"ok": False, "error": "Невірний пароль."}, 403); return
+            _admin_web_reset_failures(ip)
             token = _issue_admin_session(0)
             _json_response(self, {"ok": True, "token": token}); return
 
@@ -5033,9 +5180,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             session = _admin_sessions.get(token)
             if session:
                 s_uid, s_exp = session
-                if time.time() < s_exp:
+                if time.time() < s_exp and _admin_session_user_still_admin(token, session):
                     _json_response(self, {"ok": True, "user_id": s_uid}); return
-                else:
+                elif time.time() >= s_exp:
                     del _admin_sessions[token]
             _json_response(self, {"ok": False}); return
 
@@ -6033,12 +6180,18 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "data_url": f"data:{mime};base64,{image_b64}"}); return
 
         if path == "/api/verify-payment":
+            caller_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
             order_id = str(data.get("order_id", "")).strip()
             if not order_id:
                 _json_response(self, {"ok": False, "error": "Відсутній order_id"}); return
             res = db_query_one("SELECT pack, player_id, amount, status, chat_id, payment_card_id, payment_bank FROM orders WHERE id=?", (order_id,))
             if not res:
                 _json_response(self, {"ok": False, "error": "Замовлення не знайдено"}); return
+            if not _order_belongs_to(res[4], caller_id):
+                logging.warning(f"[SECURITY] verify-payment ownership mismatch: caller={caller_id} order={order_id}")
+                _json_response(self, {"ok": False, "error": "Це замовлення належить іншому користувачу"}, 403); return
             pack, player_id, amount_str, status, chat_id = res[:5]
             payment_card_id = str((res[5] if len(res) > 5 else "") or "").strip()
             payment_bank = str((res[6] if len(res) > 6 else "") or "").strip()
@@ -6088,7 +6241,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 amount_uah = amount / 100.0
                 logging.info(f"Monobank webhook: tx={tx_id} amount={amount_uah:.2f} UAH")
                 pending = db_query(
-                    "SELECT id, pack, player_id, chat_id FROM orders WHERE status='pending' AND amount::text LIKE ?",
+                    "SELECT id, pack, player_id, chat_id FROM orders WHERE status='pending' AND CAST(amount AS TEXT) LIKE ?",
                     (f"%{amount_uah:.0f}%",)
                 )
                 if not pending:
@@ -6124,21 +6277,25 @@ class PolicyHandler(BaseHTTPRequestHandler):
             fc_sig = self.headers.get("X-Webhook-Signature", "")
             fc_event = self.headers.get("X-Webhook-Event", "unknown")
             logging.info(f"FazerCards webhook: event={fc_event} from {ip}")
-            secret = payment_service.FAZERCARDS_WEBHOOK_SECRET
-            if secret:
-                if not _verify_fc_webhook(body, fc_sig, secret):
-                    logging.error("FazerCards webhook: INVALID SIGNATURE")
-                    _json_response(self, {"ok": False, "error": "Invalid signature"}, 401); return
+            secret = str(payment_service.FAZERCARDS_WEBHOOK_SECRET or "").strip()
+            if not secret:
+                logging.error("FazerCards webhook rejected: FAZERCARDS_WEBHOOK_SECRET is not set (fail closed)")
+                _json_response(self, {"ok": False, "error": "Webhook signature verification is not configured"}, 403); return
+            if not _verify_fc_webhook(body, fc_sig, secret):
+                logging.error("FazerCards webhook: INVALID SIGNATURE")
+                _json_response(self, {"ok": False, "error": "Invalid signature"}, 401); return
             try:
-                event_data = data.get("data", {})
-                fc_order_id = event_data.get("order_id", "")
-                order_status = event_data.get("status", "")
+                event_data = data.get("data", {}) if isinstance(data.get("data", {}), dict) else {}
+                fc_order_id = str(event_data.get("order_id") or event_data.get("id") or "").strip()
+                order_status = str(event_data.get("status", "") or "").strip()
                 if not fc_order_id:
                     _json_response(self, {"status": "ok"}); return
                 logging.info(f"FazerCards webhook: order={fc_order_id} status={order_status}")
+                # FazerCards sends its own order id, which we store in orders.fazercards_order_id.
+                # Exact match only (the old LIKE '%id%' could hit a different order).
                 row = db_query_one(
-                    "SELECT id, chat_id, pack, player_id, amount FROM orders WHERE fazercards_order_id=? OR fazercards_order_id LIKE ?",
-                    (fc_order_id, f"%{fc_order_id}%")
+                    "SELECT id, chat_id, pack, player_id, amount FROM orders WHERE fazercards_order_id=?",
+                    (fc_order_id,)
                 )
                 if not row:
                     logging.warning(f"FazerCards webhook: order {fc_order_id} not found in DB")
@@ -6316,17 +6473,72 @@ def start_fazercards_poller():
     logging.info("FazerCards poller запущено (кожні 60 сек)")
 
 
+_monobank_claim_lock = threading.Lock()
+
+
+def _monobank_used_tx_ids(order_id):
+    """Tx ids already bound to OTHER orders (this order may re-use its own claim)."""
+    rows = db_query(
+        "SELECT monobank_tx_id FROM orders WHERE monobank_tx_id IS NOT NULL AND monobank_tx_id != '' AND id != ?",
+        (str(order_id),),
+    )
+    return {str(r[0]).strip() for r in rows or [] if str(r[0] or "").strip()}
+
+
+def _claim_monobank_tx(order_id, tx_id) -> bool:
+    """Atomically bind a Monobank tx to one order. False if another order owns it."""
+    order_id = str(order_id or "").strip()
+    tx_id = str(tx_id or "").strip()
+    if not order_id or not tx_id:
+        return False
+    with _monobank_claim_lock:
+        try:
+            cur = db_exec(
+                "UPDATE orders SET monobank_tx_id=? WHERE id=? "
+                "AND (monobank_tx_id IS NULL OR monobank_tx_id='' OR monobank_tx_id=?) "
+                "AND NOT EXISTS (SELECT 1 FROM orders WHERE monobank_tx_id=? AND id<>?)",
+                (tx_id, order_id, tx_id, tx_id, order_id),
+            )
+        except Exception as exc:
+            # Unique index violation (concurrent claim) or DB error: refuse.
+            logging.warning(f"Monobank tx claim rejected for order {order_id}: {exc}")
+            return False
+        if _exec_rowcount(cur) != 1:
+            return False
+        owner = db_query("SELECT id FROM orders WHERE monobank_tx_id=?", (tx_id,))
+        return len(owner or []) == 1 and str(owner[0][0]) == order_id
+
+
+payment_service.set_monobank_dedup_hooks(_monobank_used_tx_ids, _claim_monobank_tx)
+
+
+def _order_belongs_to(chat_id, caller_id) -> bool:
+    try:
+        caller = int(caller_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if not caller:
+        return False
+    if is_admin(caller):
+        return True
+    try:
+        return int(chat_id or 0) == caller
+    except (TypeError, ValueError):
+        return False
+
+
 def is_admin(uid):
     if uid == MY_ID: return True
     return bool(db_query_one("SELECT id FROM admins WHERE id=?", (uid,)))
 
 def is_trusted_admin(user_id, password):
-    session = _admin_sessions.get(str(password or ""))
+    cred = str(password or "")
+    session = _admin_sessions.get(cred)
     if session:
         s_uid, s_exp = session
         if time.time() < s_exp:
-            return True
-        del _admin_sessions[str(password)]
+            return _admin_session_user_still_admin(cred, session)
+        del _admin_sessions[cred]
     return False
 
 def is_trusted_admin_post(ip: str, password: str) -> tuple:
@@ -6940,6 +7152,23 @@ def get_user_discount(uid, pack_name):
         best_pct, best_src, best_id = max(candidates, key=lambda item: item[0])
         return best_pct, best_src, best_id
     return 0, None, None
+
+
+def _canonical_mix_pack_name(packs) -> str:
+    """Server-built mix name in the same format the Mini App shows.
+
+    Example: '🎮 Мікс UC: 60 UC + 325 UC (385 UC)'. Never trusts the client string.
+    """
+    labels, total_uc = [], 0
+    for item in packs or []:
+        name = str(item or "")
+        m = re.search(r"(\d+)\s*UC", name)
+        if m:
+            labels.append(f"{m.group(1)} UC")
+            total_uc += int(m.group(1))
+        else:
+            labels.append(name.split(" - ")[0])
+    return f"🎮 Мікс UC: {' + '.join(labels)} ({total_uc} UC)"
 
 
 def _checkout_packs_from_request(pack, mix_packs):
@@ -8770,7 +8999,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bonus_id = state["bonus_id"]
         uc = state.get("uc", 60)
         bt = state.get("bt", "free_uc_60")
-        db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (bonus_id,))
+        _claim_cur = db_exec("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0", (bonus_id,))
+        if _exec_rowcount(_claim_cur) != 1:
+            user_states[uid] = None
+            await update.message.reply_text(i18n.tu(uid, "bonus_unavailable"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)); return
         oid = str(uuid.uuid4()).replace("-", "")[:12].upper()
         db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment, player_nick) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (oid, update.effective_user.username, f"🎁 {uc} UC Free (бонус)", "pending", uid, game_id, created_at_now(), 0, "bonus", nick or None))
@@ -8815,22 +9047,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment, player_nick) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (oid, update.effective_user.username, pack, "pending", uid, pid, created_at_now(), final_price, "card", nick or None))
 
-        if disc_pct and disc_src == "promo":
-            db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
-        elif disc_pct and disc_src == "ref":
-            db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
-        elif disc_pct and disc_src == "review":
-            if consume_review_discount(uid):
+        if disc_pct and disc_src in ("promo", "ref", "review"):
+            _disc_ok, _disc_bonus_id, _disc_ref = _consume_checkout_discount(disc_pct, disc_src, disc_id)
+            if not _disc_ok:
+                # Lost a race with a concurrent checkout that already used this discount:
+                # re-price this order without it instead of granting the discount twice.
+                logging.warning(f"[SECURITY] Bot checkout discount already consumed: uid={uid} order={oid}")
+                final_price = int(shop_plus.quote_pubg_order(uid, [pack], 0).get("final_price") or price)
+                db_exec("UPDATE orders SET amount=? WHERE id=?", (final_price, oid))
+                disc_pct = 0
+            elif disc_src == "review":
                 try:
                     db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (oid,))
                 except Exception as review_mark_exc:
                     logging.warning(f"review discount mark failed for {oid}: {review_mark_exc}")
-            else:
-                # Someone used it concurrently: charge the price without the review discount.
-                quote = shop_plus.quote_pubg_order(uid, [pack], 0)
-                final_price = int(quote.get("final_price") or price)
-                disc_pct = 0
-                db_exec("UPDATE orders SET amount=? WHERE id=?", (final_price, oid))
 
         update_user_profile(uid, username=(update.effective_user.username or None))
 
@@ -9309,6 +9539,9 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not res:
             await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
         pack, player_id, amount_str, status, chat_id = res
+        if not _order_belongs_to(chat_id, pay_uid):
+            logging.warning(f"[SECURITY] paid_ callback ownership mismatch: caller={pay_uid} order={order_id}")
+            await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
         if status != "pending":
             await q.answer(i18n.tu(q.from_user.id, "order_already")); return
     
@@ -9500,6 +9733,29 @@ async def successful_payment_handler(update: Update, context: ContextTypes.DEFAU
         if not pkg:
             logging.warning(f"Unknown stars package in payload: {payload}")
             return
+        try:
+            paid_amount = int(payment.total_amount)
+        except (TypeError, ValueError):
+            paid_amount = -1
+        currency = str(getattr(payment, "currency", "") or "").upper()
+        if paid_amount != int(pkg["stars"]) or (currency and currency != "XTR"):
+            logging.warning(
+                f"[SECURITY] Stars payment amount mismatch: payload={payload} paid={paid_amount} {currency} expected={pkg['stars']} XTR"
+            )
+            try:
+                _send_tg_message(MY_ID, f"⚠️ Оплата зірками не збігається з пакетом\n👤 ID: {uid}\n💫 Сплачено: {paid_amount} {currency}\n📦 Пакет: {pkg['label']}")
+            except Exception:
+                pass
+            return
+        charge_id = str(getattr(payment, "telegram_payment_charge_id", "") or "").strip()
+        if charge_id:
+            cur = db_exec(
+                "INSERT OR IGNORE INTO telegram_star_charges (charge_id, user_id, payload, amount, created_at) VALUES (?,?,?,?,?)",
+                (charge_id, str(uid), str(payload or ""), paid_amount, created_at_now()),
+            )
+            if _exec_rowcount(cur) == 0:
+                logging.warning(f"[SECURITY] Duplicate Stars payment ignored: charge already processed (uid={uid})")
+                return
         points = pkg["points"]
         db_exec("INSERT OR IGNORE INTO user_points (user_id, points) VALUES (?,0)", (uid,))
         db_exec("UPDATE user_points SET points=points+? WHERE user_id=?", (points, uid))

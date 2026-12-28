@@ -150,27 +150,18 @@ class MonobankClient:
             return None
 
         expected_kop = round(expected_amount_uah * 100)
-
-        for tx in statements:
-            tx_amount = tx.get("amount", 0)
+        matches = self.find_matching_payments(
+            statements, expected_kop, transaction_id=transaction_id,
+            tolerance_kopiykas=tolerance_kopiykas,
+        )
+        if matches:
+            tx = matches[0]
             tx_id = tx.get("id", "")
-
-            # Only incoming (positive)
-            if tx_amount <= 0:
-                continue
-
-            # Match by transaction ID if provided
-            if transaction_id and tx_id != transaction_id:
-                continue
-
-            # Match by amount (±tolerance kopiykas)
-            diff = abs(tx_amount - expected_kop)
-            if diff <= tolerance_kopiykas:
-                logging.info(
-                    f"Monobank payment matched: tx={tx_id} "
-                    f"amount={tx_amount/100:.2f} UAH (expected {expected_amount_uah:.2f})"
-                )
-                return tx
+            logging.info(
+                f"Monobank payment matched: tx={tx_id} "
+                f"amount={tx.get('amount', 0)/100:.2f} UAH (expected {expected_amount_uah:.2f})"
+            )
+            return tx
 
         # Log all incoming transactions seen for debugging
         incoming = [f"{tx.get('amount', 0)/100:.2f}" for tx in statements if tx.get('amount', 0) > 0]
@@ -181,6 +172,50 @@ class MonobankClient:
             f"Incoming txs seen: {incoming}"
         )
         return None
+
+
+    def find_matching_payments(self, statements, expected_kop: int,
+                               transaction_id: str = None,
+                               tolerance_kopiykas: int = 100,
+                               exclude_tx_ids=None) -> list[dict]:
+        """Return candidate incoming transactions, exact-amount matches first.
+
+        Transactions whose id is in exclude_tx_ids (already used to confirm
+        another order) are skipped, so one bank transfer can confirm at most
+        one order. The ±tolerance fallback is kept only when no exact match
+        exists, preserving the previous behaviour for real payments.
+        """
+        excluded = {str(x) for x in (exclude_tx_ids or ()) if str(x or "").strip()}
+        exact, near = [], []
+        for tx in statements or []:
+            if not isinstance(tx, dict):
+                continue
+            tx_amount = tx.get("amount", 0)
+            tx_id = str(tx.get("id", "") or "")
+            if tx_amount <= 0:
+                continue
+            if transaction_id and tx_id != transaction_id:
+                continue
+            if not tx_id or tx_id in excluded:
+                continue
+            diff = abs(tx_amount - expected_kop)
+            if diff == 0:
+                exact.append(tx)
+            elif diff <= tolerance_kopiykas:
+                near.append(tx)
+        return exact if exact else near
+
+    def list_recent_statement(self, tolerance_seconds: int = 900):
+        """Fetch the recent statement, or None if unavailable."""
+        if not MONOBANK_TOKEN or not MONOBANK_ACCOUNT_ID:
+            logging.warning("Monobank not configured (token/account missing)")
+            return None
+        now_ts = int(time.time())
+        try:
+            return self.get_statement(from_ts=now_ts - tolerance_seconds, to_ts=now_ts)
+        except Exception as e:
+            logging.error(f"Monobank statement failed: {e}")
+            return None
 
     def register_webhook(self, webhook_url: str) -> dict:
         """POST /personal/webhook — register webhook for real-time tx notifications."""
@@ -319,6 +354,31 @@ def is_auto_deliverable(pack_name: str) -> bool:
     return get_offer_id_for_pack(pack_name) is not None
 
 
+
+# Deduplication hooks installed by main.py (need DB access).
+# used_tx_ids() -> iterable of monobank tx ids already bound to an order
+# claim_tx(order_id, tx_id) -> True if this order now exclusively owns tx_id
+_monobank_used_tx_ids = None
+_monobank_claim_tx = None
+
+
+def set_monobank_dedup_hooks(used_tx_ids=None, claim_tx=None):
+    global _monobank_used_tx_ids, _monobank_claim_tx
+    _monobank_used_tx_ids = used_tx_ids
+    _monobank_claim_tx = claim_tx
+
+
+def _used_monobank_tx_ids(order_id: str) -> set:
+    if _monobank_used_tx_ids is None:
+        return set()
+    try:
+        return {str(x) for x in (_monobank_used_tx_ids(order_id) or ()) if str(x or "").strip()}
+    except Exception as e:
+        logging.error(f"Monobank used-tx lookup failed: {e}")
+        # Fail closed: if we cannot check reuse, do not auto-confirm.
+        raise
+
+
 # ─── Main payment flow ───────────────────────────────────────────────────────
 
 def verify_and_deliver(order_id: str, pack: str, player_id: str,
@@ -353,10 +413,44 @@ def verify_and_deliver(order_id: str, pack: str, player_id: str,
     }
 
     # ─── Step 1: Verify Monobank payment ────────────────────────────────
-    tx = monobank.verify_payment(
-        expected_amount_uah=amount_uah,
-        tolerance_seconds=900,  # 15 min lookback
-    )
+    tx = None
+    if _monobank_claim_tx is None and _monobank_used_tx_ids is None:
+        tx = monobank.verify_payment(
+            expected_amount_uah=amount_uah,
+            tolerance_seconds=900,  # 15 min lookback
+        )
+    else:
+        statements = monobank.list_recent_statement(900)
+        if statements is not None:
+            try:
+                used = _used_monobank_tx_ids(order_id)
+                lookup_ok = True
+            except Exception:
+                used, lookup_ok = set(), False
+            if lookup_ok:
+                candidates = monobank.find_matching_payments(
+                    statements, round(float(amount_uah or 0) * 100),
+                    tolerance_kopiykas=100, exclude_tx_ids=used,
+                )
+                for cand in candidates:
+                    cand_id = str(cand.get("id", "") or "")
+                    if _monobank_claim_tx is not None:
+                        try:
+                            claimed = bool(_monobank_claim_tx(order_id, cand_id))
+                        except Exception as e:
+                            logging.error(f"Monobank tx claim failed for {order_id}: {e}")
+                            claimed = False
+                        if not claimed:
+                            logging.warning(
+                                f"Monobank tx {cand_id} already used by another order; skipping for {order_id}"
+                            )
+                            continue
+                    tx = cand
+                    logging.info(
+                        f"Monobank payment matched: tx={cand_id} "
+                        f"amount={cand.get('amount', 0)/100:.2f} UAH (expected {float(amount_uah or 0):.2f})"
+                    )
+                    break
 
     if tx is None:
         result["message"] = (
@@ -434,7 +528,8 @@ def verify_and_deliver(order_id: str, pack: str, player_id: str,
 def verify_fazercards_webhook(body: bytes, signature: str, secret: str) -> bool:
     """Verify HMAC-SHA256 signature from FazerCards webhook."""
     if not secret:
-        return True  # Dev mode — accept without verification
+        # Fail closed: without a configured secret, unsigned webhooks are rejected.
+        return False
 
     expected = "sha256=" + hmac.new(
         key=secret.encode(),

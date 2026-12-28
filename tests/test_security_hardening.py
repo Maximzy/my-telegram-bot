@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""Security hardening regression tests (defensive)."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+import uuid
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+BOT_TOKEN = "123456:TESTTOKENFORSECURITYTESTS"
+ADMIN_PASSWORD = "unit-test-admin-password"
+OWNER_ID = 1440236609
+DATA_DIR = "/tmp/nezuko-t19-security-tests"
+UC_A = "60 UC - 40 грн"
+UC_B = "325 UC - 195 грн"
+HTML = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+
+
+MAIN = None
+
+
+def _init_data(user_id, username="buyer", first_name="Buyer"):
+    from auth_security import build_telegram_init_data
+    token = getattr(MAIN, "TOKEN", None) or BOT_TOKEN
+    user = json.dumps({"id": user_id, "first_name": first_name, "username": username}, separators=(",", ":"))
+    return build_telegram_init_data({"auth_date": str(int(time.time())), "query_id": "AAEt19", "user": user}, token)
+
+
+def _http(url, method="GET", body=None, headers=None, raw_body=None):
+    data = raw_body if raw_body is not None else (None if body is None else json.dumps(body).encode())
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode()
+            try:
+                return resp.status, json.loads(raw) if raw else {}
+            except Exception:
+                return resp.status, {"raw": raw}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode()
+        try:
+            return exc.code, json.loads(raw) if raw else {}
+        except Exception:
+            return exc.code, {"raw": raw}
+
+
+class _Q:
+    def __init__(self, data, uid):
+        self.data = data
+        self.from_user = type("U", (), {"id": uid, "username": "u%d" % uid})()
+        self.answers = []
+        self.edits = []
+        self.message = type("M", (), {"chat_id": uid})()
+
+    async def answer(self, text=None, **kw):
+        self.answers.append(text)
+
+    async def edit_message_text(self, text, **kw):
+        self.edits.append(text)
+
+
+class _Bot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, text, **kw):
+        self.sent.append((chat_id, text))
+
+
+class _Ctx:
+    def __init__(self):
+        self.bot = _Bot()
+
+
+class SecurityHardeningTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["TELEGRAM_BOT_TOKEN"] = BOT_TOKEN
+        os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
+        os.environ["DISABLE_BOT"] = "1"
+        os.environ["OWNER_ID"] = str(OWNER_ID)
+        os.environ["DATA_DIR"] = DATA_DIR
+        shutil.rmtree(DATA_DIR, ignore_errors=True)
+        os.makedirs(DATA_DIR, exist_ok=True)
+        os.chdir(ROOT)
+        import main
+        import payment_service
+        import fragment_delivery
+        cls.main = main
+        global MAIN
+        MAIN = main
+        cls.ps = payment_service
+        cls.fd = fragment_delivery
+        cls.sent = []
+        main._send_tg_message = lambda chat_id, text, parse_mode=None, reply_markup=None: cls.sent.append((chat_id, text)) or True
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), main.PolicyHandler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        host, port = cls.server.server_address
+        cls.base = "http://%s:%s" % (host, port)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        m = self.main
+        self._saved_admin_pw = m.ADMIN_PASSWORD
+        if not m.ADMIN_PASSWORD:
+            m.ADMIN_PASSWORD = ADMIN_PASSWORD
+        m.reset_rate_limits()
+        with m._rl_lock:
+            m._rl_admin_fails.clear()
+            m._rl_admin_lockout.clear()
+            m._rl_admin_global_fails[:] = []
+            m._rl_admin_global_lockout["until"] = 0
+        type(self).sent = []
+        m.db_exec("DELETE FROM orders WHERE id LIKE 'T19%'")
+
+    def tearDown(self):
+        self.main.ADMIN_PASSWORD = self._saved_admin_pw
+
+    def _order(self, oid, chat_id, amount="40", pack=UC_A, status="pending", mono=None, fc=None):
+        self.main.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_card_id, payment_bank, monobank_tx_id, fazercards_order_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (oid, "buyer", pack, status, chat_id, "51234567", self.main.created_at_now(), amount, "monobank", "Monobank", mono, fc),
+        )
+
+    # ── 1. Monobank ────────────────────────────────────────────────────
+    def _fake_statement(self, txs):
+        ps = self.ps
+        self._orig = (ps.MONOBANK_TOKEN, ps.MONOBANK_ACCOUNT_ID, ps.monobank.get_statement, ps.fazercards.create_topup_order)
+        ps.MONOBANK_TOKEN = "test-token"
+        ps.MONOBANK_ACCOUNT_ID = "acc"
+        ps.monobank.get_statement = lambda from_ts=None, to_ts=None: list(txs)
+        self.fc_calls = []
+
+        def fake_fc(**kw):
+            self.fc_calls.append(kw)
+            return {"id": "fc_%d" % len(self.fc_calls), "status": "processing"}
+        ps.fazercards.create_topup_order = fake_fc
+
+    def _restore_statement(self):
+        ps = self.ps
+        ps.MONOBANK_TOKEN, ps.MONOBANK_ACCOUNT_ID, ps.monobank.get_statement, ps.fazercards.create_topup_order = self._orig
+
+    def test_monobank_tx_reuse_blocked(self):
+        self._order("T19MONOA", 555001)
+        self._order("T19MONOB", 555002)
+        self._fake_statement([{"id": "tx-one", "amount": 4000}])
+        try:
+            r1 = self.ps.verify_and_deliver("T19MONOA", UC_A, "51234567", 40.0, 555001)
+            r2 = self.ps.verify_and_deliver("T19MONOB", UC_A, "51234567", 40.0, 555002)
+        finally:
+            self._restore_statement()
+        self.assertTrue(r1["verified"], r1)
+        self.assertEqual(r1["monobank_tx_id"], "tx-one")
+        self.assertFalse(r2["verified"], r2)
+        self.assertEqual(len(self.fc_calls), 1)
+        self.assertEqual(self.main.db_query_one("SELECT monobank_tx_id FROM orders WHERE id='T19MONOA'")[0], "tx-one")
+        self.assertFalse(self.main.db_query_one("SELECT monobank_tx_id FROM orders WHERE id='T19MONOB'")[0])
+
+    def test_monobank_same_order_retry_keeps_own_tx(self):
+        self._order("T19MONOC", 555003)
+        self._fake_statement([{"id": "tx-own", "amount": 4000}])
+        try:
+            r1 = self.ps.verify_and_deliver("T19MONOC", UC_A, "51234567", 40.0, 555003)
+            r2 = self.ps.verify_and_deliver("T19MONOC", UC_A, "51234567", 40.0, 555003)
+        finally:
+            self._restore_statement()
+        self.assertTrue(r1["verified"])
+        self.assertTrue(r2["verified"], r2)
+
+    def test_monobank_exact_match_preferred_over_tolerance(self):
+        self._order("T19MONOD", 555004)
+        self._fake_statement([{"id": "tx-near", "amount": 4050}, {"id": "tx-exact", "amount": 4000}])
+        try:
+            r = self.ps.verify_and_deliver("T19MONOD", UC_A, "51234567", 40.0, 555004)
+        finally:
+            self._restore_statement()
+        self.assertTrue(r["verified"])
+        self.assertEqual(r["monobank_tx_id"], "tx-exact")
+
+    def test_monobank_tolerance_fallback_still_works(self):
+        self._order("T19MONOE", 555005)
+        self._fake_statement([{"id": "tx-near2", "amount": 3950}])
+        try:
+            r = self.ps.verify_and_deliver("T19MONOE", UC_A, "51234567", 40.0, 555005)
+        finally:
+            self._restore_statement()
+        self.assertTrue(r["verified"], r)
+        self.assertEqual(r["monobank_tx_id"], "tx-near2")
+
+    def test_monobank_concurrent_claim_single_winner(self):
+        self._order("T19MONOF", 555006)
+        self._order("T19MONOG", 555007)
+        results = []
+        def run(oid):
+            results.append(self.main._claim_monobank_tx(oid, "tx-race"))
+        ts = [threading.Thread(target=run, args=(o,)) for o in ("T19MONOF", "T19MONOG")]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(sorted(results), [False, True])
+
+    def test_monobank_unique_index_exists(self):
+        rows = self.main.db_query("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_orders_monobank_tx_id_unique'")
+        self.assertTrue(rows)
+
+    def test_verify_payment_requires_initdata_and_ownership(self):
+        self._order("T19VP1", 555010)
+        st, p = _http(self.base + "/api/verify-payment", "POST", {"order_id": "T19VP1"})
+        self.assertEqual(st, 401, p)
+        st, p = _http(self.base + "/api/verify-payment", "POST", {"order_id": "T19VP1"},
+                      headers={"X-Telegram-Init-Data": _init_data(555011)})
+        self.assertEqual(st, 403, p)
+        called = []
+        orig = self.main._ps_verify_and_deliver
+        self.main._ps_verify_and_deliver = lambda **kw: called.append(kw) or {"verified": False, "message": "stub"}
+        try:
+            st, p = _http(self.base + "/api/verify-payment", "POST", {"order_id": "T19VP1"},
+                          headers={"X-Telegram-Init-Data": _init_data(555010)})
+            self.assertEqual(st, 200, p)
+            self.assertEqual(len(called), 1)
+            st, p = _http(self.base + "/api/verify-payment", "POST", {"order_id": "T19VP1"},
+                          headers={"X-Telegram-Init-Data": _init_data(MAIN.MY_ID)})
+            self.assertEqual(st, 200, p)
+            self.assertEqual(len(called), 2)
+        finally:
+            self.main._ps_verify_and_deliver = orig
+
+    def test_paid_callback_ownership(self):
+        self._order("T19CB1", 555020)
+        called = []
+        orig = self.main._ps_verify_and_deliver
+        self.main._ps_verify_and_deliver = lambda **kw: called.append(kw) or {"verified": False, "message": "stub"}
+        try:
+            q = _Q("paid_T19CB1", 555021)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+            self.assertEqual(called, [])
+            q2 = _Q("paid_T19CB1", 555020)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q2})(), _Ctx()))
+            self.assertEqual(len(called), 1)
+        finally:
+            self.main._ps_verify_and_deliver = orig
+
+    def test_monobank_webhook_does_not_trust_payload_and_dedups(self):
+        self._order("T19WH1", 555030)
+        self._order("T19WH2", 555031)
+        self._fake_statement([])  # real statement has no such payment
+        try:
+            st, p = _http(self.base + "/webhooks/monobank", "POST",
+                          {"data": {"statementItem": {"id": "forged", "amount": 4000}}})
+            self.assertEqual(st, 200)
+        finally:
+            self._restore_statement()
+        for oid in ("T19WH1", "T19WH2"):
+            row = self.main.db_query_one("SELECT payment_verified, status FROM orders WHERE id=?", (oid,))
+            self.assertFalse(row[0], row)
+            self.assertEqual(row[1], "pending")
+        self._fake_statement([{"id": "tx-wh", "amount": 4000}])
+        try:
+            for _ in range(2):
+                st, p = _http(self.base + "/webhooks/monobank", "POST",
+                              {"data": {"statementItem": {"id": "tx-wh", "amount": 4000}}})
+                self.assertEqual(st, 200)
+        finally:
+            self._restore_statement()
+        rows = self.main.db_query("SELECT id FROM orders WHERE monobank_tx_id='tx-wh'")
+        self.assertEqual(len(rows), 1, rows)
+
+    # ── 2. mix pack name ───────────────────────────────────────────────
+    def test_mix_pack_name_spoof_blocked(self):
+        import shop_plus
+        uid = 555040
+        quote = shop_plus.quote_pubg_order(uid, [UC_A, UC_B], 0, apply_vip=False)
+        price = int(quote["final_price"])
+        st, p = _http(self.base + "/api/submit-order", "POST", {
+            "user_id": uid, "username": "buyer", "pack": "⭐ 50000 Зірок",
+            "player_id": "51234567", "amount": price, "mix_packs": [UC_A, UC_B],
+            "payment_card_id": "monobank", "payment_bank": "Monobank",
+        }, headers={"X-Telegram-Init-Data": _init_data(uid)})
+        self.assertEqual(st, 200, p)
+        self.assertTrue(p.get("ok"), p)
+        saved = self.main.db_query_one("SELECT pack FROM orders WHERE id=?", (p["order_id"],))[0]
+        self.assertEqual(saved, "🎮 Мікс UC: 60 UC + 325 UC (385 UC)")
+        self.assertIsNone(self.fd.classify_pack(saved))
+        self.assertIsNone(self.ps.get_offer_id_for_pack(saved))
+
+    # ── 3. FazerCards webhook ──────────────────────────────────────────
+    def test_fazercards_fail_closed_without_secret(self):
+        orig = self.ps.FAZERCARDS_WEBHOOK_SECRET
+        self.ps.FAZERCARDS_WEBHOOK_SECRET = ""
+        try:
+            self._order("T19FC1", 555050, status="processing", fc="fcorder1")
+            st, p = _http(self.base + "/webhooks/fazercards", "POST",
+                          {"data": {"order_id": "fcorder1", "status": "completed"}})
+            self.assertEqual(st, 403, p)
+            self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='T19FC1'")[0], "processing")
+            self.assertFalse(self.ps.verify_fazercards_webhook(b"{}", "", ""))
+        finally:
+            self.ps.FAZERCARDS_WEBHOOK_SECRET = orig
+
+    def test_fazercards_signed_exact_match(self):
+        orig = self.ps.FAZERCARDS_WEBHOOK_SECRET
+        self.ps.FAZERCARDS_WEBHOOK_SECRET = "fc-secret"
+        try:
+            self._order("T19FC2", 555051, status="processing", fc="abc123")
+            self._order("T19FC3", 555052, status="processing", fc="abc123XYZ")
+            body = json.dumps({"data": {"order_id": "abc123", "status": "completed"}}).encode()
+            sig = "sha256=" + hmac.new(b"fc-secret", body, hashlib.sha256).hexdigest()
+            st, p = _http(self.base + "/webhooks/fazercards", "POST", raw_body=body,
+                          headers={"X-Webhook-Signature": "bad"})
+            self.assertEqual(st, 401)
+            st, p = _http(self.base + "/webhooks/fazercards", "POST", raw_body=body,
+                          headers={"X-Webhook-Signature": sig})
+            self.assertEqual(st, 200, p)
+            self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='T19FC2'")[0], "done")
+            self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='T19FC3'")[0], "processing")
+            # partial id must not match
+            body2 = json.dumps({"data": {"order_id": "XYZ", "status": "failed"}}).encode()
+            sig2 = hmac.new(b"fc-secret", body2, hashlib.sha256).hexdigest()
+            _http(self.base + "/webhooks/fazercards", "POST", raw_body=body2, headers={"X-Webhook-Signature": sig2})
+            self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='T19FC3'")[0], "processing")
+        finally:
+            self.ps.FAZERCARDS_WEBHOOK_SECRET = orig
+
+    # ── 4. XSS ─────────────────────────────────────────────────────────
+    def test_xss_escaping_in_miniapp(self):
+        self.assertIn(D + "{esc(t.category)}", HTML)
+        self.assertIn(D + "{esc(t.user)}", HTML)
+        self.assertIn(D + "{esc((t.message||'').substring(0,80))}", HTML)
+        self.assertIn(D + "{esc(ticket.message)}", HTML)
+        self.assertNotIn("#" + D + "{t.id} " + D + "{t.category}", HTML)
+        self.assertNotIn('ellipsis">' + D + "{ticket.message}</div>", HTML)
+        self.assertIn("escMultiline(r.message)", HTML)
+        self.assertNotIn("resultDiv.innerHTML = r.message ||", HTML)
+        self.assertIn("var serviceVisibility = {};", HTML)
+        self.assertIn("_cachedPricesLoaded", HTML)
+
+    # ── 5. admin lockout + IP ──────────────────────────────────────────
+    def test_admin_password_lockout(self):
+        hdr = {"X-Forwarded-For": "203.0.113.9"}
+        codes = []
+        for _ in range(5):
+            st, p = _http(self.base + "/api/admin/auth", "POST", {"password": "wrong"}, headers=hdr)
+            codes.append(st)
+        self.assertEqual(codes[:4], [403] * 4, codes)
+        self.assertEqual(codes[4], 429, codes)
+        st, p = _http(self.base + "/api/admin/auth", "POST", {"password": ADMIN_PASSWORD}, headers=hdr)
+        self.assertEqual(st, 429, p)
+        self.assertTrue(any("Безпека" in t for _, t in self.sent))
+        self.assertFalse(any("wrong" in str(t) for _, t in self.sent))
+        # owner initData auto-login still works during lockout
+        st, p = _http(self.base + "/api/admin/auth", "POST", {}, headers={**hdr, "X-Telegram-Init-Data": _init_data(MAIN.MY_ID)})
+        self.assertEqual(st, 200, p)
+        self.assertTrue(p.get("token"))
+        # other IP unaffected by per-IP lock, success resets
+        st, p = _http(self.base + "/api/admin/auth", "POST", {"password": ADMIN_PASSWORD}, headers={"X-Forwarded-For": "203.0.113.10"})
+        self.assertEqual(st, 200, p)
+
+    def test_admin_global_lockout(self):
+        for i in range(10):
+            _http(self.base + "/api/admin/auth", "POST", {"password": "wrong"}, headers={"X-Forwarded-For": "198.51.100.%d" % (i + 1)})
+        st, p = _http(self.base + "/api/admin/auth", "POST", {"password": ADMIN_PASSWORD}, headers={"X-Forwarded-For": "198.51.100.200"})
+        self.assertEqual(st, 429, p)
+
+    def test_client_ip_prefers_rightmost_public(self):
+        H = type("H", (), {})
+        h = H()
+        h.headers = {"X-Forwarded-For": "1.2.3.4, 8.8.8.8, 10.0.0.1"}
+        h.client_address = ("127.0.0.1", 1)
+        self.assertEqual(self.main._get_client_ip(h), "8.8.8.8")
+        h.headers = {"X-Forwarded-For": "1.2.3.4", "CF-Connecting-IP": "9.9.9.9"}
+        self.assertEqual(self.main._get_client_ip(h), "9.9.9.9")
+
+    def test_removed_admin_session_revoked(self):
+        m = self.main
+        m.db_exec("INSERT OR IGNORE INTO admins (id) VALUES (?)", (555060,))
+        tok = m._issue_admin_session(555060)
+        st, p = _http(self.base + "/api/admin/stats", headers={"X-Admin-Token": tok})
+        self.assertEqual(st, 200, p)
+        m.db_exec("DELETE FROM admins WHERE id=?", (555060,))
+        st, p = _http(self.base + "/api/admin/stats", headers={"X-Admin-Token": tok})
+        self.assertEqual(st, 403, p)
+
+    # ── 6. atomic bonuses ──────────────────────────────────────────────
+    def test_atomic_bonus_double_claim_blocked(self):
+        m = self.main
+        uid = 555070
+        m.db_exec("DELETE FROM user_bonuses WHERE user_id=?", (uid,))
+        m.db_exec("INSERT INTO user_bonuses (user_id, bonus_type, bonus_value, used, created_at) VALUES (?,?,?,?,?)",
+                  (uid, "free_uc_60", 60, 0, m.created_at_now()))
+        m.db_exec("DELETE FROM orders WHERE chat_id=?", (uid,))
+        orig = m._rl_allow
+        m._rl_allow = lambda *a, **k: True
+        results = []
+        def run():
+            results.append(_http(self.base + "/api/claim-free-uc", "POST",
+                                 {"user_id": uid, "player_id": "51234567", "bonus_type": "free_uc_60"},
+                                 headers={"X-Telegram-Init-Data": _init_data(uid)}))
+        try:
+            ts = [threading.Thread(target=run) for _ in range(4)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        finally:
+            m._rl_allow = orig
+        n = m.db_query_one("SELECT COUNT(*) FROM orders WHERE chat_id=? AND payment='bonus'", (uid,))[0]
+        self.assertEqual(n, 1, results)
+
+    def test_atomic_stars_claim_source(self):
+        src = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(src.count("UPDATE user_bonuses SET used=1 WHERE id=? AND used=0"), 4)
+        self.assertNotIn('db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (bonus_id,))', src)
+
+    # ── 7. Fragment caps ───────────────────────────────────────────────
+    def test_fragment_default_caps_and_daily(self):
+        fd = self.fd
+        keys = ["FRAGMENT_MAX_ORDER_STARS", "FRAGMENT_MAX_ORDER_TON", "FRAGMENT_DAILY_MAX_TON", "FRAGMENT_DAILY_MAX_STARS"]
+        saved = {k: os.environ.get(k) for k in keys}
+        for k in keys:
+            os.environ.pop(k, None)
+        try:
+            self.assertEqual(fd.max_order_stars(), 10000)
+            self.assertEqual(fd.max_order_ton(), 50.0)
+            self.assertEqual(fd.daily_max_ton(), 200.0)
+            self.assertEqual(fd.daily_max_stars(), 50000)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_fragment_daily_stars_cap_falls_back_to_manual(self):
+        fd = self.fd
+        m = self.main
+        saved = {k: os.environ.get(k) for k in ["FRAGMENT_WALLET_SEED", "FRAGMENT_AUTO_DELIVERY_ENABLED", "FRAGMENT_DAILY_MAX_STARS"]}
+        os.environ["FRAGMENT_DAILY_MAX_STARS"] = "150"
+        m.db_exec("DELETE FROM fragment_deliveries")
+        now = m.created_at_now()
+        m.db_exec("INSERT INTO fragment_deliveries (order_id, kind, recipient, quantity, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                  ("T19FDPREV", "stars", "someone", 100, "delivered", now, now))
+        m.db_exec("DELETE FROM orders WHERE id='T19FDNEW'")
+        m.db_exec("INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+                  ("T19FDNEW", "buyer", "⭐ 100 Зірок", "pending", 555080, "someuser", now, "80"))
+        alerts = []
+        fd.configure(notify_admin=lambda t: alerts.append(t), notify_buyer=lambda c, i: None)
+        orig_enabled = fd.is_enabled
+        orig_conf = fd.is_configured
+        fd.is_enabled = lambda: True
+        fd.is_configured = lambda: True
+        try:
+            res = fd.deliver_order("T19FDNEW")
+        finally:
+            fd.is_enabled = orig_enabled
+            fd.is_configured = orig_conf
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(res["status"], "manual", res)
+        self.assertIn("денний ліміт", res["reason"])
+        self.assertTrue(alerts)
+        self.assertEqual(m.db_query_one("SELECT status FROM orders WHERE id='T19FDNEW'")[0], "pending")
+
+    # ── 8. cleanups ────────────────────────────────────────────────────
+    def test_public_profile_hides_spend_when_unauthenticated(self):
+        st, p = _http(self.base + "/api/public-profile?user_id=%d" % MAIN.MY_ID)
+        self.assertEqual(st, 200, p)
+        self.assertTrue(p.get("ok"))
+        self.assertNotIn("total_spent", p)
+        self.assertNotIn("total_orders", p)
+        st, p = _http(self.base + "/api/public-profile?user_id=%d" % MAIN.MY_ID,
+                      headers={"X-Telegram-Init-Data": _init_data(555090)})
+        self.assertEqual(st, 200, p)
+        self.assertIn("total_spent", p)
+
+    def test_review_username_from_initdata(self):
+        uid = 555091
+        self.main.db_exec("DELETE FROM reviews WHERE text=?", ("t19 review text",))
+        st, p = _http(self.base + "/api/submit-review", "POST",
+                      {"user_id": uid, "username": "OWNER_SPOOF", "text": "t19 review text"},
+                      headers={"X-Telegram-Init-Data": _init_data(uid, username="realname")})
+        self.assertEqual(st, 200, p)
+        row = self.main.db_query_one("SELECT user FROM reviews WHERE text=?", ("t19 review text",))
+        self.assertEqual(row[0], "@realname")
+
+    def test_wheel_uses_secrets(self):
+        src = (ROOT / "main.py").read_text(encoding="utf-8")
+        fn = src.split("def spin_wheel_random", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("secrets.SystemRandom()", fn)
+        prize = self.main.spin_wheel_random([{"weight": 1, "id": "a"}, {"weight": 1, "id": "b"}])
+        self.assertIn(prize["id"], ("a", "b"))
+
+    def test_successful_payment_idempotent_and_amount_checked(self):
+        m = self.main
+        uid = 555092
+        m.db_exec("DELETE FROM user_points WHERE user_id=?", (uid,))
+
+        def make(amount, charge):
+            pay = type("P", (), {"invoice_payload": "stars_points_stars_50_%d" % uid, "total_amount": amount,
+                                 "currency": "XTR", "telegram_payment_charge_id": charge})()
+            user = type("U", (), {"id": uid, "username": "payer"})()
+            msg = type("M", (), {"successful_payment": pay, "reply_text": None})()
+            async def reply_text(*a, **k):
+                return None
+            msg.reply_text = reply_text
+            return type("Upd", (), {"message": msg, "effective_user": user})()
+
+        asyncio.run(m.successful_payment_handler(make(1, "ch-bad-" + uuid.uuid4().hex), _Ctx()))
+        row = m.db_query_one("SELECT points FROM user_points WHERE user_id=?", (uid,))
+        self.assertFalse(row and row[0])
+        same_charge = "ch-ok-" + uuid.uuid4().hex
+        asyncio.run(m.successful_payment_handler(make(50, same_charge), _Ctx()))
+        asyncio.run(m.successful_payment_handler(make(50, same_charge), _Ctx()))
+        row = m.db_query_one("SELECT points FROM user_points WHERE user_id=?", (uid,))
+        self.assertEqual(row[0], 500)
+
+
+D = chr(36)
+
+if __name__ == "__main__":
+    unittest.main()
