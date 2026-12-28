@@ -162,6 +162,88 @@ class RateAndFragmentUnitTests(unittest.TestCase):
         self.assertEqual(second["usdt_uah"]["rate"], 42.10)
         self.assertEqual(calls["n"], n_after_first)
 
+    def test_gram_binance_uses_gramusdt_ticker(self):
+        calls = []
+
+        def fake_get(url, timeout=4.5):
+            calls.append(url)
+            if "symbol=GRAMUSDT" in url:
+                return json.dumps({"symbol": "GRAMUSDT", "price": "0.707"})
+            raise AssertionError(url)
+
+        self.rates.set_fetch_impl(fake_get)
+        info = self.rates._fetch_gram_usd_binance()
+        self.assertTrue(info["available"])
+        self.assertEqual(info["rate"], 0.707)
+        self.assertEqual(info["source"], "binance")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("GRAMUSDT", calls[0])
+        self.assertNotIn("TONUSDT", calls[0])
+
+    def test_gram_usd_prefers_binance_gramusdt_then_falls_back(self):
+        calls = []
+
+        def binance_ok(url, timeout=4.5):
+            calls.append(url)
+            if "symbol=GRAMUSDT" in url:
+                return json.dumps({"price": "0.707"})
+            if "TONUSDT" in url:
+                return json.dumps({"price": "1.60"})
+            if "tokens=ton" in url:
+                return json.dumps({"rates": {"TON": {"prices": {"USD": 0.70}}}})
+            if "the-open-network" in url:
+                return json.dumps({"the-open-network": {"usd": 0.70}})
+            raise AssertionError(url)
+
+        self.rates.set_fetch_impl(binance_ok)
+        info = self.rates.get_gram_usd(force=True)
+        self.assertTrue(info["available"])
+        self.assertEqual(info["source"], "binance")
+        self.assertEqual(info["rate"], 0.707)
+        self.assertTrue(calls)
+        self.assertIn("GRAMUSDT", calls[0])
+        self.assertFalse(any("TONUSDT" in u for u in calls))
+        self.assertFalse(any("tokens=ton" in u or "the-open-network" in u for u in calls))
+
+        self.rates.reset_cache()
+        calls.clear()
+
+        def binance_down_tonapi_ok(url, timeout=4.5):
+            calls.append(url)
+            if "binance.com" in url:
+                raise TimeoutError("binance down")
+            if "tokens=ton" in url:
+                return json.dumps({"rates": {"TON": {"prices": {"USD": 0.70}}}})
+            raise AssertionError(url)
+
+        self.rates.set_fetch_impl(binance_down_tonapi_ok)
+        fallback = self.rates.get_gram_usd(force=True)
+        self.assertTrue(fallback["available"])
+        self.assertEqual(fallback["source"], "tonapi")
+        self.assertEqual(fallback["rate"], 0.70)
+        self.assertIn("GRAMUSDT", calls[0])
+        self.assertTrue(any("tokens=ton" in u for u in calls))
+
+        self.rates.reset_cache()
+        calls.clear()
+
+        def binance_and_tonapi_down(url, timeout=4.5):
+            calls.append(url)
+            if "binance.com" in url or "tonapi.io" in url:
+                raise TimeoutError("down")
+            if "the-open-network" in url:
+                return json.dumps({"the-open-network": {"usd": 0.71}})
+            raise AssertionError(url)
+
+        self.rates.set_fetch_impl(binance_and_tonapi_down)
+        last = self.rates.get_gram_usd(force=True)
+        self.assertTrue(last["available"])
+        self.assertEqual(last["source"], "coingecko")
+        self.assertEqual(last["rate"], 0.71)
+        self.assertIn("GRAMUSDT", calls[0])
+        self.assertTrue(any("tokens=ton" in u for u in calls))
+        self.assertTrue(any("the-open-network" in u for u in calls))
+
     def test_usdt_and_gram_rounding_up(self):
         self.assertEqual(str(self.rates.round_up_usdt(4.241)), "4.25")
         self.assertEqual(str(self.rates.round_up_usdt(4.25)), "4.25")
@@ -300,7 +382,7 @@ class TelegramCryptoCheckoutTests(unittest.TestCase):
                 raise TimeoutError("offline")
             if "USDTUAH" in url:
                 return json.dumps({"price": str(usdt)})
-            if "TONUSDT" in url:
+            if "GRAMUSDT" in url:
                 return json.dumps({"price": str(gram_usd)})
             if "tokens=ton" in url:
                 return json.dumps({"rates": {"TON": {"prices": {"USD": gram_usd, "UAH": gram_usd * usdt}}}})
