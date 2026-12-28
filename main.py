@@ -1558,7 +1558,38 @@ def _cors_origin(handler) -> str:
         return origin
     return "null"
 
+def _request_lang(handler):
+    try:
+        header = (handler.headers.get("X-App-Lang") or "").strip()
+    except Exception:
+        header = ""
+    if i18n.is_supported_lang(header):
+        return header
+    try:
+        path = handler.path or ""
+        query = path.split("?", 1)[1] if "?" in path else ""
+        params = dict(urllib.parse.parse_qsl(query))
+        requested = (params.get("lang") or "").strip()
+        if i18n.is_supported_lang(requested):
+            return requested
+    except Exception:
+        pass
+    try:
+        user_id, _err = _optional_webapp_user(handler, params=None)
+        if user_id:
+            return i18n.get_user_lang(user_id)
+    except Exception:
+        pass
+    return "uk"
+
+
 def _json_response(handler, data, status=200):
+    try:
+        path = (handler.path or "").split("?")[0]
+        if path.startswith("/api/") and not path.startswith("/api/admin"):
+            data = i18n.localize_payload(data, _request_lang(handler))
+    except Exception as loc_exc:
+        logging.warning("response localization failed: %s", loc_exc)
     body = json.dumps(data, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
@@ -2753,7 +2784,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Admin-Token")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Admin-Token, X-App-Lang")
             self.send_header("Vary", "Origin")
             self.end_headers()
         except Exception as _ex:
@@ -2828,10 +2859,14 @@ class PolicyHandler(BaseHTTPRequestHandler):
             user_id, _auth_err = _optional_webapp_user(self, params=params)
             if i18n.is_supported_lang(requested):
                 lang = requested
-            elif user_id:
-                lang = i18n.get_user_lang(user_id)
             else:
-                lang = "uk"
+                header_lang = (self.headers.get("X-App-Lang") or "").strip()
+                if i18n.is_supported_lang(header_lang):
+                    lang = header_lang
+                elif user_id:
+                    lang = i18n.get_user_lang(user_id)
+                else:
+                    lang = "uk"
             _json_response(self, {"ok": True, "lang": lang, "policy": policy_text_for_display(get_policy_text(lang=lang))}); return
 
         if path == "/api/user/language":
@@ -3203,6 +3238,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                 ph2 = ",".join(["?"] * len(ids2))
                                 db_exec(f"UPDATE notifications SET read=1 WHERE user_id=? AND id IN ({ph2})", (user_id, *ids2))
                         payload["notifications"] = notifs
+                        payload = i18n.localize_payload(payload, _request_lang(self))
                         msg = "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
                         self.wfile.write(msg.encode("utf-8"))
                         self.wfile.flush()
@@ -6029,26 +6065,26 @@ def calc_best_uc(budget: int) -> tuple:
     result = [(k, 1, uc, price) for k, uc, price in subset]
     return result, budget - best_cost
 
-def format_calc_result(budget: int) -> str:
+def format_calc_result(budget: int, lang: str = "uk") -> str:
     combos, leftover = calc_best_uc(budget)
     if not combos:
         min_price = min(get_effective_price(p) for p in PACKS)
-        return f"❌ Бюджет {budget} грн замалий. Мінімальний пак — {min_price} грн."
+        return i18n.t(lang, "calc_too_small", budget=budget, min_price=min_price)
     total_uc = sum(c[2] for c in combos)
     total_spent = budget - leftover
     ratio = round(total_uc / total_spent, 2) if total_spent else 0
-    lines = [f"🧮 *UC Калькулятор*\n💰 Бюджет: {budget} грн\n\n📦 Найкраща комбінація:"]
+    unit = "UAH" if i18n.normalize_lang(lang) == "en" else "грн"
+    lines = [i18n.t(lang, "calc_title", budget=budget)]
     for pack_key, count, uc_total, price_total in combos:
-        label = re.sub(r'\s*-\s*\d+\s*грн$', '', pack_key)
-        price_each = get_effective_price(pack_key)
+        label = i18n.localize_text(re.sub(r'\s*-\s*\d+\s*грн$', '', pack_key), lang)
         if count == 1:
-            lines.append(f"  • {label} — {price_total} грн")
+            lines.append(f"  • {label} — {price_total} {unit}")
         else:
-            lines.append(f"  • {label} × {count} — {price_total} грн")
-    lines.append(f"\n✅ Всього: *{total_uc} UC* за {total_spent} грн")
+            lines.append(f"  • {label} × {count} — {price_total} {unit}")
+    lines.append(i18n.t(lang, "calc_total", uc=total_uc, spent=total_spent))
     if leftover > 0:
-        lines.append(f"💵 Залишок: {leftover} грн")
-    lines.append(f"⚡ Ефективність: {ratio} UC/грн")
+        lines.append(i18n.t(lang, "calc_left", left=leftover))
+    lines.append(i18n.t(lang, "calc_ratio", ratio=ratio))
     return "\n".join(lines)
 
 def status_text(s, lang=None, user_id=None):
@@ -6852,7 +6888,7 @@ async def calc_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             budget = int(raw)
             if budget < 1 or budget > 500000:
                 await update.message.reply_text(i18n.tu(uid, "calc_range")); return
-            await update.message.reply_text(format_calc_result(budget), parse_mode="Markdown"); return
+            await update.message.reply_text(format_calc_result(budget, i18n.get_user_lang(uid)), parse_mode="Markdown"); return
     user_states[uid] = "WAIT_CALC_BUDGET"
     await update.message.reply_text(
         i18n.tu(uid, "calc_intro"),
@@ -7284,9 +7320,7 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_message(
             target_id,
-            "🚫 Вас заблоковано в боті UC Shop · Nezuko.\n"
-            f"📝 Причина: {reason}\n\n"
-            "Для оскарження зверніться до підтримки."
+            i18n.tu(target_id, "banned_user", reason=reason)
         )
     except: pass
 
@@ -7316,7 +7350,7 @@ async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_message(
             target_id,
-            "✅ Вас розблоковано в боті UC Shop · Nezuko. Ласкаво просимо знову! 🌸"
+            i18n.tu(target_id, "unbanned_user")
         )
     except: pass
 
@@ -7522,7 +7556,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         user_states[uid] = None
         if not result.get("ok"):
-            await update.message.reply_text(f"❌ {result.get('error') or 'Не вдалося зберегти відгук'}")
+            await update.message.reply_text(f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(uid, 'review_save_fail'), user_id=uid)}")
         elif int(result.get("rating") or 0) == 5:
             shop_plus.maybe_offer_review_channel_post(result.get("order_id"), 5, text)
         return
@@ -7531,7 +7565,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_states[uid] = None
         user_name = f"@{update.effective_user.username}" if update.effective_user.username else "Анонім"
         db_exec("INSERT INTO reviews (user, text) VALUES (?, ?)", (user_name, text))
-        await update.message.reply_text("✅ Відгук збережено.", reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
+        await update.message.reply_text(i18n.tu(uid, "review_saved_plain"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
         return
 
     if state == "WAIT_DONATE_CUSTOM":
@@ -7541,17 +7575,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if amount < 5 or amount > 50000:
                 raise ValueError
         except (ValueError, TypeError):
-            await update.message.reply_text("❌ Вкажіть коректну суму від 5 до 50000 грн.",
+            await update.message.reply_text(i18n.tu(uid, "donate_bad_amount"),
                                             reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
             return
         stars_amount = max(1, round(amount * 0.5))
         btns = InlineKeyboardMarkup([
-            [InlineKeyboardButton("💳 Карткою (UAH)", callback_data=f"donate_card_{amount}")],
-            [InlineKeyboardButton(f"⭐ Telegram Stars ({stars_amount}⭐)", callback_data=f"donate_stars_{amount}")],
-            [InlineKeyboardButton("🔙 Назад", callback_data="donate_back")],
+            [InlineKeyboardButton(i18n.tu(uid, "donate_card"), callback_data=f"donate_card_{amount}")],
+            [InlineKeyboardButton(i18n.tu(uid, "donate_stars", stars=stars_amount), callback_data=f"donate_stars_{amount}")],
+            [InlineKeyboardButton(i18n.tu(uid, "btn_back"), callback_data="donate_back")],
         ])
         await update.message.reply_text(
-            f"💖 Підтримка на *{amount} грн*\n\nОбери спосіб оплати:",
+            i18n.tu(uid, "donate_pick", amount=amount),
             reply_markup=btns, parse_mode="Markdown"
         )
         return
@@ -7567,19 +7601,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         kb = ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         already = db_query_one("SELECT 1 FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code))
         if already:
-            await update.message.reply_text("❌ Вже використано.", reply_markup=kb); return
+            await update.message.reply_text(i18n.tu(uid, "promo_used"), reply_markup=kb); return
         promo = db_query_one("SELECT bonus_type, bonus_value, uses_left, total_uses, secret, min_uc, max_uc FROM promo_codes WHERE code=?", (code,))
         if not promo:
-            await update.message.reply_text("❌ Промокод не знайдено.", reply_markup=kb); return
+            await update.message.reply_text(i18n.tu(uid, "promo_missing"), reply_markup=kb); return
         bonus_type, bonus_value, uses_left, total_uses, is_secret, promo_min_uc, promo_max_uc = promo
         if uses_left is not None and uses_left != -1 and uses_left <= 0:
-            await update.message.reply_text("❌ Промокод вичерпано.", reply_markup=kb); return
+            await update.message.reply_text(i18n.tu(uid, "promo_exhausted"), reply_markup=kb); return
         was_limited = uses_left is not None and uses_left != -1
         try:
             db_exec("INSERT INTO used_promo_codes (user_id, code) VALUES (?,?)", (uid, code))
         except Exception:
             if db_query_one("SELECT 1 FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code)):
-                await update.message.reply_text("❌ Вже використано.", reply_markup=kb); return
+                await update.message.reply_text(i18n.tu(uid, "promo_used"), reply_markup=kb); return
             raise
         if was_limited:
             cur = db_exec(
@@ -7588,7 +7622,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             if _exec_rowcount(cur) != 1:
                 db_exec("DELETE FROM used_promo_codes WHERE user_id=? AND code=?", (uid, code))
-                await update.message.reply_text("❌ Промокод вичерпано.", reply_markup=kb); return
+                await update.message.reply_text(i18n.tu(uid, "promo_exhausted"), reply_markup=kb); return
         if bonus_type.startswith("points_"):
             pts = int(bonus_type.split("_")[1])
             add_points(uid, pts, f"Промокод {code}")
@@ -7609,7 +7643,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             bonus_name = BONUS_TYPES.get(bonus_type, bonus_type)
         invalidate_user_read_cache(uid)
-        await update.message.reply_text(f"✅ Промокод активовано!\n🎁 Бонус: {bonus_name}", reply_markup=kb)
+        await update.message.reply_text(i18n.tu(uid, "promo_ok", bonus=i18n.localize_user_text(bonus_name, user_id=uid)), reply_markup=kb)
         return
 
     if isinstance(state, dict) and state.get("step") == "WAIT_PROMO_CODE_NAME" and is_admin(uid):
@@ -7859,7 +7893,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(i18n.tu(uid, "calc_range")); return
         user_states[uid] = None
         await update.message.reply_text(
-            format_calc_result(budget),
+            format_calc_result(budget, i18n.get_user_lang(uid)),
             parse_mode="Markdown",
             reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True)
         ); return
@@ -8100,7 +8134,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         result = growth_features.start_referral_withdraw(q.from_user.id)
         if not result.get("ok"):
             try:
-                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося створити заявку на вивід'}")
+                await context.bot.send_message(q.from_user.id, f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(q.from_user.id, 'withdraw_fail'), user_id=q.from_user.id)}")
             except Exception:
                 pass
         return
@@ -8136,7 +8170,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         result = growth_features.start_refund_request(q.from_user.id, order_id)
         if not result.get("ok"):
             try:
-                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося створити запит на повернення'}")
+                await context.bot.send_message(q.from_user.id, f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(q.from_user.id, 'refund_fail'), user_id=q.from_user.id)}")
             except Exception:
                 pass
         return
@@ -8176,7 +8210,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_states[q.from_user.id] = "WAIT_REVIEW"
         else:
             try:
-                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+                await context.bot.send_message(q.from_user.id, f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(q.from_user.id, 'review_start_fail'), user_id=q.from_user.id)}")
             except Exception:
                 pass
         return
@@ -8188,7 +8222,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_states[q.from_user.id] = "WAIT_REVIEW"
         else:
             try:
-                await context.bot.send_message(q.from_user.id, f"❌ {result.get('error') or 'Не вдалося почати відгук'}")
+                await context.bot.send_message(q.from_user.id, f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(q.from_user.id, 'review_start_fail'), user_id=q.from_user.id)}")
             except Exception:
                 pass
         return
@@ -8273,7 +8307,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         don_id = int(data.split("_")[-1])
         don = db_query_one("SELECT user_id, username, amount, method FROM donations WHERE id=?", (don_id,))
         if not don:
-            await q.answer("Донат не знайдено."); return
+            await q.answer(i18n.tu(q.from_user.id, "donate_missing")); return
         db_exec("UPDATE donations SET status='unverified' WHERE id=?", (don_id,))
         btns = InlineKeyboardMarkup([[
             InlineKeyboardButton("✅ Підтвердити", callback_data=f"donate_ok_{don_id}"),
@@ -8443,10 +8477,10 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pay_uid = q.from_user.id
         res = db_query_one("SELECT pack, player_id, amount, status, chat_id FROM orders WHERE id=?", (order_id,))
         if not res:
-            await q.answer("Замовлення не знайдено."); return
+            await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
         pack, player_id, amount_str, status, chat_id = res
         if status != "pending":
-            await q.answer("Це замовлення вже оброблено."); return
+            await q.answer(i18n.tu(q.from_user.id, "order_already")); return
     
         if _check_suspicious_player_id(player_id, pay_uid):
             try:
@@ -8540,8 +8574,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     await context.bot.send_message(MY_ID, f"🚫 Авто-бан: 5 невдалих оплат\n👤 {user_label(q.from_user.username, pay_uid)}")
                 except: pass
-                await q.answer("⛔ Ваш акаунт заблоковано за багаторазові невдалі спроби оплати."); return
-            btn = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Я оплатив", callback_data=f"paid_{order_id}")]])
+                await q.answer(i18n.tu(pay_uid, "pay_banned")); return
+            btn = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.tu(pay_uid, "i_paid"), callback_data=f"paid_{order_id}")]])
             await q.edit_message_text(msg, reply_markup=btn, parse_mode="HTML")
         return
     if data == "promo_create":
@@ -8644,13 +8678,12 @@ async def successful_payment_handler(update: Update, context: ContextTypes.DEFAU
         logging.info(f"Stars payment: {uname} bought {points} points ({pkg['stars']}⭐)")
         _send_tg_message(MY_ID, f"⭐ Оплата зірками!\n👤 @{uname} (ID: {uid})\n🪙 +{points} балів\n💫 {pkg['stars']} Stars")
         await update.message.reply_text(
-            f"✅ Оплата успішна!\n\n🪙 На ваш рахунок нараховано *{points} балів*.\n\n"
-            f"Дякуємо за підтримку! 🌸",
+            i18n.tu(uid, "stars_paid", points=points),
             parse_mode="Markdown"
         )
     except Exception as e:
         logging.error(f"successful_payment_handler error: {e}")
-        await update.message.reply_text("✅ Оплата отримана! Бали буде нараховано найближчим часом.")
+        await update.message.reply_text(i18n.tu(uid, "stars_paid_fallback"))
 
 
 # --- MAIN ---

@@ -214,6 +214,19 @@ class LanguageUnitTests(unittest.TestCase):
                     f"{lang}:{key}",
                 )
 
+    def test_catalog_content_localizes_for_ru_and_en(self):
+        self.assertEqual(self.i18n.localize_text("Новачок", "en"), "Newbie")
+        self.assertEqual(self.i18n.localize_text("Новачок", "ru"), "Новичок")
+        self.assertIn("Month", self.i18n.localize_text("👑 Prime 1 Місяць", "en"))
+        self.assertIn("Месяц", self.i18n.localize_text("👑 Prime 1 Місяць", "ru"))
+        payload = self.i18n.localize_payload(
+            {"achievements": [{"name": "Новачок", "hint": "Зробити першу покупку.", "pack": "30 UC - 19 грн"}]},
+            "en",
+        )
+        self.assertEqual(payload["achievements"][0]["name"], "Newbie")
+        self.assertEqual(payload["achievements"][0]["pack"], "30 UC - 19 грн")
+        self.assertEqual(self.i18n.localize_text("Замовлення не знайдено", "en"), "Order not found")
+
 
 class MiniAppI18nKeyTests(unittest.TestCase):
     @classmethod
@@ -255,6 +268,16 @@ class MiniAppI18nKeyTests(unittest.TestCase):
         keys = set(re.findall(r'data-i18n(?:-html|-placeholder|-aria)?="([^"]+)"', self.html))
         missing = sorted(k for k in keys if k not in self.i18n["uk"])
         self.assertFalse(missing, missing)
+
+    def test_buyer_chrome_is_wired_for_translation(self):
+        self.assertIn('data-i18n="mood_sub"', self.html)
+        self.assertIn('data-i18n-html="calc_hint_html"', self.html)
+        self.assertIn('data-i18n="str_61"', self.html)
+        self.assertIn("X-App-Lang", self.html)
+        self.assertIn("function displayPackName(", self.html)
+        self.assertIn("Настрій магазину", self.i18n["uk"]["mood_sub"])
+        self.assertNotEqual(self.i18n["ru"]["mood_sub"], self.i18n["uk"]["mood_sub"])
+        self.assertNotEqual(self.i18n["en"]["calc_hint_html"], self.i18n["uk"]["calc_hint_html"])
 
 
 class LanguageApiTests(unittest.TestCase):
@@ -363,6 +386,31 @@ class LanguageApiTests(unittest.TestCase):
         status, override = _http_json(f"{self.base}/api/policy?lang=en", headers=self._headers())
         self.assertEqual(override.get("lang"), "en")
         self.assertIn("NEZUKO UC SHOP POLICY", override.get("policy") or "")
+
+    def test_achievements_api_respects_app_lang_header(self):
+        status, uk = _http_json(
+            f"{self.base}/api/achievements?user_id={USER_ID}",
+            headers={**self._headers(), "X-App-Lang": "uk"},
+        )
+        self.assertEqual(status, 200, uk)
+        names_uk = {item.get("id"): item.get("name") for item in uk.get("achievements") or []}
+        self.assertEqual(names_uk.get("novice"), "Новачок")
+
+        status, en = _http_json(
+            f"{self.base}/api/achievements?user_id={USER_ID}",
+            headers={**self._headers(), "X-App-Lang": "en"},
+        )
+        self.assertEqual(status, 200, en)
+        names_en = {item.get("id"): item.get("name") for item in en.get("achievements") or []}
+        self.assertEqual(names_en.get("novice"), "Newbie")
+
+        status, ru = _http_json(
+            f"{self.base}/api/achievements?user_id={USER_ID}",
+            headers={**self._headers(), "X-App-Lang": "ru"},
+        )
+        self.assertEqual(status, 200, ru)
+        names_ru = {item.get("id"): item.get("name") for item in ru.get("achievements") or []}
+        self.assertEqual(names_ru.get("novice"), "Новичок")
 
 
 if __name__ == "__main__":

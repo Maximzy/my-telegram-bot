@@ -83,8 +83,10 @@ class MiniAppPillTabsTests(unittest.TestCase):
         ):
             self.assertIn(f'data-admin-cat="{cat}"', html)
             self.assertIn(label, html)
-        self.assertIn('data-ptab="profile">Профіль', html)
-        self.assertIn('data-ptab="achs">Досягнення', html)
+        self.assertIn('data-ptab="profile"', html)
+        self.assertIn('Профіль', html)
+        self.assertIn('data-ptab="achs"', html)
+        self.assertIn('Досягнення', html)
         self.assertIn('data-ptab="vip">VIP', html)
         self.assertIn('id="ptab-profile"', html)
         self.assertIn('id="ptab-achs"', html)
