@@ -24,6 +24,7 @@ import growth_features
 import shop_plus
 import crypto_rates
 import fragment_prices
+import fragment_delivery
 import i18n
 from auth_security import (
     INIT_DATA_HEADER,
@@ -801,6 +802,12 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, alert_type TEXT, pack_key TEXT, baseline_price REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT, last_notified_at TEXT)")
     _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)", optional=True)
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_languages (user_id {id_type} PRIMARY KEY, lang TEXT DEFAULT 'uk', updated_at TEXT)")
+    try:
+        fragment_delivery.ensure_schema(
+            connection, lambda c, sql: _migration_execute(c, sql, optional=True)
+        )
+    except Exception as exc:
+        logging.warning("fragment delivery schema skipped: %s", exc)
     connection.commit()
     try:
         upgrade_telegram_id_columns_to_bigint(connection)
@@ -812,6 +819,60 @@ def run_migrations(connection):
             pass
 
 run_migrations(conn)
+
+
+def _fragment_notify_buyer(chat_id, item):
+    if item.get("kind") == "premium":
+        text = i18n.tu(chat_id, "fragment_premium_delivered", months=item.get("months"))
+    else:
+        text = i18n.tu(chat_id, "fragment_stars_delivered", stars=item.get("stars"))
+    _send_tg_message(chat_id, text)
+    try:
+        push_notification(chat_id, "order_done", text)
+    except Exception:
+        pass
+
+
+def _fragment_complete_order(order_id, chat_id, pack):
+    """Mark an auto-delivered Stars/Premium order done and grant completion rewards once."""
+    cur = db_exec(
+        "UPDATE orders SET status='done', completed_at=?, auto_delivered=1 WHERE id=? AND status IN ('pending', 'processing')",
+        (created_at_now(), order_id),
+    )
+    if _exec_rowcount(cur) != 1:
+        return
+    amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
+    amount = amount_row[0] if amount_row else 0
+    try:
+        growth_features.process_completed_order_rewards(order_id, chat_id, amount)
+    except Exception as exc:
+        logging.warning("fragment rewards hook failed: %s", exc)
+    try:
+        shop_plus.on_order_completed(order_id, chat_id, amount, pack, send_share=False)
+    except Exception as exc:
+        logging.warning("fragment shop_plus hook failed: %s", exc)
+    try:
+        check_achievements(chat_id)
+    except Exception:
+        pass
+    try:
+        invalidate_user_read_cache(chat_id)
+    except Exception:
+        pass
+
+
+fragment_delivery.configure(
+    db_exec=db_exec,
+    db_query=db_query,
+    db_query_one=db_query_one,
+    get_setting=get_setting,
+    set_setting=set_setting,
+    now=lambda: created_at_now(),
+    notify_admin=lambda text: _send_tg_message_async(MY_ID, text),
+    notify_buyer=_fragment_notify_buyer,
+    complete_order=_fragment_complete_order,
+)
+fragment_delivery.recover_interrupted()
 
 def _ensure_reviews_id_column():
     """PostgreSQL has no SQLite rowid; give reviews a stable integer id."""
@@ -2997,6 +3058,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "fragment_markup_pct": fragment_markup_pct(),
             }); return
 
+        if path == "/api/admin/fragment-delivery":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, fragment_delivery.admin_status()); return
+
         if path == "/api/admin/fragment-prices":
             pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
@@ -4142,6 +4210,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     urllib.request.urlopen(req, timeout=5)
             except Exception as e:
                 logging.warning(f"TG order admin notify error: {e}")
+            if referral_pay.get("fully_covered"):
+                fragment_delivery.maybe_schedule_for_paid_order(order_id)
             update_user_profile(user_id, username=username or None)
             invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount,
@@ -5143,6 +5213,52 @@ class PolicyHandler(BaseHTTPRequestHandler):
             )
             _json_response(self, {"ok": True, "enabled": bool(new_enabled), "wallets": _admin_crypto_wallets_payload()}); return
 
+        if path == "/api/admin/fragment-delivery/toggle":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            enabled_raw = (data or {}).get("enabled")
+            enabled = enabled_raw is True or str(enabled_raw).strip().lower() in ("1", "true", "yes", "on")
+            fragment_delivery.set_enabled(enabled)
+            log_admin_action(MY_ID, "FRAGMENT_AUTO_DELIVERY", "enabled" if enabled else "disabled")
+            payload = fragment_delivery.admin_status()
+            payload["message"] = "Автовидачу Fragment увімкнено" if enabled else "Автовидачу Fragment вимкнено"
+            _json_response(self, payload); return
+
+        if path in ("/api/admin/fragment/test-send", "/api/admin/fragment-delivery/test-send"):
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = fragment_delivery.admin_test_send(
+                (data or {}).get("recipient_username"),
+                (data or {}).get("product_type"),
+                (data or {}).get("amount"),
+            )
+            log_admin_action(MY_ID, "FRAGMENT_TEST_SEND", f"status={result.get('status')} test={result.get('test_id') or ''}")
+            result = json.loads(fragment_delivery.redact(json.dumps(result, ensure_ascii=False)))
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/fragment-delivery/retry":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            fd_order_id = str((data or {}).get("order_id") or "").strip()
+            if not fd_order_id:
+                _json_response(self, {"ok": False, "error": "order_id required"}, 400); return
+            result = fragment_delivery.deliver_order(fd_order_id, retry=True, trigger="admin_retry")
+            log_admin_action(MY_ID, "FRAGMENT_RETRY", f"order={fd_order_id} status={result.get('status')}")
+            payload = fragment_delivery.admin_status()
+            payload["ok"] = bool(result.get("ok"))
+            payload["delivery_status"] = result.get("status")
+            if result.get("ok"):
+                payload["message"] = f"Замовлення {fd_order_id} видано через Fragment"
+            else:
+                payload["error"] = fragment_delivery.redact(result.get("reason") or "Не вдалося видати")
+            _json_response(self, payload, 200 if result.get("ok") else 400); return
+
         if path == "/api/admin/save-fragment-pricing":
             pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
@@ -5565,6 +5681,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 )
                 if fc_order_id:
                     db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (order_id,))
+                fragment_delivery.maybe_schedule_for_paid_order(order_id)
                 _send_tg_message(chat_id, result.get("message", "✅ Оплата підтверджена!"), parse_mode="HTML")
                 _send_tg_message(MY_ID,
                     f"🤖 АВТО-ВИДАЧА (Mini App)\n🆔 {order_id}\n📦 {pack}\n🎮 {player_id}\n💵 {amount_str} грн\n"
@@ -5609,6 +5726,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         )
                         if fc_id:
                             db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (oid,))
+                        fragment_delivery.maybe_schedule_for_paid_order(oid)
                         _send_tg_message(chid, result.get("message", "✅ Оплата підтверджена!"), parse_mode="HTML")
                         _send_tg_message(MY_ID,
                             f"🤖 АВТО-ВИДАЧА (Webhook)\n🆔 {oid}\n📦 {pck}\n🎮 {pid}\n💵 {amount_uah:.0f} грн\n"
@@ -8533,6 +8651,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (mono_tx_id or "", fc_order_id or "", fc_status or "", order_id)
             )
 
+            fragment_delivery.maybe_schedule_for_paid_order(order_id)
             if fc_order_id:
                 db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (order_id,))
                 btn = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 В меню", callback_data="back_to_main")]])

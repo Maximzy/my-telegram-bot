@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""Fragment automatic Stars / Premium delivery (mocked providers, no network)."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from auth_security import build_telegram_init_data  # noqa: E402
+
+BOT_TOKEN = "123456:TESTTOKENFORSECURITYTESTS"
+ADMIN_PASSWORD = "unit-test-admin-password"
+OWNER_ID = 1440236609
+USER_ID = 884301
+DATA_DIR = "/tmp/nezuko-fragment-delivery-tests"
+WORDS = " ".join(f"word{i}" for i in range(1, 25))
+STARS_PACK = "⭐ 100 Зірок Telegram"
+
+ENV_KEYS = (
+    "FRAGMENT_PROVIDER", "FRAGMENT_WALLET_SEED", "FRAGMENT_API_KEY",
+    "FRAGMENT_AUTO_DELIVERY_ENABLED", "FRAGMENT_MAX_ORDER_STARS", "FRAGMENT_MAX_ORDER_TON",
+)
+
+PRICES = {
+    "success": True,
+    "stars": {"price_with_commission_no_kyc": "0.021142725"},
+    "premium": {
+        "3_months": {"price_with_commission_no_kyc": "16.892125"},
+        "6_months": {"price_with_commission_no_kyc": "22.5362"},
+        "12_months": {"price_with_commission_no_kyc": "40.8619"},
+    },
+}
+
+
+def _http_json(url, method="GET", body=None, headers=None):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8")
+        try:
+            return exc.code, json.loads(raw) if raw else {}
+        except Exception:
+            return exc.code, {"raw": raw}
+
+
+class FakeFragment:
+    """Records provider calls and returns scripted responses."""
+
+    def __init__(self):
+        self.calls = []
+        self.stars_mode = "queued"      # queued | direct | error | http500 | network
+        self.queue_final = "completed"
+        self.premium_mode = "direct"
+
+    def purchases(self):
+        return [c for c in self.calls if c["method"] == "POST" and c["url"].endswith("/buy")]
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.calls.append({"method": method, "url": url, "headers": dict(headers or {}), "body": body})
+        if url.endswith("/api/v1/prices"):
+            return 200, PRICES
+        if "/api/v1/queue/" in url:
+            return 200, {"success": True, "data": {"status": self.queue_final, "transaction_hash": "tx_q"}}
+        if url.endswith("/api/v1/stars/buy"):
+            if self.stars_mode == "network":
+                raise TimeoutError("read timed out")
+            if self.stars_mode == "http500":
+                return 500, {"success": False, "error": {"error_code": "INTERNAL", "message": "boom"}}
+            if self.stars_mode == "error":
+                return 400, {"success": False, "error": {"error_code": "USER_NOT_FOUND", "message": "no user"}}
+            if self.stars_mode == "direct":
+                return 200, {"success": True, "data": {"status": "completed", "transaction_hash": "tx_s"}}
+            return 200, {"success": True, "data": {"request_id": "req_123", "status": "queued"}}
+        if url.endswith("/api/v1/premium/buy"):
+            if self.premium_mode == "error":
+                return 400, {"success": False, "error": {"error_code": "INSUFFICIENT_BALANCE", "message": "low"}}
+            return 200, {"success": True, "data": {"transaction_hash": "tx_p"}}
+        if "recipient/search" in url:
+            return 200, {"recipient_hash": "rh_1"}
+        if url.endswith("/orders/star") or url.endswith("/orders/premium"):
+            return 202, {"order_id": "po_1", "status": "completed", "amount": 2.5}
+        raise AssertionError(f"unexpected call {method} {url}")
+
+
+class FragmentUnitTests(unittest.TestCase):
+    def setUp(self):
+        import fragment_delivery as fd
+        self.fd = fd
+
+    def test_seed_plain_words_are_base64_encoded(self):
+        with patch.dict(os.environ, {"FRAGMENT_WALLET_SEED": "  " + WORDS.upper().replace(" ", "   ") + " "}):
+            got = self.fd._wallet_seed_b64()
+        self.assertEqual(base64.b64decode(got).decode(), WORDS)
+
+    def test_seed_base64_passthrough_and_invalid(self):
+        encoded = base64.b64encode(WORDS.encode()).decode()
+        with patch.dict(os.environ, {"FRAGMENT_WALLET_SEED": encoded}):
+            self.assertEqual(self.fd._wallet_seed_b64(), encoded)
+        with patch.dict(os.environ, {"FRAGMENT_WALLET_SEED": "only three words"}):
+            self.assertEqual(self.fd._wallet_seed_b64(), "")
+        with patch.dict(os.environ, {"FRAGMENT_WALLET_SEED": ""}):
+            self.assertEqual(self.fd._wallet_seed_b64(), "")
+
+    def test_username_normalization(self):
+        fd = self.fd
+        self.assertEqual(fd.normalize_username("@Durov_test"), "Durov_test")
+        self.assertEqual(fd.normalize_username("  @@durov "), "durov")
+        self.assertEqual(fd.normalize_username("https://t.me/durov"), "durov")
+        for bad in ("", None, "abc", "12345", "bad name", "кирилиця", "durov!"):
+            self.assertIsNone(fd.normalize_username(bad), bad)
+
+    def test_pack_classification(self):
+        fd = self.fd
+        self.assertEqual(fd.classify_pack(STARS_PACK), {"kind": "stars", "stars": 100})
+        for m in (3, 6, 12):
+            self.assertEqual(fd.classify_pack(f"Telegram Premium {m} міс"), {"kind": "premium", "months": m})
+        self.assertEqual(fd.classify_pack("prem_6m"), {"kind": "premium", "months": 6})
+        self.assertIsNone(fd.classify_pack("60 UC"))
+        self.assertIsNone(fd.classify_pack("⭐ 50 Stars (бонус)"))
+
+    def test_provider_default_and_selection(self):
+        with patch.dict(os.environ, {"FRAGMENT_PROVIDER": ""}):
+            self.assertEqual(self.fd.provider_name(), "fragment_space")
+        with patch.dict(os.environ, {"FRAGMENT_PROVIDER": "Qonix"}):
+            self.assertEqual(self.fd.provider_name(), "qonix")
+        with patch.dict(os.environ, {"FRAGMENT_PROVIDER": "nonsense"}):
+            self.assertEqual(self.fd.provider_name(), "fragment_space")
+
+    def test_redact_hides_seed_and_key(self):
+        with patch.dict(os.environ, {"FRAGMENT_WALLET_SEED": WORDS, "FRAGMENT_API_KEY": "secretkey123"}):
+            out = self.fd.redact(f"bad {WORDS} key secretkey123 word7")
+        self.assertNotIn(WORDS, out)
+        self.assertNotIn("secretkey123", out)
+        self.assertNotIn("word7", out)
+
+
+class FragmentFlowTests(unittest.TestCase):
+    server = None
+    token = None
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ["TELEGRAM_BOT_TOKEN"] = BOT_TOKEN
+        os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
+        os.environ["DISABLE_BOT"] = "1"
+        os.environ["OWNER_ID"] = str(OWNER_ID)
+        os.environ["DATA_DIR"] = DATA_DIR
+        shutil.rmtree(DATA_DIR, ignore_errors=True)
+        os.makedirs(DATA_DIR, exist_ok=True)
+        os.chdir(ROOT)
+        import main as main_mod
+        import fragment_delivery as fd
+
+        cls.main = main_mod
+        cls.fd = fd
+        cls.tg_calls = []
+
+        def fake_tg(method, fields=None, files=None, timeout=8):
+            cls.tg_calls.append({"method": method, "fields": dict(fields or {})})
+            return True
+
+        main_mod._tg_api_request = fake_tg
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), main_mod.PolicyHandler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        host, port = cls.server.server_address
+        cls.base = f"http://{host}:{port}"
+        status, payload = _http_json(f"{cls.base}/api/admin/auth", method="POST", body={"password": ADMIN_PASSWORD})
+        if status != 200 or not payload.get("token"):
+            raise RuntimeError(f"admin auth failed: {status} {payload}")
+        cls.token = payload["token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.server:
+            cls.server.shutdown()
+            cls.server.server_close()
+        shutil.rmtree(DATA_DIR, ignore_errors=True)
+
+    def setUp(self):
+        self._env = patch.dict(os.environ, {k: "" for k in ENV_KEYS})
+        self._env.start()
+        os.environ["FRAGMENT_WALLET_SEED"] = WORDS
+        os.environ["FRAGMENT_AUTO_DELIVERY_ENABLED"] = "1"
+        self.fake = FakeFragment()
+        self.fd.set_http_impl(self.fake)
+        self.fd.POLL_INTERVAL_SEC = 0
+        self.main.db_exec("DELETE FROM fragment_deliveries")
+        self.main.db_exec("DELETE FROM settings WHERE key=?", (self.fd.SETTING_ENABLED,))
+        self.main.invalidate_settings_cache(self.fd.SETTING_ENABLED)
+        self.admin_msgs = []
+        self.buyer_msgs = []
+        self.fd.configure(
+            notify_admin=lambda text: self.admin_msgs.append(text),
+            notify_buyer=lambda chat_id, item: self.buyer_msgs.append((chat_id, dict(item))),
+        )
+        self.main.reset_rate_limits()
+        type(self).tg_calls = []
+        self.created = []
+
+    def tearDown(self):
+        for oid in self.created:
+            self.main.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+            self.main.db_exec("DELETE FROM fragment_deliveries WHERE order_id=?", (oid,))
+        self.fd.set_http_impl(None)
+        self._env.stop()
+
+    # helpers
+    def _order(self, oid, pack=STARS_PACK, tag="@buyer_one", status="pending"):
+        self.created.append(oid)
+        self.main.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+        self.main.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount) VALUES (?,?,?,?,?,?,?,?)",
+            (oid, "buyer", pack, status, USER_ID, tag, self.main.created_at_now(), "80"),
+        )
+
+    def _delivery(self, oid):
+        return self.fd.get_delivery(oid)
+
+    def _admin(self, path, method="GET", body=None, token=True):
+        return _http_json(f"{self.base}{path}", method=method, body=body,
+                          headers={"X-Admin-Token": self.token} if token else {})
+
+    # tests
+    def test_schema_table_exists(self):
+        cols = [str(c).lower() for c in __import__("db_compat").get_table_columns(self.main.conn, "fragment_deliveries")]
+        self.assertIn("order_id", cols)
+        self.assertIn("status", cols)
+
+    def test_stars_queued_delivery_sends_base64_seed(self):
+        self._order("FDSTARS1")
+        res = self.fd.deliver_order("FDSTARS1")
+        self.assertTrue(res["ok"], res)
+        buys = self.fake.purchases()
+        self.assertEqual(len(buys), 1)
+        self.assertTrue(buys[0]["url"].startswith("https://api.fragment-api.space/api/v1/stars/buy"))
+        self.assertEqual(buys[0]["body"]["amount"], 100)
+        self.assertEqual(buys[0]["body"]["username"], "@buyer_one")
+        self.assertEqual(base64.b64decode(buys[0]["body"]["seed"]).decode(), WORDS)
+        self.assertNotIn("fragment_cookies", buys[0]["body"])
+        d = self._delivery("FDSTARS1")
+        self.assertEqual(d["status"], "delivered")
+        self.assertEqual(d["provider_ref"], "req_123")
+        self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='FDSTARS1'")[0], "done")
+        self.assertEqual(self.buyer_msgs, [(USER_ID, {"kind": "stars", "stars": 100})])
+
+    def test_premium_3_6_12_months(self):
+        for m in (3, 6, 12):
+            oid = f"FDPREM{m}"
+            self._order(oid, pack=f"Telegram Premium {m} міс", tag="premium_user")
+            res = self.fd.deliver_order(oid)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(self._delivery(oid)["status"], "delivered")
+        prem = [c for c in self.fake.purchases() if c["url"].endswith("/api/v1/premium/buy")]
+        self.assertEqual([c["body"]["duration"] for c in prem], [3, 6, 12])
+        self.assertTrue(all(c["body"]["username"] == "@premium_user" for c in prem))
+        self.assertEqual([i["months"] for _, i in self.buyer_msgs], [3, 6, 12])
+
+    def test_idempotent_no_double_send_on_retries(self):
+        self._order("FDDUP1")
+        self.assertTrue(self.fd.deliver_order("FDDUP1")["ok"])
+        for _ in range(3):
+            again = self.fd.deliver_order("FDDUP1")
+            self.assertEqual(again["status"], "delivered")
+        self.main.db_exec("UPDATE orders SET status='pending' WHERE id='FDDUP1'")
+        self.fd.deliver_order("FDDUP1")
+        retry = self.fd.deliver_order("FDDUP1", retry=True)
+        self.assertFalse(retry["ok"])
+        self.assertEqual(len(self.fake.purchases()), 1)
+
+    def test_concurrent_hooks_send_once(self):
+        self._order("FDRACE1")
+        threads = [threading.Thread(target=self.fd.deliver_order, args=("FDRACE1",)) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(self.fake.purchases()), 1)
+
+    def test_disabled_by_default_falls_back_to_manual(self):
+        os.environ["FRAGMENT_AUTO_DELIVERY_ENABLED"] = ""
+        self.assertFalse(self.fd.is_enabled())
+        self._order("FDOFF1")
+        res = self.fd.deliver_order("FDOFF1")
+        self.assertEqual(res["status"], "manual")
+        self.assertEqual(self.fake.purchases(), [])
+        self.assertEqual(self.main.db_query_one("SELECT status FROM orders WHERE id='FDOFF1'")[0], "pending")
+        self.assertTrue(any("ручна видача" in m for m in self.admin_msgs))
+
+    def test_unconfigured_falls_back(self):
+        os.environ["FRAGMENT_WALLET_SEED"] = ""
+        self._order("FDNOCFG")
+        self.assertEqual(self.fd.deliver_order("FDNOCFG")["status"], "manual")
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_missing_or_invalid_username_falls_back(self):
+        self._order("FDNOTAG", tag="bad tag!")
+        self.assertEqual(self.fd.deliver_order("FDNOTAG")["status"], "manual")
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_stars_cap(self):
+        os.environ["FRAGMENT_MAX_ORDER_STARS"] = "50"
+        self._order("FDCAP1")
+        res = self.fd.deliver_order("FDCAP1")
+        self.assertEqual(res["status"], "manual")
+        self.assertIn("ліміт", self._delivery("FDCAP1")["error"])
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_ton_cap(self):
+        os.environ["FRAGMENT_MAX_ORDER_TON"] = "10"
+        self._order("FDCAPTON", pack="Telegram Premium 3 міс")
+        self.assertEqual(self.fd.deliver_order("FDCAPTON")["status"], "manual")
+        self.assertEqual(self.fake.purchases(), [])
+        os.environ["FRAGMENT_MAX_ORDER_TON"] = "20"
+        self._order("FDCAPOK", pack="Telegram Premium 3 міс")
+        self.assertTrue(self.fd.deliver_order("FDCAPOK")["ok"])
+
+    def test_api_error_falls_back_and_retry_works(self):
+        self.fake.stars_mode = "error"
+        self._order("FDERR1")
+        res = self.fd.deliver_order("FDERR1")
+        self.assertEqual(res["status"], "failed")
+        self.assertIn("USER_NOT_FOUND", self._delivery("FDERR1")["error"])
+        self.assertTrue(any("ручна видача" in m for m in self.admin_msgs))
+        self.fake.stars_mode = "queued"
+        status, payload = self._admin("/api/admin/fragment-delivery/retry", "POST", {"order_id": "FDERR1"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self._delivery("FDERR1")["status"], "delivered")
+        self.assertEqual(len(self.fake.purchases()), 2)
+
+    def test_network_error_is_uncertain_and_never_retried(self):
+        self.fake.stars_mode = "network"
+        self._order("FDNET1")
+        self.assertEqual(self.fd.deliver_order("FDNET1")["status"], "uncertain")
+        self.fake.stars_mode = "queued"
+        self.fd.deliver_order("FDNET1")
+        retry = self.fd.deliver_order("FDNET1", retry=True)
+        self.assertFalse(retry["ok"])
+        status, payload = self._admin("/api/admin/fragment-delivery/retry", "POST", {"order_id": "FDNET1"})
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self.fake.purchases()), 1)
+
+    def test_server_error_is_uncertain(self):
+        self.fake.stars_mode = "http500"
+        self._order("FD500")
+        self.assertEqual(self.fd.deliver_order("FD500")["status"], "uncertain")
+
+    def test_queue_failure_falls_back(self):
+        self.fake.queue_final = "failed"
+        self._order("FDQFAIL")
+        self.assertEqual(self.fd.deliver_order("FDQFAIL")["status"], "failed")
+
+    def test_restart_marks_processing_uncertain(self):
+        self._order("FDRESTART")
+        self.main.db_exec(
+            "INSERT INTO fragment_deliveries (order_id, kind, status, created_at, updated_at) VALUES (?,?,?,?,?)",
+            ("FDRESTART", "stars", "processing", "x", "x"),
+        )
+        self.assertEqual(self.fd.recover_interrupted(), 1)
+        self.assertEqual(self._delivery("FDRESTART")["status"], "uncertain")
+        self.fd.deliver_order("FDRESTART")
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_non_stars_orders_untouched(self):
+        self._order("FDUC1", pack="60 UC", tag="51234567")
+        self.assertFalse(self.fd.maybe_schedule_for_paid_order("FDUC1"))
+        self.assertEqual(self.fd.deliver_order("FDUC1")["status"], "skipped")
+        self.assertIsNone(self._delivery("FDUC1"))
+
+    def test_canceled_order_not_delivered(self):
+        self._order("FDCANC", status="canceled")
+        self.assertEqual(self.fd.deliver_order("FDCANC")["status"], "skipped")
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_optional_partner_providers(self):
+        for prov in ("fragmentapi", "qonix"):
+            os.environ["FRAGMENT_PROVIDER"] = prov
+            os.environ["FRAGMENT_API_KEY"] = "partner-key"
+            oid = f"FDPART{prov}"
+            self._order(oid)
+            self.assertTrue(self.fd.deliver_order(oid)["ok"])
+            self.assertEqual(self._delivery(oid)["provider"], prov)
+        posts = [c for c in self.fake.calls if c["url"].endswith("/orders/star")]
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(posts[0]["url"].startswith("https://v1.fragmentapi.app/"))
+        self.assertTrue(posts[1]["url"].startswith("https://api.qonixcore.com/"))
+        self.assertEqual(posts[0]["headers"]["API-Key"], "partner-key")
+        self.assertEqual(posts[0]["headers"]["Idempotency-Key"], posts[0]["headers"]["Idempotency-Key"])
+
+    def test_paid_order_hook_triggers_delivery_for_stars(self):
+        self._order("FDHOOK1")
+        done = threading.Event()
+        orig = self.fd.deliver_order
+
+        def wrapped(*a, **k):
+            try:
+                return orig(*a, **k)
+            finally:
+                done.set()
+
+        with patch.object(self.fd, "deliver_order", side_effect=wrapped):
+            self.assertTrue(self.fd.maybe_schedule_for_paid_order("FDHOOK1"))
+            self.assertTrue(done.wait(10))
+        self.assertEqual(self._delivery("FDHOOK1")["status"], "delivered")
+
+    def test_paid_order_hook_never_raises(self):
+        self._order("FDHOOK2")
+        with patch.object(self.fd, "schedule_delivery", side_effect=RuntimeError("boom")):
+            self.assertFalse(self.fd.maybe_schedule_for_paid_order("FDHOOK2"))
+        with patch.dict(self.fd._ctx, {"db_query_one": None}):
+            self.assertFalse(self.fd.maybe_schedule_for_paid_order("FDHOOK2"))
+
+    def test_payment_paths_call_fragment_hook(self):
+        src = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertEqual(src.count("fragment_delivery.maybe_schedule_for_paid_order("), 4)
+
+    def test_admin_status_toggle_and_no_secret_leak(self):
+        status, payload = self._admin("/api/admin/fragment-delivery", token=False)
+        self.assertEqual(status, 403)
+        status, payload = self._admin("/api/admin/fragment-delivery/toggle", "POST", {"enabled": False})
+        self.assertEqual(status, 200, payload)
+        self.assertFalse(payload["enabled"])
+        self.assertFalse(self.fd.is_enabled())
+        status, payload = self._admin("/api/admin/fragment-delivery/toggle", "POST", {"enabled": True})
+        self.assertTrue(payload["enabled"])
+        self._order("FDADM1")
+        self.fd.deliver_order("FDADM1")
+        status, payload = self._admin("/api/admin/fragment-delivery")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["configured"])
+        self.assertEqual(payload["provider"], "fragment_space")
+        self.assertEqual(payload["recent"][0]["order_id"], "FDADM1")
+        blob = json.dumps(payload)
+        self.assertNotIn(WORDS, blob)
+        self.assertNotIn(base64.b64encode(WORDS.encode()).decode(), blob)
+        self.assertNotIn("word12", blob)
+
+    def test_admin_retry_requires_admin_and_rejects_delivered(self):
+        status, _ = self._admin("/api/admin/fragment-delivery/retry", "POST", {"order_id": "X"}, token=False)
+        self.assertEqual(status, 403)
+        self._order("FDADM2")
+        self.fd.deliver_order("FDADM2")
+        status, payload = self._admin("/api/admin/fragment-delivery/retry", "POST", {"order_id": "FDADM2"})
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self.fake.purchases()), 1)
+
+    def test_admin_test_send_stars_and_premium(self):
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "@my_self_test", "product_type": "stars", "amount": 50})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["status"], "delivered")
+        buys = self.fake.purchases()
+        self.assertEqual(len(buys), 1)
+        self.assertEqual(buys[0]["body"]["amount"], 50)
+        self.assertEqual(buys[0]["body"]["username"], "@my_self_test")
+        self.assertEqual(base64.b64decode(buys[0]["body"]["seed"]).decode(), WORDS)
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "premium", "amount": 6})
+        self.assertEqual(status, 200, payload)
+        prem = [c for c in self.fake.purchases() if c["url"].endswith("/api/v1/premium/buy")]
+        self.assertEqual(prem[0]["body"]["duration"], 6)
+        _, st = self._admin("/api/admin/fragment-delivery")
+        tests = [d for d in st["recent"] if d["is_test"]]
+        self.assertEqual(len(tests), 2)
+        self.assertTrue(all(not d["can_retry"] for d in tests))
+        blob = json.dumps(st) + json.dumps(payload)
+        self.assertNotIn(WORDS, blob)
+        self.assertNotIn("word5", blob)
+
+    def test_admin_test_send_works_when_auto_delivery_off(self):
+        os.environ["FRAGMENT_AUTO_DELIVERY_ENABLED"] = ""
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50})
+        self.assertEqual(status, 200, payload)
+
+    def test_admin_test_send_requires_admin_and_validates(self):
+        status, _ = self._admin("/api/admin/fragment/test-send", "POST",
+                                {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50}, token=False)
+        self.assertEqual(status, 403)
+        for body in (
+            {"recipient_username": "bad name", "product_type": "stars", "amount": 50},
+            {"recipient_username": "my_self_test", "product_type": "stars", "amount": 10},
+            {"recipient_username": "my_self_test", "product_type": "premium", "amount": 5},
+            {"recipient_username": "my_self_test", "product_type": "uc", "amount": 50},
+            {"recipient_username": "my_self_test", "product_type": "stars", "amount": "abc"},
+        ):
+            status, payload = self._admin("/api/admin/fragment/test-send", "POST", body)
+            self.assertEqual(status, 400, (body, payload))
+            self.assertTrue(payload.get("error"))
+        self.assertEqual(self.fake.purchases(), [])
+
+    def test_admin_test_send_not_configured_cap_and_insufficient_balance(self):
+        os.environ["FRAGMENT_WALLET_SEED"] = ""
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["status"], "not_configured")
+        self.assertIn("не налаштовано", payload["error"])
+        os.environ["FRAGMENT_WALLET_SEED"] = WORDS
+        os.environ["FRAGMENT_MAX_ORDER_STARS"] = "50"
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 100})
+        self.assertEqual(payload["status"], "over_cap")
+        os.environ["FRAGMENT_MAX_ORDER_STARS"] = ""
+        self.assertEqual(self.fake.purchases(), [])
+
+        def low_balance(method, url, headers, body, timeout):
+            if url.endswith("/api/v1/stars/buy"):
+                self.fake.calls.append({"method": method, "url": url, "headers": {}, "body": body})
+                return 400, {"success": False, "error": {"error_code": "INSUFFICIENT_BALANCE", "message": "wallet " + WORDS}}
+            return self.fake(method, url, headers, body, timeout)
+
+        self.fd.set_http_impl(low_balance)
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50})
+        self.assertEqual(status, 400)
+        self.assertIn("Недостатньо TON", payload["error"])
+        self.assertNotIn("word3", json.dumps(payload, ensure_ascii=False))
+
+    def test_miniapp_has_fragment_delivery_admin_section(self):
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("Тестова відправка", html)
+        self.assertIn("/api/admin/fragment/test-send", html)
+
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("Автовидача Fragment (Stars / Premium)", html)
+        self.assertIn("Повторити видачу Fragment", html)
+        self.assertIn("/api/admin/fragment-delivery/retry", html)
+
+    def test_buyer_notifications_localized(self):
+        import i18n
+        for lang in ("uk", "ru", "en"):
+            self.assertIn("100", i18n.t(lang, "fragment_stars_delivered", stars=100))
+            self.assertIn("6", i18n.t(lang, "fragment_premium_delivered", months=6))
+        self.assertNotEqual(i18n.t("uk", "fragment_stars_delivered", stars=1), i18n.t("en", "fragment_stars_delivered", stars=1))
+
+
+if __name__ == "__main__":
+    unittest.main()
