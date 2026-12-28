@@ -167,6 +167,11 @@ def _add_points(uid, delta, reason=""):
 
 
 def _send_plain(chat_id, text):
+    try:
+        import i18n as _i18n
+        text = _i18n.localize_text(text, _i18n.get_user_lang(chat_id))
+    except Exception:
+        pass
     sender = _ctx.get("telegram_sender")
     if sender:
         sender(chat_id, text, None)
@@ -672,10 +677,33 @@ def classify_tg_error(exc):
     return "failed", 0
 
 
+def _localize_outgoing(chat_id, text, markup):
+    try:
+        import i18n as _i18n
+        lang = _i18n.get_user_lang(chat_id)
+        text = _i18n.localize_text(text, lang)
+        if isinstance(markup, dict) and markup.get("inline_keyboard"):
+            rows = []
+            for row in markup.get("inline_keyboard") or []:
+                new_row = []
+                for btn in row:
+                    item = dict(btn)
+                    if item.get("text"):
+                        item["text"] = _i18n.localize_text(item["text"], lang)
+                    new_row.append(item)
+                rows.append(new_row)
+            markup = dict(markup)
+            markup["inline_keyboard"] = rows
+    except Exception:
+        pass
+    return text, markup
+
+
 def send_telegram_message(chat_id, text, attach_shop_button=False, timeout=8, reply_markup=None, parse_mode=None):
     token = _ctx.get("bot_token") or ""
     sender = _ctx.get("telegram_sender")
     markup = reply_markup if reply_markup is not None else (shop_button_markup() if attach_shop_button else None)
+    text, markup = _localize_outgoing(chat_id, text, markup)
     if sender:
         return sender(chat_id, text, markup)
     if not token:

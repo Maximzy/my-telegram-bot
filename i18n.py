@@ -10,6 +10,8 @@ import logging
 import re
 import threading
 
+from i18n_content import localize_payload, localize_text
+
 SUPPORTED_LANGS = ("uk", "ru", "en")
 DEFAULT_LANG = "uk"
 LANG_STORAGE_KEY = "nezuko_lang"
@@ -318,6 +320,32 @@ BOT = {
         "ticket_reply_user": "🎫 Відповідь по тікету *#{tid}* [{category}]:\n\n{reply}",
         "share_notice": "📣 Поділись магазином із кланом — друг отримає зручний лінк, а ти підтримаєш шоп 🌸",
         "share_text": "Закупляю UC в Nezuko UC Shop — швидко і зручно 🌸\nЗаходь за моїм посиланням: {link}",
+        "promo_used": "❌ Вже використано.",
+        "promo_missing": "❌ Промокод не знайдено.",
+        "promo_exhausted": "❌ Промокод вичерпано.",
+        "promo_ok": "✅ Промокод активовано!\n🎁 Бонус: {bonus}",
+        "donate_bad_amount": "❌ Вкажіть коректну суму від 5 до 50000 грн.",
+        "donate_card": "💳 Карткою (UAH)",
+        "donate_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "donate_pick": "💖 Підтримка на *{amount} грн*\n\nОбери спосіб оплати:",
+        "review_saved_plain": "✅ Відгук збережено.",
+        "order_missing": "Замовлення не знайдено.",
+        "order_already": "Це замовлення вже оброблено.",
+        "donate_missing": "Донат не знайдено.",
+        "pay_banned": "⛔ Ваш акаунт заблоковано за багаторазові невдалі спроби оплати.",
+        "stars_paid": "✅ Оплата успішна!\n\n🪙 На ваш рахунок нараховано *{points} балів*.\n\nДякуємо за підтримку! 🌸",
+        "stars_paid_fallback": "✅ Оплата отримана! Бали буде нараховано найближчим часом.",
+        "banned_user": "🚫 Вас заблоковано в боті UC Shop · Nezuko.\n📝 Причина: {reason}\n\nДля оскарження зверніться до підтримки.",
+        "unbanned_user": "✅ Вас розблоковано в боті UC Shop · Nezuko. Ласкаво просимо знову! 🌸",
+        "calc_too_small": "❌ Бюджет {budget} грн замалий. Мінімальний пак — {min_price} грн.",
+        "calc_title": "🧮 *UC Калькулятор*\n💰 Бюджет: {budget} грн\n\n📦 Найкраща комбінація:",
+        "calc_total": "\n✅ Всього: *{uc} UC* за {spent} грн",
+        "calc_left": "💵 Залишок: {left} грн",
+        "calc_ratio": "⚡ Ефективність: {ratio} UC/грн",
+        "withdraw_fail": "Не вдалося створити заявку на вивід",
+        "refund_fail": "Не вдалося створити запит на повернення",
+        "review_start_fail": "Не вдалося почати відгук",
+        "review_save_fail": "Не вдалося зберегти відгук",
     },
     "ru": {
         "btn_shop": "🛍 Магазин",
@@ -512,6 +540,32 @@ BOT = {
         "ticket_reply_user": "🎫 Ответ по тикету *#{tid}* [{category}]:\n\n{reply}",
         "share_notice": "📣 Поделись магазином с кланом — друг получит удобную ссылку, а ты поддержишь шоп 🌸",
         "share_text": "Покупаю UC в Nezuko UC Shop — быстро и удобно 🌸\nЗаходи по моей ссылке: {link}",
+        "promo_used": "❌ Уже использовано.",
+        "promo_missing": "❌ Промокод не найден.",
+        "promo_exhausted": "❌ Промокод исчерпан.",
+        "promo_ok": "✅ Промокод активирован!\n🎁 Бонус: {bonus}",
+        "donate_bad_amount": "❌ Укажите корректную сумму от 5 до 50000 грн.",
+        "donate_card": "💳 Картой (UAH)",
+        "donate_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "donate_pick": "💖 Поддержка на *{amount} грн*\n\nВыбери способ оплаты:",
+        "review_saved_plain": "✅ Отзыв сохранён.",
+        "order_missing": "Заказ не найден.",
+        "order_already": "Этот заказ уже обработан.",
+        "donate_missing": "Донат не найден.",
+        "pay_banned": "⛔ Ваш аккаунт заблокирован за многократные неудачные попытки оплаты.",
+        "stars_paid": "✅ Оплата успешна!\n\n🪙 На ваш счёт начислено *{points} баллов*.\n\nСпасибо за поддержку! 🌸",
+        "stars_paid_fallback": "✅ Оплата получена! Баллы будут начислены в ближайшее время.",
+        "banned_user": "🚫 Вас заблокировали в боте UC Shop · Nezuko.\n📝 Причина: {reason}\n\nДля обжалования обратитесь в поддержку.",
+        "unbanned_user": "✅ Вас разблокировали в боте UC Shop · Nezuko. Добро пожаловать снова! 🌸",
+        "calc_too_small": "❌ Бюджет {budget} грн слишком мал. Минимальный пак — {min_price} грн.",
+        "calc_title": "🧮 *UC Калькулятор*\n💰 Бюджет: {budget} грн\n\n📦 Лучшая комбинация:",
+        "calc_total": "\n✅ Всего: *{uc} UC* за {spent} грн",
+        "calc_left": "💵 Остаток: {left} грн",
+        "calc_ratio": "⚡ Эффективность: {ratio} UC/грн",
+        "withdraw_fail": "Не удалось создать заявку на вывод",
+        "refund_fail": "Не удалось создать запрос на возврат",
+        "review_start_fail": "Не удалось начать отзыв",
+        "review_save_fail": "Не удалось сохранить отзыв",
     },
     "en": {
         "btn_shop": "🛍 Shop",
@@ -706,6 +760,32 @@ BOT = {
         "ticket_reply_user": "🎫 Reply on ticket *#{tid}* [{category}]:\n\n{reply}",
         "share_notice": "📣 Share the shop with your clan — your friend gets a handy link, and you support the shop 🌸",
         "share_text": "I buy UC in Nezuko UC Shop — fast and convenient 🌸\nJoin with my link: {link}",
+        "promo_used": "❌ Already used.",
+        "promo_missing": "❌ Promo code not found.",
+        "promo_exhausted": "❌ Promo code is used up.",
+        "promo_ok": "✅ Promo code activated!\n🎁 Bonus: {bonus}",
+        "donate_bad_amount": "❌ Enter a valid amount from 5 to 50000 UAH.",
+        "donate_card": "💳 Card (UAH)",
+        "donate_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "donate_pick": "💖 Support for *{amount} UAH*\n\nChoose a payment method:",
+        "review_saved_plain": "✅ Review saved.",
+        "order_missing": "Order not found.",
+        "order_already": "This order has already been processed.",
+        "donate_missing": "Donation not found.",
+        "pay_banned": "⛔ Your account was blocked after repeated failed payment attempts.",
+        "stars_paid": "✅ Payment successful!\n\n🪙 *{points} points* were added to your account.\n\nThank you for your support! 🌸",
+        "stars_paid_fallback": "✅ Payment received! Points will be credited shortly.",
+        "banned_user": "🚫 You have been blocked in the UC Shop · Nezuko bot.\n📝 Reason: {reason}\n\nContact support to appeal.",
+        "unbanned_user": "✅ You have been unblocked in the UC Shop · Nezuko bot. Welcome back! 🌸",
+        "calc_too_small": "❌ Budget {budget} UAH is too small. The smallest pack is {min_price} UAH.",
+        "calc_title": "🧮 *UC Calculator*\n💰 Budget: {budget} UAH\n\n📦 Best combination:",
+        "calc_total": "\n✅ Total: *{uc} UC* for {spent} UAH",
+        "calc_left": "💵 Leftover: {left} UAH",
+        "calc_ratio": "⚡ Efficiency: {ratio} UC/UAH",
+        "withdraw_fail": "Could not create a withdrawal request",
+        "refund_fail": "Could not create a refund request",
+        "review_start_fail": "Could not start the review",
+        "review_save_fail": "Could not save the review",
     },
 }
 
@@ -941,3 +1021,8 @@ def language_keyboard():
             {"text": LANG_NATIVE["en"], "callback_data": "setlang:en"},
         ]]
     }
+
+
+def localize_user_text(text, lang=None, user_id=None):
+    code = normalize_lang(lang) if lang else (get_user_lang(user_id) if user_id else DEFAULT_LANG)
+    return localize_text(text, code)

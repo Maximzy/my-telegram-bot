@@ -8,7 +8,7 @@
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html{background:#070711;overflow-x:hidden;max-width:100%}
+html{background:#070711;overflow-x:clip;max-width:100%}
 :root{
   --bg:#070711;--card:#0e0e1c;--card2:#15152a;--acc:#ff2d78;--acc2:#ff6ba8;
   --green:#4ade80;--green2:#22c55e;
@@ -46,7 +46,8 @@ html{background:#070711;overflow-x:hidden;max-width:100%}
 }
 
 /* ── BASE ───────────────────────────────── */
-body{background:var(--bg);color:var(--text);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden;min-height:100vh;padding-bottom:74px;padding-top:50px}
+:root{--header-h:108px}
+body{background:var(--bg);color:var(--text);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:clip;min-height:100vh;padding-bottom:74px;padding-top:var(--header-h)}
 a{color:var(--acc);text-decoration:none}
 input,textarea,select{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:11px 14px;font-size:14px;width:100%;outline:none;transition:border .2s;font-family:inherit}
 input[type=checkbox],input[type=radio]{width:18px;height:18px;min-width:18px;padding:0;flex-shrink:0;accent-color:var(--acc);box-shadow:none}
@@ -143,7 +144,11 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .section-title{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1.5px;margin:18px 0 10px}
 
 /* ── HEADER ─────────────────────────────── */
-.header{position:fixed;top:0;left:0;right:0;z-index:50;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(7,7,17,.78));backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);border-bottom:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18);padding:11px 16px;display:flex;align-items:center;justify-content:space-between}
+.header{position:fixed;top:0;left:0;right:0;z-index:50;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(7,7,17,.92));backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);border-bottom:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18);padding:8px 12px 10px;display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.header-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.header-lang{display:flex;gap:6px;width:100%}
+.header-lang .lang-pill{flex:1;min-height:40px;padding:8px 6px;border-radius:12px;font-size:13px;font-weight:800;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.10);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.header-lang .lang-pill.active{border-color:rgba(255,170,210,.9);background:linear-gradient(180deg,rgba(255,120,186,.95),rgba(196,20,100,.95));color:#fff;box-shadow:0 0 0 1px rgba(255,170,210,.35),0 6px 16px rgba(255,45,120,.28)}
 .header-logo{font-size:17px;font-weight:900;color:var(--acc);letter-spacing:-.3px}
 .online-badge{font-size:11px;color:var(--green);display:flex;align-items:center;gap:5px;font-weight:600}
 .online-dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green2);animation:pulse 2s ease-in-out infinite}
@@ -178,17 +183,17 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .nav-badge{position:absolute;top:4px;right:calc(50% - 16px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#e53935;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;display:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 
 /* ── TABS ───────────────────────────────── */
-@keyframes tabFadeUp{from{opacity:0;transform:translateY(13px)}to{opacity:1;transform:translateY(0)}}
-@keyframes slideFromRight{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:translateX(0)}}
-@keyframes slideFromLeft{from{opacity:0;transform:translateX(-32px)}to{opacity:1;transform:translateX(0)}}
+@keyframes tabFadeUp{from{opacity:0}to{opacity:1}}
+@keyframes slideFromRight{from{opacity:0}to{opacity:1}}
+@keyframes slideFromLeft{from{opacity:0}to{opacity:1}}
 @keyframes svcBlurIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
 @keyframes navBounce{0%{transform:scale(1)}35%{transform:scale(.82)}65%{transform:scale(1.12)}85%{transform:scale(.96)}100%{transform:scale(1)}}
 @keyframes rippleAnim{to{transform:scale(4.5);opacity:0}}
 @keyframes staggerUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
-.tab{display:none}.tab.active{display:block;animation:tabFadeUp .26s cubic-bezier(.25,.46,.45,.94) forwards;will-change:transform,opacity}
-.tab.active.tab-from-right{animation:slideFromRight .28s cubic-bezier(.25,.46,.45,.94) forwards}
-.tab.active.tab-from-left{animation:slideFromLeft .28s cubic-bezier(.25,.46,.45,.94) forwards}
-.page{padding:0 14px;max-width:100%;overflow-x:hidden}
+.tab{display:none}.tab.active{display:block;animation:tabFadeUp .26s cubic-bezier(.25,.46,.45,.94)}
+.tab.active.tab-from-right{animation:slideFromRight .28s cubic-bezier(.25,.46,.45,.94)}
+.tab.active.tab-from-left{animation:slideFromLeft .28s cubic-bezier(.25,.46,.45,.94)}
+.page{padding:0 14px;max-width:100%;overflow-x:clip}
 .anim-in{animation:svcBlurIn .2s cubic-bezier(.25,.46,.45,.94) forwards!important;will-change:transform,opacity}
 .nav-bounce{animation:navBounce .4s cubic-bezier(.34,1.56,.64,1)!important}
 .ripple-wrap{position:relative;overflow:hidden}
@@ -203,8 +208,8 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .sub-tab.active{background-color:rgba(255,45,120,.18);background-image:var(--lg-sheen),var(--lg-pink);color:#fff;border:1px solid rgba(255,170,210,0.42);box-shadow:inset 0 1px 0 rgba(255,255,255,0.42),0 4px 14px rgba(255,45,120,.28);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
 
 /* ── TELEGRAM-STYLE PILL TABS ───────────── */
-.pill-tab-sticky{position:sticky;top:50px;z-index:28;padding:8px 0 10px;margin:0 -2px 4px;max-width:100%;overflow-x:hidden;background:linear-gradient(180deg,rgba(7,7,17,.96) 0%,rgba(7,7,17,.88) 78%,rgba(7,7,17,0) 100%)}
-.pill-tab-bar{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(21,21,42,.52));border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
+.pill-tab-sticky{position:sticky;top:var(--header-h);z-index:28;padding:8px 0 10px;margin:0 -2px 8px;max-width:100%;overflow:visible;background:linear-gradient(180deg,rgba(7,7,17,.98) 0%,rgba(7,7,17,.94) 82%,rgba(7,7,17,.72) 100%)}
+.pill-tab-bar{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px 8px;scroll-padding-inline:8px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(21,21,42,.52));border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
 .pill-tab-bar::-webkit-scrollbar{display:none}
 .pill-tab-bar-inner{margin-top:8px;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(14,14,28,.42));box-shadow:inset 0 1px 0 rgba(255,255,255,0.16)}
 .pill-tab{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;background:transparent;color:rgba(240,240,255,.72);border-radius:999px;padding:8px 14px;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer;user-select:none;transition:background .18s,color .18s,box-shadow .18s,transform .16s cubic-bezier(.2,.8,.2,1),border-color .18s}
@@ -356,7 +361,7 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .top-sum{font-size:12px;color:var(--pts);font-weight:800}
 
 /* ── TOAST ──────────────────────────────── */
-.toast{position:fixed;top:18px;left:50%;transform:translateX(-50%) translateY(-120px);background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
+.toast{position:fixed;top:auto;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%) translateY(120px);background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
 .toast.show{transform:translateX(-50%) translateY(0)}
 .toast.success{border-color:rgba(74,222,128,.4);color:var(--green);background:rgba(74,222,128,.08)}
 .toast.error{border-color:rgba(248,113,113,.4);color:#f87171;background:rgba(248,113,113,.08)}
@@ -554,13 +559,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 @keyframes mood-pulse{0%,100%{opacity:1}50%{opacity:.7}}
 .mood-excited .nezuko-mood-emoji{animation:mood-pulse 1s ease-in-out infinite}
 
-.lang-card{margin:0 0 12px}
-.lang-card-title{font-size:13px;font-weight:800;margin-bottom:4px}
-.lang-card-sub{font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.45}
+.lang-card{margin:0 0 12px;border-color:rgba(255,120,186,.35);background:linear-gradient(180deg,rgba(255,45,120,.12),rgba(21,21,42,.72))}
+.lang-card-title{font-size:15px;font-weight:800;margin-bottom:4px}
+.lang-card-sub{font-size:12px;color:rgba(240,240,255,.78);margin-bottom:10px;line-height:1.45}
 .lang-switch{display:flex;gap:8px}
-.lang-pill{flex:1;min-width:0;padding:10px 6px;border-radius:12px;font-size:12px;font-weight:700;text-align:center;cursor:pointer;border:1px solid var(--border);background:var(--card2);color:var(--text);line-height:1.25}
-.lang-pill.active{border-color:rgba(255,45,120,.7);background:linear-gradient(180deg,rgba(255,168,210,.28),rgba(255,45,120,.18));box-shadow:0 0 0 1px rgba(255,45,120,.25),0 6px 16px rgba(255,45,120,.18);color:#fff}
-@media (max-width:390px){.lang-pill{font-size:11px;padding:9px 4px}}
+.lang-pill{flex:1;min-width:0;min-height:44px;padding:10px 6px;border-radius:12px;font-size:13px;font-weight:800;text-align:center;cursor:pointer;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;line-height:1.25}
+.lang-pill.active{border-color:rgba(255,170,210,.9);background:linear-gradient(180deg,rgba(255,120,186,.92),rgba(196,20,100,.92));box-shadow:0 0 0 1px rgba(255,170,210,.3),0 6px 16px rgba(255,45,120,.22);color:#fff}
+@media (max-width:390px){.lang-pill{font-size:12px;padding:9px 4px}.header-lang .lang-pill{font-size:12px}}
+@media (min-width:720px){:root{--header-h:112px}.header{padding-left:18px;padding-right:18px}}
 
 </style>
 </head>
@@ -592,13 +598,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <!-- Header -->
 <div class="header">
-  <div class="header-logo">🌸 UC Shop · Nezuko</div>
-  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
-    <div class="online-badge">
-      <span class="online-dot"></span>
-      <span id="onlineCnt">0</span> онлайн
+  <div class="header-top">
+    <div class="header-logo">🌸 UC Shop · Nezuko</div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+      <div class="online-badge">
+        <span class="online-dot"></span>
+        <span id="onlineCnt">0</span> <span data-i18n="str">онлайн</span>
+      </div>
+      <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
     </div>
-    <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
+  </div>
+  <div class="header-lang" id="headerLangSwitch" role="group" aria-label="Мова інтерфейсу" data-i18n-aria="ui_language">
+    <button type="button" class="lang-pill active" data-lang="uk" onclick="setLanguage('uk')">🇺🇦 UA</button>
+    <button type="button" class="lang-pill" data-lang="ru" onclick="setLanguage('ru')">🇷🇺 RU</button>
+    <button type="button" class="lang-pill" data-lang="en" onclick="setLanguage('en')">🇬🇧 EN</button>
   </div>
 </div>
 
@@ -668,7 +681,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="nezuko-mood-emoji" id="nezukoMoodEmoji">🌸</div>
         <div>
           <div class="nezuko-mood-text" id="nezukoMoodText" data-i18n="str_9">Незуко чекає на твоє замовлення!</div>
-          <div class="nezuko-mood-sub" id="nezukoMoodSub">Настрій магазину • онлайн: <span id="nezukoOnlineCnt">—</span></div>
+          <div class="nezuko-mood-sub" id="nezukoMoodSub"><span data-i18n="mood_sub">Настрій магазину • онлайн:</span> <span id="nezukoOnlineCnt">—</span></div>
         </div>
       </div>
       <div id="saleBanner" style="display:none;background:linear-gradient(135deg,#7c3aed,#db2777);border-radius:12px;padding:10px 14px;margin-bottom:10px;text-align:center">
@@ -762,7 +775,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div id="mixOptions"></div>
       </div>
       <div class="card" id="mixTotals" style="display:none;text-align:center">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:4px;display:flex;align-items:center;justify-content:center;gap:4px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain;vertical-align:middle"> Разом у замовленні:</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:4px;display:flex;align-items:center;justify-content:center;gap:4px"><img src="/uc_icon.png" style="width:16px;height:16px;object-fit:contain;vertical-align:middle"> <span data-i18n="str_19">Разом у замовленні:</span></div>
         <div style="font-size:22px;font-weight:900;color:var(--acc)" id="mixTotalUC"></div>
         <div style="font-size:18px;font-weight:700;color:var(--success);margin-top:2px" id="mixTotalPrice"></div>
       </div>
@@ -892,7 +905,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card">
         <div class="section-title" style="margin-top:0" data-i18n="str_22">Замовлення</div>
         <div style="font-size:15px;font-weight:700;margin-bottom:6px" id="tgPayPackName"></div>
-        <div style="font-size:12px;color:var(--muted)">Telegram тег: <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
+        <div style="font-size:12px;color:var(--muted)"><span data-i18n="telegram_3">Telegram тег:</span> <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="tgPayAmt"></div>
         <div id="tgPayReferralBox" style="display:none;margin-top:10px">
@@ -1005,7 +1018,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="sub-tab pill-tab" data-svc="wheel" data-i18n="str_58">🎰 Рулетка</div>
         <div class="sub-tab pill-tab" data-svc="top" data-i18n="str_59">🏆 Топ</div>
         <div class="sub-tab pill-tab" data-svc="reviews" data-i18n="str_60">🌟 Відгуки</div>
-        <div class="sub-tab pill-tab" data-svc="points"><img src="/points_coin.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:3px"> Бали</div>
+        <div class="sub-tab pill-tab" data-svc="points"><img src="/points_coin.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:3px"> <span data-i18n="str_61">Бали</span></div>
         <div class="sub-tab pill-tab" data-svc="support" data-i18n="str_62">🆘 Підтримка</div>
         <div class="sub-tab pill-tab" data-svc="calc" data-i18n="str_63">🧮 Калькулятор</div>
         <div class="sub-tab pill-tab" data-svc="policy" data-i18n="str_64">📄 Політика</div>
@@ -1130,7 +1143,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="pts-bal-val" id="ptsBalance">0 <img src="/points_coin.png" style="width:36px;height:36px;object-fit:contain;vertical-align:middle"></div>
         <div class="pts-bal-lbl" data-i18n="str_94">Ваші бали</div>
       </div>
-      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/points_coin.png" style="width:16px;height:16px;object-fit:contain"> Магазин балів</div>
+      <div class="section-title" style="display:flex;align-items:center;gap:5px"><img src="/points_coin.png" style="width:16px;height:16px;object-fit:contain"> <span data-i18n="str_95">Магазин балів</span></div>
       <div id="ptsItems"></div>
     </div>
 
@@ -1187,7 +1200,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card" style="text-align:center;padding:20px 16px 16px">
         <div style="font-size:40px;margin-bottom:8px">🧮</div>
         <div style="font-size:17px;font-weight:800;margin-bottom:4px" data-i18n="uc_5">UC Калькулятор</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6">Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6" data-i18n-html="calc_hint_html">Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <input type="number" id="calcBudget" placeholder="Ваш бюджет (грн)" data-i18n-placeholder="str_139" min="1" max="500000" inputmode="numeric" style="flex:1" onkeydown="if(event.key==='Enter')runCalc()">
@@ -1237,16 +1250,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <!-- ═══ TAB: ПРОФІЛЬ ═══ -->
 <div id="tab-profile" class="tab">
   <div class="page" style="padding-top:6px">
-    <div class="pill-tab-sticky">
-      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю" data-i18n-aria="str_141">
-        <div class="pill-tab active" data-ptab="profile">Профіль</div>
-        <div class="pill-tab" data-ptab="achs">Досягнення <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
-        <div class="pill-tab" data-ptab="vip">VIP</div>
-      </div>
-    </div>
-
-    <div class="ptab active" id="ptab-profile">
-
     <div class="card lang-card" id="langCard">
       <div class="lang-card-title" data-i18n="ui_language">Мова інтерфейсу</div>
       <div class="lang-card-sub" data-i18n="ui_language_sub">Mini App і бот використовуватимуть обрану мову.</div>
@@ -1257,12 +1260,22 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       </div>
     </div>
 
+    <div class="pill-tab-sticky">
+      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю" data-i18n-aria="str_141">
+        <div class="pill-tab active" data-ptab="profile"><span data-i18n="str_114">Профіль</span></div>
+        <div class="pill-tab" data-ptab="achs"><span data-i18n="str_115">Досягнення</span> <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
+        <div class="pill-tab" data-ptab="vip">VIP</div>
+      </div>
+    </div>
+
+    <div class="ptab active" id="ptab-profile">
+
     <div class="profile-banner" style="position:relative">
       <div class="profile-avatar">🌸</div>
       <div class="profile-name" id="pName" data-i18n="str_116">Гравець</div>
       <div class="profile-mini" id="pId">ID: —</div>
       <div class="profile-stats-row">
-        <div class="pstat"><div class="pstat-val" style="color:var(--pts)" id="pPoints">0</div><div class="pstat-lbl" style="display:flex;align-items:center;justify-content:center;gap:2px"><img src="/points_coin.png" style="width:13px;height:13px;object-fit:contain"> балів</div></div>
+        <div class="pstat"><div class="pstat-val" style="color:var(--pts)" id="pPoints">0</div><div class="pstat-lbl" style="display:flex;align-items:center;justify-content:center;gap:2px"><img src="/points_coin.png" style="width:13px;height:13px;object-fit:contain"> <span data-i18n="str_117">балів</span></div></div>
         <div class="pstat" style="cursor:pointer" onclick="openProfilePane('achs')"><div class="pstat-val" style="color:var(--acc)" id="pAchs">0</div><div class="pstat-lbl" data-i18n="str_118">🏅 досягнень</div></div>
         <div class="pstat"><div class="pstat-val" style="color:#60a5fa" id="pDays">0</div><div class="pstat-lbl" data-i18n="str_119">📆 днів</div></div>
       </div>
@@ -1301,7 +1314,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="stats-grid">
       <div class="stat-box"><div class="stat-val" id="pSpent">0</div><div class="stat-lbl" data-i18n="str_124">💰 грн витрачено</div></div>
       <div class="stat-box"><div class="stat-val" id="pOrds">0</div><div class="stat-lbl" data-i18n="str_125">📦 замовлень</div></div>
-      <div class="stat-box"><div class="stat-val" id="pUC">0</div><div class="stat-lbl" style="display:flex;align-items:center;justify-content:center;gap:3px"><img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain"> UC донатовано</div></div>
+      <div class="stat-box"><div class="stat-val" id="pUC">0</div><div class="stat-lbl" style="display:flex;align-items:center;justify-content:center;gap:3px"><img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain"> <span data-i18n="uc_8">UC донатовано</span></div></div>
       <div class="stat-box"><div class="stat-val" style="font-size:13px" id="pSince">—</div><div class="stat-lbl" data-i18n="str_126">📅 в магазині з</div></div>
     </div>
     <div style="display:flex;justify-content:flex-end;margin:2px 0 8px">
@@ -1349,11 +1362,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <!-- Panel -->
   <div id="adminPanel" style="display:none">
     <div class="page" style="padding-top:8px">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 6px">
-        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
-        <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
-      </div>
-
       <div class="pill-tab-sticky">
         <div class="pill-tab-bar" id="adminCatBar" role="tablist" aria-label="Категорії адмінки">
           <div class="pill-tab active" data-admin-cat="orders">Замовлення <span class="pill-tab-badge" id="adminOrdersBadge"></span></div>
@@ -1388,10 +1396,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         </div>
       </div>
 
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0 8px">
+        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
+        <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
+      </div>
+
       <!-- Orders -->
       <div class="atab" id="atab-aords">
         <!-- Status filter tabs -->
-        <div class="sub-tabs" style="margin-bottom:10px;flex-wrap:wrap;gap:4px">
+        <div class="sub-tabs" style="margin-bottom:10px;flex-wrap:nowrap;gap:4px">
           <div class="sub-tab active" data-ostatus="pending" onclick="switchAOrdersStatus(this,'pending')">⏳ Очікують</div>
           <div class="sub-tab" data-ostatus="done" onclick="switchAOrdersStatus(this,'done')">✅ Виконані</div>
           <div class="sub-tab" data-ostatus="canceled" onclick="switchAOrdersStatus(this,'canceled')">❌ Відхилені</div>
@@ -2038,6 +2051,66 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 'use strict';
 const I18N = {
   "uk": {
+
+    "mood_sub": "Настрій магазину • онлайн:",
+    "calc_hint_html": "Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків",
+    "sale_cats": "Категорії: {cats}{exp}",
+    "sale_until": " · до {date}",
+    "happy_left": "Залишилось {m} хв {s} с",
+    "rise_warn_title": "⚠️ Важливо!",
+    "rise_warn_body": "Кожний набір купується лише <b>1 раз</b>.<br>Перед покупкою перевірте чи він у вас куплений. Після — пишіть нам чи можна його купити 💸",
+    "price_alert_title": "Сповістити про знижку",
+    "mix_base": "📦 Базовий: {pack}  —  {price}",
+    "mix_uc_together": "{n} UC разом",
+    "mix_disc_first": "✂️ Знижка {pct}% на перший пак · {n} паки разом",
+    "mix_packs_one": "{n} паки в одному замовленні",
+    "mix_first_disc": " (✂️ -{pct}% на 1-й пак)",
+    "repeat_order": "🔁 Повторити минуле замовлення",
+    "price_now": "{n} {cur} зараз",
+    "price_was": "раніше {n} {cur}",
+    "claim_uc": "🎁 Отримати {n} UC безкоштовно",
+    "claim_stars": "⭐ Отримати {n} Telegram Stars",
+    "buy_item": "Купити",
+    "ach_players": "{n} гравців · {pct}%",
+    "ach_players_got": "{n} гравців отримали · {pct}%",
+    "ach_got": "Отримано: {date}",
+    "calc_best": "📦 Найкраща комбінація",
+    "calc_for": "за {spent} {cur} · {ratio} UC/{cur}",
+    "calc_left": "залишок: {n} {cur}",
+    "calc_small": "❌ Бюджет замалий.<br>Мінімальний пак — {n} {cur}",
+    "ticket_created": "✅ Тікет #{id} створено!",
+    "ticket_rated": "Оцінено",
+    "no_messages": "Повідомлень ще немає",
+    "admin_lbl": "🛡 Адмін",
+    "ref_rules_dyn": "Запроси друга за своїм посиланням. З перших {max} оплачених замовлень друга ти отримуєш {pct}% від маржі в гривнях (до {maxuah} {cur} з одного друга). Вивід на картку від {min} {cur}.",
+    "ref_can_withdraw": "Можна вивести {n} {cur} на картку.",
+    "ref_need_withdraw": "Для виводу потрібно щонайменше {min} {cur}. Зараз {bal} {cur}.",
+    "ref_need_min": "Для виводу потрібно щонайменше {min} {cur}.",
+    "withdraw_sent": "Заявку #{id} на {n} {cur} надіслано",
+    "cart_bonus_title": "🎁 Бонус за суму кошика",
+    "checkin_line": "{progress}. Бонус {pct}% від {min} {cur}.",
+    "checkin_prize": "🔥 Знижка {pct}% уже в бонусах!",
+    "vip_active": "{name} активний до {until}. Персональні привілеї вже застосовуються автоматично.",
+    "vip_price_days": "{price} {cur} / {days} днів",
+    "vip_buy": "Оформити {name}",
+    "your_rank": "Твоє місце: #{n}",
+    "orders_short": "зам.",
+    "days_word": "днів",
+    "cancel": "Скасувати",
+    "confirm": "Підтвердити",
+    "delete_lbl": "Видалити",
+    "receipt_alt": "Квитанція",
+    "achievements_n": "🏅 Досягнення ({n})",
+    "spent_uah": "💰 грн",
+    "happy_hour_default": "🔥 Щасливі години",
+    "live_delivered": "✅ {when} видали {pack}",
+    "clan_applied": "Клан-закупка: −{pct}% застосовано",
+    "clan_need": "Додай ще {items} поз. або на {uah} {cur} для знижки клану −{pct}%",
+    "mood_sleepy": "Незуко відпочиває... тихенько роби замовлення 🌙",
+    "mood_sad": "Незуко сумує... вже давно не було замовлень",
+    "mood_excited": "Незуко в огні! Вже {n} замовлень сьогодні 🌸",
+    "mood_happy": "Незуко щаслива! {n} замовлення сьогодні ✨",
+    "mood_normal": "Незуко чекає на твоє замовлення!",
     "ui_language": "Мова інтерфейсу",
     "ui_language_sub": "Mini App і бот використовуватимуть обрану мову.",
     "lang_saved": "Мову збережено",
@@ -2427,6 +2500,66 @@ const I18N = {
     "crypto_memo_hint": "Memo / коментар: {memo}"
   },
   "ru": {
+
+    "mood_sub": "Настроение магазина • онлайн:",
+    "calc_hint_html": "Введите бюджет — я найду<br>самую выгодную комбинацию паков",
+    "sale_cats": "Категории: {cats}{exp}",
+    "sale_until": " · до {date}",
+    "happy_left": "Осталось {m} мин {s} с",
+    "rise_warn_title": "⚠️ Важно!",
+    "rise_warn_body": "Каждый набор покупается только <b>1 раз</b>.<br>Перед покупкой проверьте, куплен ли он у вас. После — напишите нам, можно ли его купить 💸",
+    "price_alert_title": "Сообщить о скидке",
+    "mix_base": "📦 Базовый: {pack}  —  {price}",
+    "mix_uc_together": "{n} UC вместе",
+    "mix_disc_first": "✂️ Скидка {pct}% на первый пак · {n} паки вместе",
+    "mix_packs_one": "{n} паки в одном заказе",
+    "mix_first_disc": " (✂️ -{pct}% на 1-й пак)",
+    "repeat_order": "🔁 Повторить прошлый заказ",
+    "price_now": "{n} {cur} сейчас",
+    "price_was": "раньше {n} {cur}",
+    "claim_uc": "🎁 Получить {n} UC бесплатно",
+    "claim_stars": "⭐ Получить {n} Telegram Stars",
+    "buy_item": "Купить",
+    "ach_players": "{n} игроков · {pct}%",
+    "ach_players_got": "{n} игроков получили · {pct}%",
+    "ach_got": "Получено: {date}",
+    "calc_best": "📦 Лучшая комбинация",
+    "calc_for": "за {spent} {cur} · {ratio} UC/{cur}",
+    "calc_left": "остаток: {n} {cur}",
+    "calc_small": "❌ Бюджет слишком мал.<br>Минимальный пак — {n} {cur}",
+    "ticket_created": "✅ Тикет #{id} создан!",
+    "ticket_rated": "Оценено",
+    "no_messages": "Сообщений ещё нет",
+    "admin_lbl": "🛡 Админ",
+    "ref_rules_dyn": "Пригласи друга по своей ссылке. С первых {max} оплаченных заказов друга ты получаешь {pct}% от маржи в гривнах (до {maxuah} {cur} с одного друга). Вывод на карту от {min} {cur}.",
+    "ref_can_withdraw": "Можно вывести {n} {cur} на карту.",
+    "ref_need_withdraw": "Для вывода нужно минимум {min} {cur}. Сейчас {bal} {cur}.",
+    "ref_need_min": "Для вывода нужно минимум {min} {cur}.",
+    "withdraw_sent": "Заявка #{id} на {n} {cur} отправлена",
+    "cart_bonus_title": "🎁 Бонус за сумму корзины",
+    "checkin_line": "{progress}. Бонус {pct}% от {min} {cur}.",
+    "checkin_prize": "🔥 Скидка {pct}% уже в бонусах!",
+    "vip_active": "{name} активен до {until}. Персональные привилегии уже применяются автоматически.",
+    "vip_price_days": "{price} {cur} / {days} дней",
+    "vip_buy": "Оформить {name}",
+    "your_rank": "Твоё место: #{n}",
+    "orders_short": "зак.",
+    "days_word": "дней",
+    "cancel": "Отмена",
+    "confirm": "Подтвердить",
+    "delete_lbl": "Удалить",
+    "receipt_alt": "Квитанция",
+    "achievements_n": "🏅 Достижения ({n})",
+    "spent_uah": "💰 грн",
+    "happy_hour_default": "🔥 Счастливые часы",
+    "live_delivered": "✅ {when} выдали {pack}",
+    "clan_applied": "Клан-закупка: −{pct}% применено",
+    "clan_need": "Добавь ещё {items} поз. или на {uah} {cur} для скидки клана −{pct}%",
+    "mood_sleepy": "Незуко отдыхает... тихо оформляй заказ 🌙",
+    "mood_sad": "Незуко грустит... давно не было заказов",
+    "mood_excited": "Незуко в огне! Уже {n} заказов сегодня 🌸",
+    "mood_happy": "Незуко счастлива! {n} заказа сегодня ✨",
+    "mood_normal": "Незуко ждёт твой заказ!",
     "ui_language": "Язык интерфейса",
     "ui_language_sub": "Mini App и бот будут использовать выбранный язык.",
     "lang_saved": "Язык сохранён",
@@ -2465,7 +2598,7 @@ const I18N = {
     "str_19": "Всего в заказе:",
     "str_20": "✅ Оформить заказ →",
     "str_21": "Продолжить без микса →",
-    "str_22": "Заказ",
+    "str_22": "Заказы",
     "id_3": "ID игрока:",
     "str_23": "Ник:",
     "str_24": "Оплатить реферальным балансом",
@@ -2816,6 +2949,66 @@ const I18N = {
     "crypto_memo_hint": "Memo / комментарий: {memo}"
   },
   "en": {
+
+    "mood_sub": "Shop mood • online:",
+    "calc_hint_html": "Enter a budget — I will find<br>the best pack combination",
+    "sale_cats": "Categories: {cats}{exp}",
+    "sale_until": " · until {date}",
+    "happy_left": "{m} min {s} s left",
+    "rise_warn_title": "⚠️ Important!",
+    "rise_warn_body": "Each pack can be bought only <b>once</b>.<br>Before buying, check whether you already own it. After that, message us to confirm you can buy it 💸",
+    "price_alert_title": "Notify me about a discount",
+    "mix_base": "📦 Base: {pack}  —  {price}",
+    "mix_uc_together": "{n} UC together",
+    "mix_disc_first": "✂️ {pct}% off the first pack · {n} packs together",
+    "mix_packs_one": "{n} packs in one order",
+    "mix_first_disc": " (✂️ -{pct}% on the 1st pack)",
+    "repeat_order": "🔁 Repeat last order",
+    "price_now": "{n} {cur} now",
+    "price_was": "previously {n} {cur}",
+    "claim_uc": "🎁 Claim {n} UC for free",
+    "claim_stars": "⭐ Claim {n} Telegram Stars",
+    "buy_item": "Buy",
+    "ach_players": "{n} players · {pct}%",
+    "ach_players_got": "{n} players earned this · {pct}%",
+    "ach_got": "Earned: {date}",
+    "calc_best": "📦 Best combination",
+    "calc_for": "for {spent} {cur} · {ratio} UC/{cur}",
+    "calc_left": "leftover: {n} {cur}",
+    "calc_small": "❌ Budget is too small.<br>The smallest pack is {n} {cur}",
+    "ticket_created": "✅ Ticket #{id} created!",
+    "ticket_rated": "Rated",
+    "no_messages": "No messages yet",
+    "admin_lbl": "🛡 Admin",
+    "ref_rules_dyn": "Invite a friend with your link. From your friend's first {max} paid orders you receive {pct}% of the margin (up to {maxuah} {cur} from one friend). Card withdrawal starts from {min} {cur}.",
+    "ref_can_withdraw": "You can withdraw {n} {cur} to a card.",
+    "ref_need_withdraw": "Withdrawal requires at least {min} {cur}. Current balance: {bal} {cur}.",
+    "ref_need_min": "Withdrawal requires at least {min} {cur}.",
+    "withdraw_sent": "Request #{id} for {n} {cur} was sent",
+    "cart_bonus_title": "🎁 Cart total bonus",
+    "checkin_line": "{progress}. Bonus {pct}% from {min} {cur}.",
+    "checkin_prize": "🔥 {pct}% discount is already in your bonuses!",
+    "vip_active": "{name} is active until {until}. Personal perks already apply automatically.",
+    "vip_price_days": "{price} {cur} / {days} days",
+    "vip_buy": "Get {name}",
+    "your_rank": "Your place: #{n}",
+    "orders_short": "ord.",
+    "days_word": "days",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "delete_lbl": "Delete",
+    "receipt_alt": "Receipt",
+    "achievements_n": "🏅 Achievements ({n})",
+    "spent_uah": "💰 UAH",
+    "happy_hour_default": "🔥 Happy hours",
+    "live_delivered": "✅ {when} delivered {pack}",
+    "clan_applied": "Clan purchase: −{pct}% applied",
+    "clan_need": "Add {items} more items or {uah} {cur} for a −{pct}% clan discount",
+    "mood_sleepy": "Nezuko is resting... place your order quietly 🌙",
+    "mood_sad": "Nezuko is sad... there have been no orders for a while",
+    "mood_excited": "Nezuko is on fire! Already {n} orders today 🌸",
+    "mood_happy": "Nezuko is happy! {n} orders today ✨",
+    "mood_normal": "Nezuko is waiting for your order!",
     "ui_language": "Interface language",
     "ui_language_sub": "The Mini App and the bot will use the selected language.",
     "lang_saved": "Language saved",
@@ -2854,7 +3047,7 @@ const I18N = {
     "str_19": "Total in the order:",
     "str_20": "✅ Place order →",
     "str_21": "Continue without mix →",
-    "str_22": "Order",
+    "str_22": "Orders",
     "id_3": "Player ID:",
     "str_23": "Nickname:",
     "str_24": "Pay with referral balance",
@@ -3231,7 +3424,58 @@ function tx(msg) {
   if (msg == null) return msg;
   const raw = String(msg);
   const key = UK_TO_KEY[raw];
-  return key ? t(key) : raw;
+  if (key) return t(key);
+  return displayPackName(raw);
+}
+function displayPackName(name) {
+  let text = String(name || '');
+  if (!text || currentLang === 'uk') return text;
+  const pairs = currentLang === 'en' ? [
+    ['Набір Підйом', 'Rise Pack'],
+    ['міні матеріалів', 'mini materials'],
+    ['міні емблем', 'mini emblems'],
+    ['Prime Plus 12 Місяців', 'Prime Plus 12 Months'],
+    ['Prime Plus 6 Місяців', 'Prime Plus 6 Months'],
+    ['Prime Plus 3 Місяці', 'Prime Plus 3 Months'],
+    ['Prime Plus 1 Місяць', 'Prime Plus 1 Month'],
+    ['Prime 12 Місяців', 'Prime 12 Months'],
+    ['Prime 6 Місяців', 'Prime 6 Months'],
+    ['Prime 3 Місяця', 'Prime 3 Months'],
+    ['Prime 1 Місяць', 'Prime 1 Month'],
+    ['Бонус Пасс', 'Bonus Pass'],
+    ['VIP Завойовник', 'VIP Conqueror'],
+    ['VIP Імператор', 'VIP Emperor'],
+    ['VIP Сквад', 'VIP Squad'],
+    ['Місяців', 'Months'],
+    ['Місяці', 'Months'],
+    ['Місяця', 'Months'],
+    ['Місяць', 'Month'],
+    ['30 днів', '30 days'],
+    ['Мікс UC', 'UC Mix'],
+    [' грн', ' UAH']
+  ] : [
+    ['Набір Підйом', 'Набор Подъём'],
+    ['міні матеріалів', 'мини-материалов'],
+    ['міні емблем', 'мини-эмблем'],
+    ['Prime Plus 12 Місяців', 'Prime Plus 12 Месяцев'],
+    ['Prime Plus 6 Місяців', 'Prime Plus 6 Месяцев'],
+    ['Prime Plus 3 Місяці', 'Prime Plus 3 Месяца'],
+    ['Prime Plus 1 Місяць', 'Prime Plus 1 Месяц'],
+    ['Prime 12 Місяців', 'Prime 12 Месяцев'],
+    ['Prime 6 Місяців', 'Prime 6 Месяцев'],
+    ['Prime 3 Місяця', 'Prime 3 Месяца'],
+    ['Prime 1 Місяць', 'Prime 1 Месяц'],
+    ['VIP Завойовник', 'VIP Завоеватель'],
+    ['VIP Імператор', 'VIP Император'],
+    ['Місяців', 'Месяцев'],
+    ['Місяці', 'Месяца'],
+    ['Місяця', 'Месяца'],
+    ['Місяць', 'Месяц'],
+    ['30 днів', '30 дней'],
+    ['Мікс UC', 'Микс UC']
+  ];
+  pairs.forEach(([src, dst]) => { if (text.includes(src)) text = text.split(src).join(dst); });
+  return text;
 }
 function currencyLabel() {
   return t('currency') || 'грн';
@@ -3267,7 +3511,12 @@ function applyI18n(root) {
   scope.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
     const val = t(key);
-    if (val && el.children.length === 0) el.textContent = val;
+    if (!val) return;
+    if (el.children.length === 0) el.textContent = val;
+    else {
+      const textNode = [...el.childNodes].find(n => n.nodeType === 3 && String(n.nodeValue || '').trim());
+      if (textNode) textNode.nodeValue = val;
+    }
   });
   scope.querySelectorAll('[data-i18n-html]').forEach(el => {
     const key = el.getAttribute('data-i18n-html');
@@ -3287,11 +3536,6 @@ function applyI18n(root) {
   document.querySelectorAll('.lang-pill').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
   });
-  const profilePill = document.querySelector('[data-ptab="profile"]');
-  if (profilePill && profilePill.childNodes.length) {
-    const label = t(UK_TO_KEY['Профіль'] || 'str_114');
-    if (label) profilePill.childNodes[0].nodeValue = label;
-  }
 }
 function refreshLocalizedViews() {
   applyI18n();
@@ -3315,10 +3559,26 @@ function refreshLocalizedViews() {
   try { if (typeof renderCheckoutDiscountSelector === 'function') renderCheckoutDiscountSelector(); } catch (e) {}
   try { if (typeof applyCheckoutDiscountUi === 'function' && document.getElementById('shopPay') && document.getElementById('shopPay').style.display !== 'none' && _payDiscountReady) applyCheckoutDiscountUi(); } catch (e) {}
   try { if (typeof renderTgPayMethodUi === 'function' && document.getElementById('shopTgPay') && document.getElementById('shopTgPay').style.display !== 'none') renderTgPayMethodUi(); } catch (e) {}
+  try { if (typeof loadBonuses === 'function') loadBonuses(); } catch (e) {}
+  try { if (typeof loadTickets === 'function') loadTickets(); } catch (e) {}
+  try { if (typeof loadReferral === 'function') loadReferral(); } catch (e) {}
+  try { if (typeof initWheel === 'function') initWheel(); } catch (e) {}
+  try { if (typeof loadPointsShop === 'function') loadPointsShop(); } catch (e) {}
+  try { if (typeof loadAchievements === 'function') loadAchievements(); } catch (e) {}
+  try { if (typeof loadTop === 'function') loadTop(); } catch (e) {}
+  try { if (typeof loadReviews === 'function') loadReviews(); } catch (e) {}
+  try { if (typeof renderSavedPlayerChips === 'function') renderSavedPlayerChips(); } catch (e) {}
+  try { if (typeof renderRepeatOrderCard === 'function') renderRepeatOrderCard(); } catch (e) {}
+  try {
+    const calcRes = document.getElementById('calcResult');
+    if (calcRes && calcRes.innerHTML && typeof runCalc === 'function' && document.getElementById('calcBudget')?.value) runCalc();
+  } catch (e) {}
+  try { if (typeof loadPolicy === 'function') loadPolicy(); } catch (e) {}
 }
 async function setLanguage(lang) {
   if (!I18N_LANGS.includes(lang)) return;
   currentLang = lang;
+  try { lazyLoaded = {}; } catch (e) {}
   try { localStorage.setItem(I18N_STORE, lang); } catch (e) {}
   applyI18n();
   refreshLocalizedViews();
@@ -3334,6 +3594,7 @@ function syncLanguageFromServer(lang) {
   }
   currentLang = lang;
   try { localStorage.setItem(I18N_STORE, lang); } catch (e) {}
+  try { lazyLoaded = {}; } catch (e) {}
   applyI18n();
   refreshLocalizedViews();
 }
@@ -3655,7 +3916,7 @@ function telegramInitData() {
 }
 
 async function api(path, method = 'GET', body = null) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json', 'X-App-Lang': currentLang };
   const initData = telegramInitData();
   if (initData) headers['X-Telegram-Init-Data'] = initData;
   if (adminPass) {
@@ -3698,7 +3959,7 @@ const PN_TITLES = { get order_done(){return t(UK_TO_KEY['Замовлення в
 function showPushNotif(message, type) {
   const wrap = document.getElementById('pnWrap');
   const icon = PN_ICONS[type] || '🔔';
-  const title = PN_TITLES[type] || 'Сповіщення';
+  const title = PN_TITLES[type] || t('str_147');
   const el = document.createElement('div');
   el.className = 'pn';
   el.innerHTML = `<div class="pn-icon">${icon}</div><div class="pn-body"><div class="pn-app">UC SHOP · ${title.toUpperCase()}</div><div class="pn-msg">${message.replace(/</g,'&lt;')}</div></div>`;
@@ -3720,6 +3981,16 @@ async function pollNotifications() {
 let _sseSource = null;
 let _sseFallbackTimer = null;
 
+function localizedMoodText(m) {
+  const n = Number(m && m.orders_today || 0);
+  const mood = (m && m.mood) || '';
+  if (mood === 'sleepy') return t('mood_sleepy');
+  if (mood === 'sad') return t('mood_sad');
+  if (mood === 'excited') return t('mood_excited', {n});
+  if (mood === 'happy') return t('mood_happy', {n});
+  if (mood === 'normal') return t('mood_normal');
+  return tx((m && m.text) || '');
+}
 function updateNezukoMood(m) {
   if (!m) return;
   const card = document.getElementById('nezukoMoodCard');
@@ -3727,7 +3998,7 @@ function updateNezukoMood(m) {
   const textEl = document.getElementById('nezukoMoodText');
   if (!card || !emojiEl || !textEl) return;
   emojiEl.textContent = m.emoji || '🌸';
-  textEl.textContent = m.text || '';
+  textEl.textContent = localizedMoodText(m);
   card.className = 'nezuko-mood-card mood-' + (m.mood || 'normal');
 }
 
@@ -3736,6 +4007,7 @@ function startSSE() {
   const headers = {};
   const initData = telegramInitData();
   if (initData) headers['X-Telegram-Init-Data'] = initData;
+  headers['X-App-Lang'] = currentLang;
   try {
     const controller = new AbortController();
     _sseSource = { close() { try { controller.abort(); } catch(_){} } };
@@ -4205,9 +4477,9 @@ function applySaleBanner(sale) {
   if (!banner) return;
   if (sale) {
     const cats = (sale.categories || []).join(', ');
-    const exp = sale.expires ? ` · до ${sale.expires}` : '';
+    const exp = sale.expires ? t('sale_until', {date: sale.expires}) : '';
     document.getElementById('saleBannerText').textContent = `🎉 ${sale.name} — -${sale.pct}%`;
-    document.getElementById('saleBannerSub').textContent = `Категорії: ${cats}${exp}`;
+    document.getElementById('saleBannerSub').textContent = t('sale_cats', {cats, exp});
     banner.style.display = 'block';
   } else {
     banner.style.display = 'none';
@@ -4280,7 +4552,7 @@ api('/api/prices').then(r => {
 });
 
 function stripPackPrice(name) {
-  return String(name || '').replace(/\s*-\s*\d+\s*грн(?:\s*\([^)]*\))?\s*$/i, '').trim();
+  return displayPackName(String(name || '').replace(/\s*-\s*\d+\s*(?:грн|UAH)(?:\s*\([^)]*\))?\s*$/i, '').trim());
 }
 
 async function refreshShopPrices(force=true) {
@@ -4296,11 +4568,11 @@ async function refreshShopPrices(force=true) {
       const rateEl = document.getElementById('tgStarsRateDisplay');
       if (rateEl) rateEl.textContent = t('stars_rate', {rate: tgStarsRate, cur: currencyLabel()});
       const minHint = document.getElementById('tgStarsMinHint');
-      if (minHint) minHint.textContent = `Мінімальна кількість: ${tgStarsMin} зірок`;
+      if (minHint) minHint.textContent = t('stars_min', {n: tgStarsMin});
       const starsInput = document.getElementById('starsAmountInput');
       if (starsInput) {
         starsInput.min = String(tgStarsMin);
-        starsInput.placeholder = `Введіть кількість (мін. ${tgStarsMin})`;
+        starsInput.placeholder = t('stars_min_input', {n: tgStarsMin});
       }
     }
   } catch (e) {}
@@ -4381,10 +4653,10 @@ function renderPackList(cat) {
   if (curCat !== cat) return;
   const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
   document.getElementById('packTitle').innerHTML = localizedCatLabel(cat);
-  const riseNote = cat === 'rise'
+    const riseNote = cat === 'rise'
     ? `<div class="card" style="margin-bottom:10px;padding:12px 14px;border-color:rgba(255,209,102,.3);background:linear-gradient(135deg,#1a1000,#201600)">
-        <div style="font-size:13px;font-weight:700;color:#ffd166;margin-bottom:4px">⚠️ Важливо!</div>
-        <div style="font-size:12px;color:rgba(255,255,255,.7);line-height:1.5">Кожний набір купується лише <b>1 раз</b>.<br>Перед покупкою перевірте чи він у вас куплений. Після — пишіть нам чи можна його купити 💸</div>
+        <div style="font-size:13px;font-weight:700;color:#ffd166;margin-bottom:4px">${t('rise_warn_title')}</div>
+        <div style="font-size:12px;color:rgba(255,255,255,.7);line-height:1.5">${t('rise_warn_body')}</div>
       </div>` : '';
   const crownImg = '<img src="/prime_crown.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:2px">';
   const ucImg = '<img src="/uc_icon.png" style="width:15px;height:15px;object-fit:contain;vertical-align:middle;margin-right:2px">';
@@ -4403,7 +4675,7 @@ function renderPackList(cat) {
       ? `<span class="pack-price"><s style="opacity:.5;font-size:.85em">${base}</s> <span style="color:#f9a8d4">${money(shown)}</span> <span style="font-size:.75em;color:#a78bfa">-${pct}%</span></span>`
       : `<span class="pack-price">${money(base)}</span>`;
     const bell = isUcCat
-      ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="Сповістити про знижку" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
+      ? `<button type="button" class="bell-btn${priceAlertPacks.has(p) ? ' on' : ''}" title="${esc(t('price_alert_title'))}" onclick="event.stopPropagation();togglePackPriceAlert(${JSON.stringify(p).replace(/"/g, '&quot;')})">🔔</button>`
       : '';
     return `<div class="pack-item" onclick="selectPack(${JSON.stringify(p).replace(/"/g, '&quot;')})">
        <span class="pack-name">${packNameHtml(p)}</span>
@@ -4672,7 +4944,7 @@ function goToPayment() {
   if (!gnick) { toast('Введіть ваш нік в PUBG Mobile', 'error'); return; }
   if (curCat === 'uc' || (curPack && CAT_FILTER.uc(curPack))) {
     mixExtra = []; mixCounts = {};
-    document.getElementById('mixBase').textContent = `📦 Базовий: ${stripPackPrice(curPack)}  —  ${prices[curPack] || 0} грн`;
+    document.getElementById('mixBase').textContent = t('mix_base', {pack: stripPackPrice(curPack), price: money(prices[curPack] || 0)});
     const ucPacks = Object.keys(prices).filter(k => CAT_FILTER.uc(k));
     _mixUcPacks.length = 0;
     ucPacks.forEach(p => _mixUcPacks.push(p));
@@ -4680,7 +4952,7 @@ function goToPayment() {
       <div style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;margin-bottom:6px;background:var(--card);border:1px solid var(--border)">
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(stripPackPrice(p))}</div>
-          <div style="font-size:12px;color:var(--acc);font-weight:700">${prices[p]} грн</div>
+          <div style="font-size:12px;color:var(--acc);font-weight:700">${money(prices[p])}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
           <button onclick="setMixCount(${i},-1)" style="width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-size:18px;line-height:1;cursor:pointer">−</button>
@@ -4722,8 +4994,8 @@ function updateMixTotals() {
   const totEl = document.getElementById('mixTotals');
   if (mixExtra.length > 0) {
     totEl.style.display = '';
-    document.getElementById('mixTotalUC').textContent = totalUC + ' UC разом';
-    document.getElementById('mixTotalPrice').textContent = totalPrice + ' грн' + (pct > 0 ? ` (✂️ -${pct}% на 1-й пак)` : '') + (clan.hint ? ` · ${clan.hint}` : '');
+    document.getElementById('mixTotalUC').textContent = t('mix_uc_together', {n: totalUC});
+    document.getElementById('mixTotalPrice').textContent = money(totalPrice) + (pct > 0 ? t('mix_first_disc', {pct}) : '') + (clan.hint ? ` · ${tx(clan.hint)}` : '');
   } else {
     totEl.style.display = 'none';
   }
@@ -4760,13 +5032,13 @@ function goToPaymentDirect() {
     const totalUC = allPacks.reduce((s, p) => {
       const m = p.match(/(\d+)\s*UC/); return s + (m ? parseInt(m[1]) : 0);
     }, 0);
-    mixFinalPack = `🎮 Мікс UC: ${ucLabels.join(' + ')} (${totalUC} UC)`;
+    mixFinalPack = `🎮 ${displayPackName('Мікс UC')}: ${ucLabels.join(' + ')} (${totalUC} UC)`;
     mixFinalAmount = totalPrice;
     document.getElementById('payPackName').textContent = mixFinalPack;
     document.getElementById('payAmt').textContent = money(totalPrice);
     const discLine = pct > 0
-      ? `✂️ Знижка ${pct}% на перший пак · <img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки разом`
-      : `<img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${allPacks.length} паки в одному замовленні`;
+      ? `${t('mix_disc_first', {pct, n: allPacks.length})} · <img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle">`
+      : `<img src="/uc_icon.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"> ${t('mix_packs_one', {n: allPacks.length})}`;
     document.getElementById('payDisc').innerHTML = discLine;
   } else {
     mixFinalPack = ''; mixFinalAmount = 0;
@@ -4957,7 +5229,7 @@ function onReceiptFilePicked(prefix) {
   const url = URL.createObjectURL(file);
   _receiptPreviewUrls[prefix] = url;
   preview.style.display = 'block';
-  preview.innerHTML = `<img src="${url}" alt="Квитанція" style="max-width:100%;max-height:160px;border-radius:10px;border:1px solid var(--border)">`;
+  preview.innerHTML = `<img src="${url}" alt="${esc(t('receipt_alt'))}" style="max-width:100%;max-height:160px;border-radius:10px;border:1px solid var(--border)">`;
 }
 
 function receiptUrlValue(prefix) {
@@ -4973,17 +5245,17 @@ async function uploadReceiptFile(file) {
   fd.append('receipt_image', file, file.name || 'receipt.jpg');
   const initData = telegramInitData();
   if (initData) fd.append('init_data', initData);
-  const headers = {};
+  const headers = { 'X-App-Lang': currentLang };
   if (initData) headers['X-Telegram-Init-Data'] = initData;
   try {
     const r = await fetch(BASE + '/api/upload-receipt', { method: 'POST', headers, body: fd });
     const text = await r.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-    if (!data || typeof data !== 'object') return { ok: false, error: `Помилка сервера (${r.status})` };
+    if (!data || typeof data !== 'object') return { ok: false, error: t('server_error', {status: r.status}) };
     return data;
   } catch (e) {
-    return { ok: false, error: 'Не вдалося завантажити скріншот. Спробуйте ще раз.' };
+    return { ok: false, error: t('str_150') };
   }
 }
 
@@ -5247,8 +5519,8 @@ function renderPremiumPacks() {
   if (!el) return;
   el.innerHTML = tgPremiumPacks.map(p => `
     <div id="tgprem-${p.id}" class="pack-item" style="cursor:pointer;border:2px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:8px;transition:border-color .15s,background .15s" onclick="selectTgPremPack('${p.id}')">
-      <span class="pack-name" style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px"><img src="/tg_premium.png" class="tg-pack-icon" alt="" draggable="false"> ${esc(p.label)}</span>
-      <span class="pack-price" style="font-size:16px;font-weight:900;color:#7ab4ff">${p.price} грн</span>
+      <span class="pack-name" style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px"><img src="/tg_premium.png" class="tg-pack-icon" alt="" draggable="false"> ${esc(tx(p.label))}</span>
+      <span class="pack-price" style="font-size:16px;font-weight:900;color:#7ab4ff">${money(p.price)}</span>
     </div>`).join('');
 }
 
@@ -5554,7 +5826,7 @@ async function addToCart(pack) {
 async function loadCart() {
   const el = document.getElementById('cartList');
   if (!el) return;
-  if (!uid) { el.innerHTML = '<div class="empty" data-i18n="telegram_5">Відкрийте через Telegram</div>'; return; }
+  if (!uid) { el.innerHTML = '<div class="empty" data-i18n="telegram_5">Відкрийте через Telegram</div>'; applyI18n(el); return; }
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api(`/api/cart?user_id=${uid}`);
   const items = r.items || [];
@@ -5652,7 +5924,7 @@ async function loadOrders() {
         <span class="order-id">#${esc(o.id)}</span>
         <span class="status-badge ${cls[o.status]||''}">${lbl[o.status]||o.status}</span>
       </div>
-      <div class="order-pack">${esc(o.pack)}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
+      <div class="order-pack">${esc(displayPackName(o.pack))}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
       <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${money(o.amount)}${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} ${currencyLabel()}` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
@@ -5733,7 +6005,7 @@ function solveUcBundleJs(target) {
     pack_keys: combo.map(x => x.pack),
     total_uc: chosen[1],
     total_price: bestCost[chosen[1]],
-    breakdown: `${breakdown} = ${chosen[1]} UC · ${bestCost[chosen[1]]} грн`,
+    breakdown: `${breakdown} = ${chosen[1]} UC · ${money(bestCost[chosen[1]])}`,
   };
 }
 
@@ -5759,9 +6031,10 @@ function renderSavedPlayerChips() {
   const chips = savedPlayers.map(p => {
     const active = current && current === p.player_id ? ' active' : '';
     return `<button type="button" class="chip${active}" onclick="fillSavedPlayer('${esc(p.player_id)}')">${esc(p.label || 'ID')} · ${esc(p.player_id)}</button>` +
-      `<button type="button" class="chip ghost" onclick="deleteSavedPlayer('${esc(p.player_id)}')" title="Видалити">✕</button>`;
+      `<button type="button" class="chip ghost" onclick="deleteSavedPlayer('${esc(p.player_id)}')" title="${esc(t('delete_lbl'))}">✕</button>`;
   }).join('');
   box.innerHTML = chips + `<button type="button" class="chip" onclick="addSavedPlayerPrompt()" data-i18n="id_8">+ Додати ID</button>`;
+  applyI18n(box);
 }
 
 function fillSavedPlayer(pid) {
@@ -5835,14 +6108,14 @@ function renderRepeatOrderCard() {
   const hist = lastUcOrder.amount;
   let priceText = '';
   if (live != null && live !== '') {
-    priceText = `${live} грн зараз`;
-    if (hist && String(hist) !== String(live)) priceText += ` · раніше ${hist} грн`;
+    priceText = t('price_now', {n: live, cur: currencyLabel()});
+    if (hist && String(hist) !== String(live)) priceText += ` · ${t('price_was', {n: hist, cur: currencyLabel()})}`;
   } else {
-    priceText = `${hist || ''} грн`;
+    priceText = money(hist || '');
   }
-  card.innerHTML = `<h4>🔁 Повторити минуле замовлення</h4>
+  card.innerHTML = `<h4>${t('repeat_order')}</h4>
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(packLabel)} · ID ${esc(lastUcOrder.player_id || '—')} · ${esc(priceText)}</div>
-    <button class="btn" onclick="repeatLastOrder()">🔁 Повторити минуле замовлення</button>`;
+    <button class="btn" onclick="repeatLastOrder()">${t('repeat_order')}</button>`;
 }
 
 async function repeatLastOrder() {
@@ -5880,13 +6153,13 @@ function renderUcBundle() {
   ucBundlePackKeys = [];
   if (!resultEl) return;
   if (target <= 0) {
-    resultEl.textContent = 'Введи бажану кількість UC';
+    resultEl.textContent = t('uc_10');
     if (btn) btn.style.display = 'none';
     return;
   }
   const solved = solveUcBundleJs(target);
   if (!solved) {
-    resultEl.textContent = 'Не вдалося підібрати набір';
+    resultEl.textContent = t('str_181');
     if (btn) btn.style.display = 'none';
     return;
   }
@@ -5947,7 +6220,7 @@ async function loadLiveFeed() {
     const item = liveFeedItems[liveFeedIdx % liveFeedItems.length];
     liveFeedIdx += 1;
     const rating = item.rating ? ` · ⭐ ${item.rating}` : '';
-    strip.textContent = `✅ ${item.relative || ''} видали ${item.pack}${rating}`.replace(/\s+/g, ' ').trim();
+    strip.textContent = t('live_delivered', {when: tx(item.relative || ''), pack: displayPackName(item.pack || '')}) + rating;
   };
   paint();
   strip.style.display = '';
@@ -6000,11 +6273,11 @@ async function loadBonuses() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/bonuses?user_id=' + uid);
   const bonuses = r.bonuses || [];
-  if (!bonuses.length) el.innerHTML = '<div class="empty" data-i18n="str_184">Активних бонусів немає</div>';
+  if (!bonuses.length) { el.innerHTML = '<div class="empty" data-i18n="str_184">Активних бонусів немає</div>'; applyI18n(el); }
   else {
     el.innerHTML = bonuses.map(b => `
     <div class="card" style="margin-bottom:8px;padding:12px 14px">
-      <div style="font-size:13px;font-weight:600">${esc(b.name)}</div>
+      <div style="font-size:13px;font-weight:600">${esc(tx(b.name))}</div>
       <div style="font-size:11px;color:var(--muted)">×${b.count}</div>
     </div>`).join('');
     staggerShow([...el.querySelectorAll('.card')], 50);
@@ -6012,21 +6285,21 @@ async function loadBonuses() {
   // Free UC buttons
   let freeHtml = '';
   for (const b of bonuses) {
-    if (b.type === 'free_uc_30') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(30,'free_uc_30')">🎁 Отримати 30 UC безкоштовно</button>`;
-    if (b.type === 'free_uc_60') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(60,'free_uc_60')">🎁 Отримати 60 UC безкоштовно</button>`;
-    if (b.type === 'free_uc_120') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(120,'free_uc_120')">🎁 Отримати 120 UC безкоштовно</button>`;
-    if (b.type === 'stars_50_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(50,'stars_50_prize')">⭐ Отримати 50 Telegram Stars</button>`;
-    if (b.type === 'stars_100_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(100,'stars_100_prize')">⭐ Отримати 100 Telegram Stars</button>`;
-    if (b.type === 'stars_150_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(150,'stars_150_prize')">⭐ Отримати 150 Telegram Stars</button>`;
-    if (b.type === 'stars_200_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(200,'stars_200_prize')">⭐ Отримати 200 Telegram Stars</button>`;
+    if (b.type === 'free_uc_30') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(30,'free_uc_30')">${t('claim_uc', {n: 30})}</button>`;
+    if (b.type === 'free_uc_60') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(60,'free_uc_60')">${t('claim_uc', {n: 60})}</button>`;
+    if (b.type === 'free_uc_120') freeHtml += `<button class="btn mt-8" onclick="claimFreeUC(120,'free_uc_120')">${t('claim_uc', {n: 120})}</button>`;
+    if (b.type === 'stars_50_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(50,'stars_50_prize')">${t('claim_stars', {n: 50})}</button>`;
+    if (b.type === 'stars_100_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(100,'stars_100_prize')">${t('claim_stars', {n: 100})}</button>`;
+    if (b.type === 'stars_150_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(150,'stars_150_prize')">${t('claim_stars', {n: 150})}</button>`;
+    if (b.type === 'stars_200_prize') freeHtml += `<button class="btn mt-8" style="background:linear-gradient(135deg,#f59e0b,#fbbf24)" onclick="claimStars(200,'stars_200_prize')">${t('claim_stars', {n: 200})}</button>`;
   }
   document.getElementById('freeUcSection').innerHTML = freeHtml;
 }
 
 function claimFreeUC(uc, bt) {
   showDoubleInputModal(
-    `🎁 Отримати ${uc} UC безкоштовно`,
-    'Ігровий ID (5–16 цифр)', 'Нік в PUBG Mobile',
+    t('claim_uc', {n: uc}),
+    t('id_5_16'), t('pubg_mobile_3'),
     async (pid, pnick) => {
       if (!pid || pid.trim().length < 5) { toast('Невірний ігровий ID', 'error'); return false; }
       if (!pnick || !pnick.trim()) { toast('Введіть ваш нік', 'error'); return false; }
@@ -6039,8 +6312,8 @@ function claimFreeUC(uc, bt) {
 
 function claimStars(count, bt) {
   showInputModal(
-    `⭐ Отримати ${count} Stars`,
-    'Ваш @тег Telegram (без @)',
+    t('claim_stars', {n: count}),
+    t('telegram_6'),
     async (tag) => {
       tag = tag.trim().replace(/^@/, '');
       if (!tag || tag.length < 3) { toast('Введіть коректний @тег', 'error'); return false; }
@@ -6066,7 +6339,7 @@ function formatUah(value) {
 }
 
 function referralStatusLabel(status) {
-  return { pending: 'Очікує виплати', paid: 'Виплачено', rejected: 'Відхилено' }[status] || status || '—';
+  return { pending: t('str_187'), paid: t('str_188'), rejected: t('str_189') }[status] || status || '—';
 }
 
 async function loadReferral() {
@@ -6081,14 +6354,14 @@ async function loadReferral() {
   const minWithdraw = r.min_withdraw_uah ?? 50;
   const rules = document.getElementById('refRules');
   if (rules) {
-    rules.textContent = `Запроси друга за своїм посиланням. З перших ${maxOrders} оплачених замовлень друга ти отримуєш ${marginPct}% від маржі в гривнях (до ${maxUah} грн з одного друга). Вивід на картку від ${minWithdraw} грн.`;
+    rules.textContent = t('ref_rules_dyn', {max: maxOrders, pct: marginPct, maxuah: maxUah, min: minWithdraw, cur: currencyLabel()});
   }
   if (!r.ok) {
     document.getElementById('refInv').textContent = '—';
     document.getElementById('refBal').textContent = '—';
     document.getElementById('refEarned').textContent = '—';
     const hint = document.getElementById('refWithdrawHint');
-    if (hint) hint.textContent = `Для виводу потрібно щонайменше ${minWithdraw} грн.`;
+    if (hint) hint.textContent = t('ref_need_min', {min: minWithdraw, cur: currencyLabel()});
     const btn = document.getElementById('refWithdrawBtn');
     const input = document.getElementById('refCardInput');
     if (btn) btn.disabled = true;
@@ -6105,8 +6378,8 @@ async function loadReferral() {
   const input = document.getElementById('refCardInput');
   if (hint) {
     hint.textContent = canWithdraw
-      ? `Можна вивести ${formatUah(balance)} грн на картку.`
-      : `Для виводу потрібно щонайменше ${minWithdraw} грн. Зараз ${formatUah(balance)} грн.`;
+      ? t('ref_can_withdraw', {n: formatUah(balance), cur: currencyLabel()})
+      : t('ref_need_withdraw', {min: minWithdraw, bal: formatUah(balance), cur: currencyLabel()});
   }
   if (btn) btn.disabled = !canWithdraw;
   if (input) input.disabled = !canWithdraw;
@@ -6115,11 +6388,12 @@ async function loadReferral() {
   if (list) {
     if (!items.length) {
       list.innerHTML = '<div class="empty" data-i18n="str_79">Поки немає заявок</div>';
+      applyI18n(list);
     } else {
       list.innerHTML = items.map(item => (
         `<div class="card" style="margin-bottom:8px">
           <div style="display:flex;justify-content:space-between;gap:8px">
-            <b>#${item.id} · ${formatUah(item.amount_uah)} грн</b>
+            <b>#${item.id} · ${formatUah(item.amount_uah)} ${currencyLabel()}</b>
             <span style="font-size:12px;color:var(--muted)">${referralStatusLabel(item.status)}</span>
           </div>
           <div style="font-size:12px;color:var(--muted);margin-top:4px">${item.card_number || ''} · ${item.created_at || ''}</div>
@@ -6162,7 +6436,7 @@ async function submitReferralWithdraw() {
   }
   const r = await api('/api/referral-withdraw', 'POST', { user_id: uid, card_number: card, username: uname });
   if (r.ok) {
-    toast(`Заявку #${r.id} на ${formatUah(r.amount_uah)} грн надіслано`, 'success');
+    toast(t('withdraw_sent', {id: r.id, n: formatUah(r.amount_uah), cur: currencyLabel()}), 'success');
     if (input) input.value = '';
     loadReferral();
   } else {
@@ -6208,7 +6482,7 @@ function renderTape(tapeEl, items) {
   tapeEl.innerHTML = items.map(p => `
     <div class="wheel-item ri-${p.rarity}">
       <div class="wheel-item-icon">${prizeEmoji(p)}</div>
-      <div class="wheel-item-name" style="color:${rarityColor(p.rarity)}">${esc(p.name)}</div>
+      <div class="wheel-item-name" style="color:${rarityColor(p.rarity)}">${esc(tx(p.name))}</div>
     </div>`).join('');
 }
 
@@ -6230,7 +6504,7 @@ function animateToPosition(tapeEl, winnerIdx, containerW) {
 function renderPrizeLegend(prizes, elId) {
   document.getElementById(elId).innerHTML = prizes.map(p => `
     <div class="prize-chip" style="background:${p.rarity==='legendary'?'var(--leg-bg)':p.rarity==='epic'?'var(--epic-bg)':p.rarity==='rare'?'var(--rare-bg)':'#1a1a1a'};border-color:${rarityColor(p.rarity)};color:${rarityColor(p.rarity)}">
-      ${prizeEmoji(p)} ${p.name} <span style="opacity:.6">${p.weight}%</span>
+      ${prizeEmoji(p)} ${esc(tx(p.name))} <span style="opacity:.6">${p.weight}%</span>
     </div>`).join('');
 }
 
@@ -6359,13 +6633,13 @@ async function loadTop() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/top');
   const top = r.top || [];
-  if (!top.length) { el.innerHTML = '<div class="empty" data-i18n="str_200">Поки немає даних</div>'; return; }
+  if (!top.length) { el.innerHTML = '<div class="empty" data-i18n="str_200">Поки немає даних</div>'; applyI18n(el); return; }
   const medals = ['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣','🔟'];
   el.innerHTML = top.map((t, i) => `
     <div class="top-row">
       <div class="top-medal">${medals[i] || (i+1)}</div>
       <div class="top-name">${esc(t.name)}</div>
-      <div class="top-sum">${t.total} грн</div>
+      <div class="top-sum">${money(t.total)}</div>
     </div>`).join('');
 }
 
@@ -6375,7 +6649,7 @@ async function loadReviews() {
   el.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   const r = await api('/api/reviews');
   const revs = r.reviews || [];
-  if (!revs.length) { el.innerHTML = '<div class="empty" data-i18n="str_201">Відгуків ще немає</div>'; return; }
+  if (!revs.length) { el.innerHTML = '<div class="empty" data-i18n="str_201">Відгуків ще немає</div>'; applyI18n(el); return; }
   el.innerHTML = revs.map(rv => `
     <div class="card" style="margin-bottom:8px;padding:12px 14px">
       <div style="font-size:11px;font-weight:700;color:var(--acc);margin-bottom:4px">${esc(rv.user)}</div>
@@ -6391,24 +6665,24 @@ function setCalcBudget(v) {
 async function runCalc() {
   const budget = parseInt(document.getElementById('calcBudget').value);
   const resEl = document.getElementById('calcResult');
-  if (!budget || budget < 1) { showNotif('Введіть суму в гривнях', 'error'); return; }
-  if (budget > 500000) { showNotif('Максимум 500 000 грн', 'error'); return; }
+  if (!budget || budget < 1) { toast(t('str_202'), 'error'); return; }
+  if (budget > 500000) { toast(t('s_500_000'), 'error'); return; }
   resEl.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
   try {
     const r = await api('/api/prices');
-    if (!r.ok) { resEl.innerHTML = '<div class="empty" data-i18n="str_203">Помилка завантаження цін</div>'; return; }
+    if (!r.ok) { resEl.innerHTML = '<div class="empty" data-i18n="str_203">Помилка завантаження цін</div>'; applyI18n(resEl); return; }
     // Build UC packs list (only packs with UC amount in name, no Prime/Rise/Gift)
     const ucPacks = [];
     for (const [name, price] of Object.entries(r.prices)) {
       const m = name.match(/^(\d+)\s*UC/);
       if (m && price > 0) ucPacks.push({ name, uc: parseInt(m[1]), price });
     }
-    if (!ucPacks.length) { resEl.innerHTML = '<div class="empty" data-i18n="str_204">Немає доступних паків</div>'; return; }
+    if (!ucPacks.length) { resEl.innerHTML = '<div class="empty" data-i18n="str_204">Немає доступних паків</div>'; applyI18n(resEl); return; }
     // Filter to packs that fit individually
     const affordable = ucPacks.filter(p => p.price <= budget);
     if (!affordable.length) {
       const minPrice = Math.min(...ucPacks.map(p => p.price));
-      resEl.innerHTML = `<div class="empty">❌ Бюджет замалий.<br>Мінімальний пак — ${minPrice} грн</div>`; return;
+      resEl.innerHTML = `<div class="empty">${t('calc_small', {n: minPrice, cur: currencyLabel()})}</div>`; return;
     }
     // 0/1 knapsack: try all subsets (each pack max 1 time), find combo with most UC within budget
     const na = affordable.length;
@@ -6434,24 +6708,24 @@ async function runCalc() {
     const totalUC = bestUC;
     const totalSpent = bestCost;
     const ratio = (totalUC / totalSpent).toFixed(2);
-    let html = '<div class="section-title">📦 Найкраща комбінація</div>';
+    let html = `<div class="section-title">${t('calc_best')}</div>`;
     result.forEach(item => {
       const lbl = item.count > 1 ? `${item.label} × ${item.count}` : item.label;
       html += `<div class="calc-row" style="opacity:0;transform:translateY(12px)">
         <div><div class="calc-row-name">${lbl}</div><div class="calc-row-uc">${item.uc.toLocaleString()} UC</div></div>
-        <div style="text-align:right;flex-shrink:0"><div style="font-size:15px;font-weight:800;color:var(--acc)">${item.spent} грн</div></div>
+        <div style="text-align:right;flex-shrink:0"><div style="font-size:15px;font-weight:800;color:var(--acc)">${money(item.spent)}</div></div>
       </div>`;
     });
     html += `<div class="calc-total-box">
       <div style="font-size:28px;font-weight:900;color:var(--acc);letter-spacing:-.5px">${totalUC.toLocaleString()} UC</div>
-      <div style="font-size:12px;color:var(--muted);margin-top:5px">за ${totalSpent} грн · ${ratio} UC/грн</div>
-      ${remaining > 0 ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">залишок: ${remaining} грн</div>` : ''}
+      <div style="font-size:12px;color:var(--muted);margin-top:5px">${t('calc_for', {spent: totalSpent, cur: currencyLabel(), ratio})}</div>
+      ${remaining > 0 ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">${t('calc_left', {n: remaining, cur: currencyLabel()})}</div>` : ''}
     </div>`;
     resEl.innerHTML = html;
     resEl.querySelectorAll('.calc-row').forEach((el, i) => {
       setTimeout(() => { el.style.opacity = '1'; el.style.transform = 'translateY(0)'; }, i * 70 + 30);
     });
-  } catch(e) { resEl.innerHTML = '<div class="empty" data-i18n="str_205">Помилка розрахунку</div>'; }
+  } catch(e) { resEl.innerHTML = '<div class="empty" data-i18n="str_205">Помилка розрахунку</div>'; applyI18n(resEl); }
 }
 
 async function sendReview() {
@@ -6473,8 +6747,8 @@ async function loadPointsShop() {
   const SHOP = rShop.items || [];
   document.getElementById('ptsItems').innerHTML = SHOP.map(i => `
     <div class="pts-item">
-      <div><div class="pts-item-name">${i.name}</div><div class="pts-item-cost">${i.cost} <img src="/points_coin.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"></div></div>
-      <button class="btn btn-sm" onclick="buyPointsItem('${i.id}')">Купити</button>
+      <div><div class="pts-item-name">${esc(tx(i.name))}</div><div class="pts-item-cost">${i.cost} <img src="/points_coin.png" style="width:14px;height:14px;object-fit:contain;vertical-align:middle"></div></div>
+      <button class="btn btn-sm" onclick="buyPointsItem('${i.id}')">${t('buy_item')}</button>
     </div>`).join('');
 }
 
@@ -6488,13 +6762,14 @@ async function buyPointsItem(itemId) {
 async function loadProfile() {
   refreshUser();
   const u = tg?.initDataUnsafe?.user;
-  document.getElementById('pName').textContent = u?.first_name || uname || 'Гравець';
+  document.getElementById('pName').textContent = u?.first_name || uname || t('str_116');
   // Якщо uid ще 0 — чекаємо на initUser (сервер-верифікація)
   if (!uid && tg?.initData) {
     await initUser();
     // Перечитуємо після очікування
     const u2 = tg?.initDataUnsafe?.user;
     if (u2?.first_name) document.getElementById('pName').textContent = u2.first_name;
+    else if (!document.getElementById('pName').textContent) document.getElementById('pName').textContent = t('str_116');
   }
   document.getElementById('pId').textContent = uid ? 'Telegram ID: ' + uid : '—';
   if (!uid) return;
@@ -6540,10 +6815,10 @@ function renderAchievements(r) {
   el.innerHTML = achs.map(a => `
     <div class="ach-card ${a.earned ? 'earned' : 'locked'}" onclick='showAch(${JSON.stringify(a)})'>
       <div class="ach-emoji">${a.earned ? a.emoji : '🔒'}</div>
-      <div class="ach-name">${a.earned ? esc(a.name) : '???'}</div>
-      <div class="ach-hint">${esc(a.hint)}</div>
+      <div class="ach-name">${a.earned ? esc(tx(a.name)) : '???'}</div>
+      <div class="ach-hint">${esc(tx(a.hint))}</div>
       ${a.earned ? '<div class="ach-badge">✅</div>' : ''}
-      <div class="ach-pct">${a.count} гравців · ${a.percent}%</div>
+      <div class="ach-pct">${t('ach_players', {n: a.count, pct: a.percent})}</div>
     </div>`).join('');
 }
 
@@ -6557,10 +6832,10 @@ async function loadAchievements() {
 function showAch(a) {
   document.getElementById('achModalBody').innerHTML = `
     <div style="font-size:52px;margin-bottom:10px">${a.earned ? a.emoji : '🔒'}</div>
-    <div style="font-size:20px;font-weight:800;margin-bottom:6px">${a.earned ? esc(a.name) : 'Заховано'}</div>
-    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">${esc(a.earned ? a.desc : a.hint)}</div>
-    ${a.earned ? `<div style="font-size:11px;color:var(--muted)">${a.count} гравців отримали · ${a.percent}%</div>
-    <div style="font-size:11px;color:var(--muted);margin-top:3px">Отримано: ${a.granted_at}</div>` : ''}
+    <div style="font-size:20px;font-weight:800;margin-bottom:6px">${a.earned ? esc(tx(a.name)) : t('str_207')}</div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">${esc(tx(a.earned ? a.desc : a.hint))}</div>
+    ${a.earned ? `<div style="font-size:11px;color:var(--muted)">${t('ach_players_got', {n: a.count, pct: a.percent})}</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:3px">${t('ach_got', {date: a.granted_at})}</div>` : ''}
     <button class="btn mt-12" onclick="closeModal('achModal')" data-i18n="str_4">Закрити</button>`;
   openModal('achModal');
 }
@@ -7435,15 +7710,14 @@ function renderCartProgress(progress, clan) {
   if (!box) return;
   if (!progress) { box.style.display = 'none'; return; }
   box.style.display = '';
-  const clanHint = clan && clan.hint ? `<div style="font-size:12px;color:#ffd166;margin-top:8px">${esc(clan.hint)}</div>` : '';
   box.innerHTML = `<div class="card" style="margin-bottom:0">
-    <div style="font-size:12px;font-weight:700;margin-bottom:6px">🎁 Бонус за суму кошика</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(progress.text || '')}</div>
+    <div style="font-size:12px;font-weight:700;margin-bottom:6px">${t('cart_bonus_title')}</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(tx(progress.text || ''))}</div>
     <div style="height:8px;background:var(--card2);border-radius:8px;overflow:hidden">
       <div style="height:100%;width:${Math.max(0, Math.min(100, progress.percent || 0))}%;background:linear-gradient(90deg,var(--acc),#ffd166)"></div>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">${progress.cart_total || 0} / ${progress.threshold || 0} грн</div>
-    ${clanHint}
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">${progress.cart_total || 0} / ${progress.threshold || 0} ${currencyLabel()}</div>
+    ${clan && clan.hint ? `<div style="font-size:12px;color:#ffd166;margin-top:8px">${esc(tx(clan.hint))}</div>` : ''}
   </div>`;
 }
 
@@ -7452,13 +7726,13 @@ function renderCheckin(info) {
   const text = document.getElementById('checkinText');
   const bar = document.getElementById('checkinBar');
   const btn = document.getElementById('checkinBtn');
-  if (text) text.textContent = `${info.progress_text || ('Стрік: ' + (info.streak || 0))}. Бонус ${info.bonus_pct || 3}% від ${info.min_order || 100} грн.`;
+  if (text) text.textContent = t('checkin_line', {progress: tx(info.progress_text || ('Стрік: ' + (info.streak || 0))), pct: info.bonus_pct || 3, min: info.min_order || 100, cur: currencyLabel()});
   const goal = info.goal || 7;
   const pct = Math.min(100, Math.round(((info.streak || 0) / goal) * 100));
   if (bar) bar.style.width = pct + '%';
   if (btn) {
     btn.disabled = !!info.checked_today;
-    btn.textContent = info.checked_today ? 'Сьогодні вже є' : 'Відмітитись';
+    btn.textContent = info.checked_today ? t('str_210') : t('str_123');
   }
 }
 
@@ -7467,7 +7741,7 @@ async function doCheckin() {
   const r = await api('/api/checkin', 'POST', { user_id: uid });
   if (r.ok) {
     renderCheckin(r);
-    toast(r.awarded ? `🔥 Знижка ${r.awarded.pct}% уже в бонусах!` : (r.message || 'Відмітку зараховано'), 'success');
+    toast(r.awarded ? t('checkin_prize', {pct: r.awarded.pct}) : (tx(r.message) || t('str_211')), 'success');
   } else toast(r.error || 'Помилка', 'error');
 }
 
@@ -8195,7 +8469,7 @@ async function submitTicket() {
     user_id: uid, username: uname || '', category: selectedTicketCat, message: msg
   });
   if (r.ok) {
-    toast(`✅ Тікет #${r.ticket_id} створено!`, 'success');
+    toast(t('ticket_created', {id: r.ticket_id}), 'success');
     sakura();
     document.getElementById('ticketMsg').value = '';
     selectedTicketCat = '';
@@ -8210,23 +8484,24 @@ async function loadTickets() {
   if (!el || !uid) return;
   const r = await api('/api/ticket?user_id=' + uid);
   if (!r.tickets || !r.tickets.length) {
-    el.innerHTML = '<div class="empty" data-i18n="str_213">Тікетів поки немає 👌</div>'; return;
+    el.innerHTML = '<div class="empty" data-i18n="str_213">Тікетів поки немає 👌</div>'; applyI18n(el); return;
   }
   const statusLabel = {
-    open: '<span style="color:#fbbf24">🟡 Очікує</span>',
-    answered: '<span style="color:var(--green);font-weight:800">✅ Нова відповідь!</span>',
+    open: `<span style="color:#fbbf24">${t('str_170')}</span>`,
+    answered: `<span style="color:var(--green);font-weight:800">${t('str_215')}</span>`,
     closed: '<span style="color:var(--muted)" data-i18n="str_216">⬜ Закрито</span>',
     waiting: '<span style="color:#a78bfa" data-i18n="str_217">🕐 Очікування</span>'
   };
-  el.innerHTML = r.tickets.map(t => `
-    <div class="ticket-item" style="cursor:pointer${t.status==='answered'?';border-color:var(--green)':''}" onclick="openTicketChat(${t.id})">
+  el.innerHTML = r.tickets.map(ticket => `
+    <div class="ticket-item" style="cursor:pointer${ticket.status==='answered'?';border-color:var(--green)':''}" onclick="openTicketChat(${ticket.id})">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
-        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${t.id} ${t.category}</span>
-        <span style="font-size:11px">${statusLabel[t.status] || t.status}</span>
+        <span style="font-size:12px;font-weight:700;color:var(--acc)">#${ticket.id} ${esc(tx(ticket.category))}</span>
+        <span style="font-size:11px">${statusLabel[ticket.status] || ticket.status}</span>
       </div>
-      <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.message}</div>
-      ${t.rating ? `<div style="font-size:11px;color:#fbbf24;margin-top:5px">${'★'.repeat(t.rating)}${'☆'.repeat(5-t.rating)} Оцінено</div>` : ''}
+      <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ticket.message}</div>
+      ${ticket.rating ? `<div style="font-size:11px;color:#fbbf24;margin-top:5px">${'★'.repeat(ticket.rating)}${'☆'.repeat(5-ticket.rating)} ${t('ticket_rated')}</div>` : ''}
     </div>`).join('');
+  applyI18n(el);
 }
 
 let currentTicketId = null, selectedRating = 0, ratingForTicketId = null;
@@ -8254,21 +8529,21 @@ async function loadUserTicketMessages(id) {
   if (!isUiNavCurrent(token) || currentTicketId !== id) return;
   if (!r.ok) { msgs.innerHTML = `<div class="empty">${r.error||'Помилка'}</div>`; return; }
   const ticket = r.ticket || {};
-  document.getElementById('ticketChatTitle').textContent = `#${id} ${ticket.category||''}`;
-  const statusLabels = { open:'🟡 Очікує відповіді', answered:'✅ Є нова відповідь', closed:'⬜ Закрито', waiting:'🕐 Очікування' };
+  document.getElementById('ticketChatTitle').textContent = `#${id} ${tx(ticket.category||'')}`;
+  const statusLabels = { open: t('str_214'), answered: t('str_215'), closed: t('str_216'), waiting: t('str_217') };
   document.getElementById('ticketChatStatus').textContent = statusLabels[ticket.status] || ticket.status || '';
   const isClosed = ticket.status === 'closed';
   document.getElementById('ticketInputArea').style.display = isClosed ? 'none' : 'flex';
   document.getElementById('ticketClosedMsg').style.display = isClosed ? 'block' : 'none';
   document.getElementById('closeTktBtn').style.display = isClosed ? 'none' : '';
   if (!r.messages || !r.messages.length) {
-    msgs.innerHTML = '<div class="empty" style="font-size:12px">Повідомлень ще немає</div>'; return;
+    msgs.innerHTML = `<div class="empty" style="font-size:12px">${t('no_messages')}</div>`; return;
   }
   msgs.innerHTML = r.messages.map(m => {
     const isAdmin = m.sender === 'admin';
     return `<div style="display:flex;flex-direction:column;align-items:${isAdmin?'flex-end':'flex-start'};margin-bottom:8px">
       <div style="max-width:85%;background:${isAdmin?'var(--acc)':'var(--card)'};color:${isAdmin?'#fff':'var(--text)'};border-radius:${isAdmin?'12px 12px 3px 12px':'12px 12px 12px 3px'};padding:7px 11px;font-size:12px;word-break:break-word">${m.message.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</div>
-      <div style="font-size:10px;color:var(--muted);margin-top:2px">${isAdmin?'🛡 Адмін':'👤 Ви'} · ${m.created_at}</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:2px">${isAdmin?t('admin_lbl'):t('str_218')} · ${m.created_at}</div>
     </div>`;
   }).join('');
   msgs.scrollTop = msgs.scrollHeight;
@@ -8294,7 +8569,7 @@ function closeMyTicket() {
 
 function selectRating(n) {
   selectedRating = n;
-  const labels = ['','😞 Погано','😐 Так собі','🙂 Нормально','😊 Добре','🤩 Відмінно!'];
+  const labels = ['', t('str_219'), t('str_220'), t('str_221'), t('str_222'), t('str_223')];
   document.getElementById('ratingLabel').textContent = labels[n] || '';
   document.querySelectorAll('.star-btn').forEach((b, i) => b.classList.toggle('lit', i < n));
   document.getElementById('submitRatingBtn').disabled = false;
@@ -8715,14 +8990,14 @@ async function openPublicProfile(targetId) {
 
 function _renderPublicProfile(r, content) {
   if (!r.ok) {
-    content.innerHTML = `<div class="empty">${esc(r.error || 'Помилка')}</div>`;
+    content.innerHTML = `<div class="empty">${esc(tx(r.error) || t('str_157'))}</div>`;
     return;
   }
   const badge = r.badge && r.badge.emoji
-    ? `<span style="font-size:22px">${r.badge.emoji}</span><span style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px">${esc(r.badge.name)}</span>`
+    ? `<span style="font-size:22px">${r.badge.emoji}</span><span style="font-size:12px;font-weight:700;color:var(--acc);margin-left:5px">${esc(tx(r.badge.name))}</span>`
     : '';
   const achHtml = (r.achievements || []).map(a =>
-    `<div class="ach-card" style="padding:8px 10px;min-width:unset"><span style="font-size:18px">${a.emoji}</span><span style="font-size:10px">${esc(a.name)}</span></div>`
+    `<div class="ach-card" style="padding:8px 10px;min-width:unset"><span style="font-size:18px">${a.emoji}</span><span style="font-size:10px">${esc(tx(a.name))}</span></div>`
   ).join('') || '<div class="empty" style="font-size:12px" data-i18n="str_226">Немає досягнень</div>';
   const uname = r.username ? `@${esc(r.username)}` : `ID ${r.user_id}`;
   content.innerHTML = `
@@ -8734,9 +9009,9 @@ function _renderPublicProfile(r, content) {
     </div>
     <div class="stats-grid" style="grid-template-columns:repeat(2,1fr)">
       <div class="stat-box"><div class="stat-val">${r.total_orders || 0}</div><div class="stat-lbl" data-i18n="str_125">📦 замовлень</div></div>
-      <div class="stat-box"><div class="stat-val">${r.total_spent || 0}</div><div class="stat-lbl">💰 грн</div></div>
+      <div class="stat-box"><div class="stat-val">${r.total_spent || 0}</div><div class="stat-lbl">${t('spent_uah')}</div></div>
     </div>
-    <div class="section-title" style="margin-top:10px">🏅 Досягнення (${r.ach_count || 0})</div>
+    <div class="section-title" style="margin-top:10px">${t('achievements_n', {n: r.ach_count || 0})}</div>
     <div class="ach-grid" style="gap:6px">${achHtml}</div>
   `;
 }
@@ -8768,7 +9043,7 @@ function showInputModal(title, placeholder, onSubmit) {
       <div id="_imTitle" style="font-weight:700;font-size:15px;margin-bottom:12px"></div>
       <input id="_imInput" style="width:100%;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;box-sizing:border-box;outline:none" autocomplete="off">
       <div style="display:flex;gap:8px;margin-top:12px">
-        <button onclick="_imCancel()" class="btn-ghost btn" style="flex:1">Скасувати</button>
+        <button onclick="_imCancel()" class="btn-ghost btn" style="flex:1">${t('cancel')}</button>
         <button onclick="_imSubmit()" class="btn" style="flex:1">OK</button>
       </div>
     </div>`;
@@ -8809,7 +9084,7 @@ function showDoubleInputModal(title, placeholder1, placeholder2, onSubmit) {
       <input id="_dmInput1" style="width:100%;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;box-sizing:border-box;outline:none;margin-bottom:8px" autocomplete="off">
       <input id="_dmInput2" style="width:100%;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;box-sizing:border-box;outline:none" autocomplete="off">
       <div style="display:flex;gap:8px;margin-top:12px">
-        <button onclick="_dmCancel()" class="btn-ghost btn" style="flex:1">Скасувати</button>
+        <button onclick="_dmCancel()" class="btn-ghost btn" style="flex:1">${t('cancel')}</button>
         <button onclick="_dmSubmit()" class="btn" style="flex:1">OK</button>
       </div>
     </div>`;
@@ -8849,13 +9124,13 @@ function showConfirmModal(text, onConfirm) {
     modal.innerHTML = `<div style="background:var(--card);border-radius:18px;padding:20px 18px;width:88%;max-width:340px;text-align:center">
       <div id="_cmText" style="font-size:14px;margin-bottom:16px;line-height:1.5"></div>
       <div style="display:flex;gap:8px">
-        <button onclick="_cmCancel()" class="btn-ghost btn" style="flex:1">Скасувати</button>
-        <button onclick="_cmConfirm()" class="btn btn-danger" style="flex:1">Підтвердити</button>
+        <button onclick="_cmCancel()" class="btn-ghost btn" style="flex:1">${t('cancel')}</button>
+        <button onclick="_cmConfirm()" class="btn btn-danger" style="flex:1">${t('confirm')}</button>
       </div>
     </div>`;
     document.body.appendChild(modal);
   }
-  modal.querySelector('#_cmText').textContent = text;
+  modal.querySelector('#_cmText').textContent = tx(text);
   _modalConfirmCallback = onConfirm;
   modal.style.display = 'flex';
 }
@@ -8947,11 +9222,11 @@ function applyHappyHourBanner(hh) {
   if (!box) return;
   if (!hh || !hh.active) { box.style.display = 'none'; return; }
   box.style.display = '';
-  document.getElementById('happyHourText').textContent = hh.label || '🔥 Щасливі години';
+  document.getElementById('happyHourText').textContent = tx(hh.label) || t('happy_hour_default');
   const tick = () => {
     const left = Math.max(0, Number(hh.remaining_sec || 0));
     const m = Math.floor(left / 60), s = left % 60;
-    document.getElementById('happyHourSub').textContent = `Залишилось ${m} хв ${s} с`;
+    document.getElementById('happyHourSub').textContent = t('happy_left', {m, s});
     if (left > 0) { hh.remaining_sec = left - 1; setTimeout(tick, 1000); }
   };
   tick();
@@ -8962,7 +9237,7 @@ function applyFulfillmentBadge(info) {
   if (!el) return;
   if (info && info.show && info.label) {
     el.style.display = '';
-    el.textContent = info.label;
+    el.textContent = tx(info.label);
   } else {
     el.style.display = 'none';
   }
@@ -8976,9 +9251,9 @@ function renderProfileVipBadge(vip) {
   const icon = document.getElementById('pVipIcon');
   if (icon) icon.src = vip.icon || '/vip_squad.png';
   const name = document.getElementById('pVipName');
-  if (name) name.textContent = vip.name || 'VIP';
+  if (name) name.textContent = tx(vip.name) || 'VIP';
   const until = document.getElementById('pVipUntil');
-  if (until) until.textContent = vip.expires_at ? `Діє до ${vip.expires_at}` : '';
+  if (until) until.textContent = vip.expires_at ? `${t('str_227')} ${vip.expires_at}` : '';
 }
 
 function renderVipCard(vip, catalog, intro, terms) {
@@ -8987,30 +9262,30 @@ function renderVipCard(vip, catalog, intro, terms) {
   const introEl = document.getElementById('vipIntroText');
   const termsEl = document.getElementById('vipTermsBody');
   if (!box) return;
-  if (introEl && intro) introEl.textContent = intro;
+  if (introEl && intro) introEl.textContent = tx(intro);
   if (vip && vip.active) {
-    status.textContent = `${vip.name} активний до ${vip.expires_at}. Персональні привілеї вже застосовуються автоматично.`;
+    status.textContent = t('vip_active', {name: tx(vip.name), until: vip.expires_at});
   } else {
-    status.textContent = 'Оберіть рівень і оформіть VIP через стандартну оплату замовлення.';
+    status.textContent = t('vip');
   }
   const tiers = catalog || [];
-  box.innerHTML = tiers.map(t => `
+  box.innerHTML = tiers.map(tier => `
     <div class="card" style="margin:8px 0;padding:12px">
       <div style="display:flex;gap:10px;align-items:flex-start">
-        <img src="${esc(t.icon || '/vip_squad.png')}" alt="${esc(t.name)}" style="width:64px;height:64px;object-fit:contain;flex-shrink:0">
+        <img src="${esc(tier.icon || '/vip_squad.png')}" alt="${esc(tx(tier.name))}" style="width:64px;height:64px;object-fit:contain;flex-shrink:0">
         <div style="flex:1">
-          <div style="font-weight:800">${esc(t.title || t.name)}</div>
-          <div style="font-size:12px;color:#ffd166;margin:3px 0 6px">${t.price} грн / ${t.days} днів</div>
-          <div style="font-size:12px;color:var(--muted);line-height:1.55">${esc(t.presentation || t.summary || '')}</div>
+          <div style="font-weight:800">${esc(tx(tier.title || tier.name))}</div>
+          <div style="font-size:12px;color:#ffd166;margin:3px 0 6px">${t('vip_price_days', {price: tier.price, cur: currencyLabel(), days: tier.days})}</div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.55">${esc(tx(tier.presentation || tier.summary || ''))}</div>
           <ul style="margin:8px 0 10px 16px;padding:0;font-size:12px;color:var(--text);line-height:1.5">
-            ${(t.perks || []).map(p => `<li>${esc(p)}</li>`).join('')}
+            ${(tier.perks || []).map(p => `<li>${esc(tx(p))}</li>`).join('')}
           </ul>
-          <button class="btn btn-sm" onclick="buyVipPack(${JSON.stringify(t.pack).replace(/"/g, '&quot;')})">Оформити ${esc(t.name)}</button>
+          <button class="btn btn-sm" onclick="buyVipPack(${JSON.stringify(tier.pack).replace(/"/g, '&quot;')})">${t('vip_buy', {name: tx(tier.name)})}</button>
         </div>
       </div>
     </div>`).join('');
   if (termsEl) {
-    termsEl.innerHTML = (terms || []).map(line => `<div style="margin-bottom:6px">• ${esc(line)}</div>`).join('');
+    termsEl.innerHTML = (terms || []).map(line => `<div style="margin-bottom:6px">• ${esc(tx(line))}</div>`).join('');
   }
 }
 
@@ -9018,10 +9293,10 @@ function renderLeaderboard(board) {
   const el = document.getElementById('leaderboardBody');
   if (!el) return;
   const top = (board && board.top) || [];
-  if (!top.length) { el.textContent = 'Поки немає даних за цей місяць'; return; }
-  const rows = top.map(item => `<div style="display:flex;align-items:center;gap:6px">${item.vip_icon ? `<img src="${esc(item.vip_icon)}" alt="" style="width:18px;height:18px;object-fit:contain">` : ''}<span>${item.rank}. ${esc(item.name)}${item.vip_badge ? ` · ${esc(item.vip_badge)}` : ''} · ${item.spent} грн · ${item.orders} зам.</span></div>`).join('');
-  const me = board.viewer && board.viewer.rank ? `<div style="margin-top:6px">Твоє місце: #${board.viewer.rank}</div>` : '';
-  el.innerHTML = rows + me + `<div style="margin-top:6px">${esc(board.reward_text || '')}</div>`;
+  if (!top.length) { el.textContent = t('str_228'); return; }
+  const rows = top.map(item => `<div style="display:flex;align-items:center;gap:6px">${item.vip_icon ? `<img src="${esc(item.vip_icon)}" alt="" style="width:18px;height:18px;object-fit:contain">` : ''}<span>${item.rank}. ${esc(item.name)}${item.vip_badge ? ` · ${esc(tx(item.vip_badge))}` : ''} · ${money(item.spent)} · ${item.orders} ${t('orders_short')}</span></div>`).join('');
+  const me = board.viewer && board.viewer.rank ? `<div style="margin-top:6px">${t('your_rank', {n: board.viewer.rank})}</div>` : '';
+  el.innerHTML = rows + me + `<div style="margin-top:6px">${esc(tx(board.reward_text || ''))}</div>`;
 }
 
 async function buyVipPack(pack) {
