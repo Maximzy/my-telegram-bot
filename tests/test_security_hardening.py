@@ -824,20 +824,27 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertFalse(a[2], a)
         self.assertFalse(b[2], b)
 
-    def test_r3_h2_webhook_ignores_stale_pending_orders(self):
+    def test_r3_h2_webhook_holds_when_other_pending_order_is_old(self):
+        # Round 4: an old pending order still competes; age must not let the fresh one take the payment.
         self._r3_cleanup()
         self._r3_order("T24OLD", 557030, "437", created=self._r3_ago(5 * 60))
         self._r3_order("T24NEW", 557031, "437", created=self._r3_ago(3))
         self._fake_statement([{"id": "tx-r3-stale", "amount": 43700}])
+        type(self).sent = []
         try:
             self._wh_post("tx-r3-stale", 43700)
         finally:
             self._restore_statement()
             old, new = self._wh_state("T24OLD"), self._wh_state("T24NEW")
+            alerts = self._r3_admin_alerts()
+            fc = list(self.fc_calls)
             self._r3_cleanup()
-        self.assertEqual(new[2], "tx-r3-stale", new)
-        self.assertFalse(old[0], old)
-        self.assertEqual(old[1], "pending", old)
+        for st in (old, new):
+            self.assertFalse(st[0], st)
+            self.assertEqual(st[1], "pending", st)
+            self.assertFalse(st[2], st)
+        self.assertEqual(fc, [])
+        self.assertTrue(alerts, "admin must be alerted")
 
     def test_r3_h2_webhook_single_late_order_still_delivers(self):
         self._r3_cleanup()
@@ -884,7 +891,8 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertIn("T24VPATK", alerts[0])
         self.assertIn("T24VPBUY", alerts[0])
 
-    def test_r3_h2_verify_payment_stale_other_user_does_not_block(self):
+    def test_r3_h2_verify_payment_old_other_user_still_blocks(self):
+        # Round 4: another user's old pending order still makes the amount ambiguous.
         self._r3_cleanup()
         self._r3_order("T24VOLD", 557050, "445", created=self._r3_ago(6 * 60))
         self._r3_order("T24VNEW", 557051, "445", created=self._r3_ago(1))
@@ -895,8 +903,12 @@ class SecurityHardeningTests(unittest.TestCase):
             self._restore_statement()
             new = self._wh_state("T24VNEW")
             self._r3_cleanup()
-        self.assertTrue(p.get("verified"), p)
-        self.assertEqual(new[2], "tx-r3-vp3", new)
+        self.assertEqual(st, 200, p)
+        self.assertFalse(p.get("verified"), p)
+        self.assertTrue(p.get("manual_review"), p)
+        self.assertFalse(new[0], new)
+        self.assertEqual(new[1], "pending", new)
+        self.assertFalse(new[2], new)
 
     def test_r3_h2_paid_callback_collision_holds(self):
         self._r3_cleanup()
@@ -968,6 +980,103 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertTrue(q.answers)
         self.assertEqual(status_after_owner, "unverified")
         self.assertTrue(any(cid == m.MY_ID for cid, _ in ctx.bot.sent))
+
+
+    # ── Round 4: the 30-minute age bypass must not exist on any path ─────
+    def _r4_assert_held(self, *oids):
+        for oid in oids:
+            st = self._wh_state(oid)
+            self.assertFalse(st[0], (oid, st))
+            self.assertEqual(st[1], "pending", (oid, st))
+            self.assertFalse(st[2], (oid, st))
+
+    def test_r4_webhook_old_victim_blocks_fresh_attacker(self):
+        self._r3_cleanup()
+        self._r3_order("T24R4WVIC", 558001, "451", created=self._r3_ago(45))
+        self._r3_order("T24R4WATK", 558002, "451", created=self._r3_ago(2))
+        self._fake_statement([{"id": "tx-r4-wh", "amount": 45100}])
+        type(self).sent = []
+        try:
+            self._wh_post("tx-r4-wh", 45100)
+            vic, atk = self._wh_state("T24R4WVIC"), self._wh_state("T24R4WATK")
+            alerts = self._r3_admin_alerts()
+            fc_held = list(self.fc_calls)
+            self._r4_assert_held("T24R4WVIC", "T24R4WATK")
+            # Control: the old order is cancelled, so only one pending order remains.
+            self.main.db_exec("UPDATE orders SET status='canceled' WHERE id='T24R4WVIC'")
+            self._wh_post("tx-r4-wh", 45100)
+            atk_after = self._wh_state("T24R4WATK")
+            fc_after = list(self.fc_calls)
+        finally:
+            self._restore_statement()
+            self._r3_cleanup()
+        for st in (vic, atk):
+            self.assertFalse(st[0], st)
+            self.assertEqual(st[1], "pending", st)
+            self.assertFalse(st[2], st)
+        self.assertEqual(fc_held, [])
+        self.assertTrue(alerts, "admin must be alerted")
+        self.assertIn("T24R4WVIC", alerts[0])
+        self.assertIn("T24R4WATK", alerts[0])
+        self.assertEqual(atk_after[2], "tx-r4-wh", atk_after)
+        self.assertEqual(len(fc_after), 1, fc_after)
+
+    def test_r4_verify_payment_old_victim_blocks_fresh_attacker(self):
+        self._r3_cleanup()
+        self._r3_order("T24R4VVIC", 558011, "453", created=self._r3_ago(45))
+        self._r3_order("T24R4VATK", 558012, "453", created=self._r3_ago(2))
+        self._fake_statement([{"id": "tx-r4-vp", "amount": 45300}])
+        type(self).sent = []
+        try:
+            st, p = self._r3_verify("T24R4VATK", 558012)
+            atk = self._wh_state("T24R4VATK")
+            alerts = self._r3_admin_alerts()
+            fc_held = list(self.fc_calls)
+            self._r4_assert_held("T24R4VVIC", "T24R4VATK")
+            self.main.db_exec("UPDATE orders SET status='canceled' WHERE id='T24R4VVIC'")
+            st2, p2 = self._r3_verify("T24R4VATK", 558012)
+            atk_after = self._wh_state("T24R4VATK")
+        finally:
+            self._restore_statement()
+            self._r3_cleanup()
+        self.assertEqual(st, 200, p)
+        self.assertFalse(p.get("verified"), p)
+        self.assertTrue(p.get("manual_review"), p)
+        self.assertFalse(atk[0], atk)
+        self.assertEqual(atk[1], "pending", atk)
+        self.assertEqual(fc_held, [])
+        self.assertTrue(alerts, "admin must be alerted")
+        self.assertEqual(st2, 200, p2)
+        self.assertTrue(p2.get("verified"), p2)
+        self.assertEqual(atk_after[2], "tx-r4-vp", atk_after)
+
+    def test_r4_paid_callback_old_victim_blocks_fresh_attacker(self):
+        self._r3_cleanup()
+        self._r3_order("T24R4PVIC", 558021, "455", created=self._r3_ago(45))
+        self._r3_order("T24R4PATK", 558022, "455", created=self._r3_ago(2))
+        self._fake_statement([{"id": "tx-r4-paid", "amount": 45500}])
+        type(self).sent = []
+        try:
+            q = _Q("paid_T24R4PATK", 558022)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+            atk = self._wh_state("T24R4PATK")
+            alerts = self._r3_admin_alerts()
+            fc_held = list(self.fc_calls)
+            self._r4_assert_held("T24R4PVIC", "T24R4PATK")
+            self.main.db_exec("UPDATE orders SET status='canceled' WHERE id='T24R4PVIC'")
+            q2 = _Q("paid_T24R4PATK", 558022)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q2})(), _Ctx()))
+            atk_after = self._wh_state("T24R4PATK")
+        finally:
+            self._restore_statement()
+            self._r3_cleanup()
+        self.assertFalse(atk[0], atk)
+        self.assertEqual(atk[1], "pending", atk)
+        self.assertFalse(atk[2], atk)
+        self.assertTrue(any("ручну перевірку" in str(t) for t in q.edits), q.edits)
+        self.assertEqual(fc_held, [])
+        self.assertTrue(alerts, "admin must be alerted")
+        self.assertEqual(atk_after[2], "tx-r4-paid", atk_after)
 
 
 D = chr(36)
