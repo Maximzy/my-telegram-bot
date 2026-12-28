@@ -9445,6 +9445,46 @@ async function saveFragmentPricing() {
 }
 
 // ─── FRAGMENT AUTO-DELIVERY ADMIN ───────────────────────────────────────────
+let _fragmentDeliveryLast = null;
+const FRAGMENT_HIDE_TESTS_KEY = 'nezuko_hide_frag_tests';
+function isFragmentTestRow(d) {
+  return !!(d && (d.is_test || String(d.order_id || '').startsWith('TEST-')));
+}
+function fragmentTestsHidden() {
+  try { return localStorage.getItem(FRAGMENT_HIDE_TESTS_KEY) === '1'; } catch (e) { return false; }
+}
+function fragmentTestControlsHtml(hideTests) {
+  return `<div id="fragmentTestControls" style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+    <button type="button" class="btn-ghost btn" style="flex:1;padding:8px 6px;font-size:12px" onclick="toggleFragmentTestsVisibility()">${hideTests ? '👁 Показати тести' : '🙈 Приховати тести'}</button>
+    <button type="button" class="btn-ghost btn" style="flex:1;padding:8px 6px;font-size:12px" onclick="clearFragmentTests()">🗑️ Очистити тести</button>
+  </div>`;
+}
+function toggleFragmentTestsVisibility() {
+  const next = !fragmentTestsHidden();
+  try { localStorage.setItem(FRAGMENT_HIDE_TESTS_KEY, next ? '1' : '0'); } catch (e) {}
+  if (_fragmentDeliveryLast) renderFragmentDelivery(_fragmentDeliveryLast);
+  else loadFragmentDelivery();
+}
+async function clearFragmentTests() {
+  if (!confirm('Видалити всі завершені тестові записи (TEST-...) з історії автовидачі? Справжні замовлення залишаться.')) return;
+  const r = await api('/api/admin/fragment/clear-tests', 'POST', {});
+  if (r && r.ok) {
+    const n = Number(r.deleted) || 0;
+    toast(n ? `Видалено тестових записів: ${n}` : 'Немає завершених тестових записів для видалення', 'success');
+  } else toast((r && r.error) || 'Не вдалося видалити тести', 'error');
+  loadFragmentDelivery();
+}
+async function deleteFragmentTestEntry(btn) {
+  const orderId = String((btn && btn.dataset && btn.dataset.orderId) || '');
+  if (!orderId.startsWith('TEST-')) return;
+  if (!confirm('Видалити тестовий запис ' + orderId + ' з історії?')) return;
+  const r = await api('/api/admin/fragment/clear-tests', 'POST', { order_id: orderId });
+  if (r && r.ok) {
+    const n = Number(r.deleted) || 0;
+    toast(n ? 'Тестовий запис видалено' : 'Цей тестовий запис ще виконується або вже видалений', n ? 'success' : 'info');
+  } else toast((r && r.error) || 'Не вдалося видалити тестовий запис', 'error');
+  loadFragmentDelivery();
+}
 let _fragmentDeliveryEnabled = false;
 const FRAGMENT_DELIVERY_STATUS_UA = {
   delivered: '✅ Видано',
@@ -9491,20 +9531,36 @@ function renderFragmentDelivery(payload) {
     </div>`;
   if (btn) btn.textContent = payload.enabled ? '⏸ Вимкнути автовидачу' : '▶️ Увімкнути автовидачу';
   if (!list) return;
+  _fragmentDeliveryLast = payload;
   const rows = Array.isArray(payload.recent) ? payload.recent : [];
+  const hasTests = rows.some(isFragmentTestRow);
+  const hideTests = hasTests && fragmentTestsHidden();
+  const shown = hideTests ? rows.filter(d => !isFragmentTestRow(d)) : rows;
+  const controls = hasTests ? fragmentTestControlsHtml(hideTests) : '';
   if (!rows.length) {
     list.innerHTML = '<div style="font-size:12px;color:var(--muted)">Поки немає автоматичних видач.</div>';
     return;
   }
-  list.innerHTML = rows.map(d => {
+  if (!shown.length) {
+    list.innerHTML = controls + '<div style="font-size:12px;color:var(--muted)">Тестові записи приховано.</div>';
+    return;
+  }
+  list.innerHTML = controls + shown.map(d => {
     const testMark = d.is_test ? '🧪 ' : '';
     const what = d.kind === 'premium' ? `Premium ${esc(String(d.months || ''))} міс.` : `${esc(String(d.quantity || 0))} ⭐`;
     const retry = d.can_retry ? `<button class="btn-ghost btn" style="margin-top:6px;width:100%" onclick="retryFragmentDelivery('${esc(d.order_id)}')">🔁 Повторити видачу Fragment</button>` : '';
     const err = d.error ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(d.error)}</div>` : '';
     const paid = d.payment_method === 'usdt_ton' ? ' · 💵 USDT (TON)' : (d.payment_method === 'ton' ? ' · 💎 TON' : '');
+    const canDeleteTest = isFragmentTestRow(d) && !['pending', 'processing'].includes(String(d.status || ''));
+    const del = canDeleteTest ? `<button type="button" class="btn-ghost btn" style="padding:4px 10px;font-size:12px;flex:0 0 auto" title="Видалити цей тестовий запис" aria-label="Видалити цей тестовий запис" data-order-id="${esc(d.order_id)}" onclick="deleteFragmentTestEntry(this)">🗑️</button>` : '';
     return `<div class="card" style="padding:10px 12px;margin-bottom:6px">
-      <div style="font-size:13px"><b>${testMark}${esc(d.order_id)}</b> · ${what} · @${esc(d.recipient || '—')}</div>
-      <div style="font-size:12px">${FRAGMENT_DELIVERY_STATUS_UA[d.status] || esc(d.status || '')} · ${esc(d.provider || '')}${paid} · ${esc(d.updated_at || '')}</div>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13px;word-break:break-word"><b>${testMark}${esc(d.order_id)}</b> · ${what} · @${esc(d.recipient || '—')}</div>
+          <div style="font-size:12px">${FRAGMENT_DELIVERY_STATUS_UA[d.status] || esc(d.status || '')} · ${esc(d.provider || '')}${paid} · ${esc(d.updated_at || '')}</div>
+        </div>
+        ${del}
+      </div>
       ${err}${retry}
     </div>`;
   }).join('');

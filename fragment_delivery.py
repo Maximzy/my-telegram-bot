@@ -1195,6 +1195,37 @@ def admin_status(limit=20):
     }
 
 
+TEST_ORDER_PREFIX = "TEST-"
+
+
+def delete_test_deliveries(order_id: str | None = None) -> int:
+    """Delete finished admin test deliveries (order_id starting with 'TEST-').
+
+    Real customer orders are never touched, and test rows that are still
+    'pending' or 'processing' are kept. Pass order_id to delete one test row,
+    or None to delete every finished test row. Returns the number of deleted rows.
+    Raises ValueError if order_id is given and does not start with 'TEST-'.
+    """
+    # substr(...) instead of LIKE 'TEST-%': in LIKE the '_' is a wildcard and
+    # SQLite compares LIKE case-insensitively, so 'testX...' could slip through.
+    finished = "substr(order_id, 1, 5) = ? AND COALESCE(status, '') NOT IN ('pending', 'processing')"
+    if order_id is not None:
+        oid = str(order_id).strip()
+        if not oid.startswith(TEST_ORDER_PREFIX):
+            raise ValueError("Можна видаляти лише тестові записи TEST-")
+        cur = _db_exec(
+            "DELETE FROM fragment_deliveries WHERE order_id = ? AND " + finished,
+            (oid, TEST_ORDER_PREFIX),
+        )
+    else:
+        cur = _db_exec(
+            "DELETE FROM fragment_deliveries WHERE " + finished,
+            (TEST_ORDER_PREFIX,),
+        )
+    n = _rowcount(cur)
+    return n if n > 0 else 0
+
+
 # ── admin test send ───────────────────────────────────────────────────────
 def _friendly_error(text):
     low = str(text or "").lower()
