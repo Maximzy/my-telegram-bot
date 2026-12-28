@@ -192,7 +192,9 @@ BOT = {
             "Статус: /status\n"
             "Профіль: /profile\n"
             "Досягнення: /achievements\n"
-            "Мова: /language\n\n"
+            "Мова: /language\n"
+            "Сертифікати: /gift\n"
+            "Активувати код: /redeem NZK-XXXX-XXXX\n\n"
             "· · E · · · · · · · · ·"
         ),
         "no_bonuses": "🎁 Активних бонусів немає.\n🪙 Бали: {pts}",
@@ -338,6 +340,24 @@ BOT = {
         "pay_banned": "⛔ Ваш акаунт заблоковано за багаторазові невдалі спроби оплати.",
         "stars_paid": "✅ Оплата успішна!\n\n🪙 На ваш рахунок нараховано *{points} балів*.\n\nДякуємо за підтримку! 🌸",
         "stars_paid_fallback": "✅ Оплата отримана! Бали буде нараховано найближчим часом.",
+        "gift_menu": "🎁 Подарункові сертифікати\n\nОберіть номінал. Після оплати ви отримаєте код NZK-XXXX-XXXX. Сертифікат діє 1 рік. Баланс можна витратити лише в магазині.",
+        "gift_buy_amount": "🎁 {amount} грн · {stars}⭐",
+        "gift_pick_pay": "🎁 Сертифікат на {amount} грн\n\nОберіть спосіб оплати:",
+        "gift_pay_card": "💳 Карткою (UAH)",
+        "gift_pay_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "gift_pay_crypto_gram": "💎 GRAM (TON)",
+        "gift_pay_crypto_usdt": "💎 USDT (TON)",
+        "gift_card_pay": "💳 Оплата сертифіката\n\nСума: {amount} грн\nКартка: {card}\nЗамовлення: {order_id}\n\nПісля переказу натисніть «Я оплатив».",
+        "gift_crypto_pay": "💎 Оплата сертифіката криптою\n\nСума: {amount} {currency}\nГаманець: {wallet}\nMemo: {memo}\nЗамовлення: {order_id}\n\nНадсилайте лише в мережі TON.",
+        "gift_stars_sent": "⭐ Інвойс на {stars} Stars надіслано. Оплатіть у повідомленні вище.",
+        "gift_stars_fail": "❌ Не вдалося створити інвойс: {error}",
+        "gift_i_paid": "✅ Я оплатив",
+        "gift_bad_amount": "Оберіть сертифікат на 100, 200 або 500 грн",
+        "gift_issued": "🎁 Ваш сертифікат на {amount} грн:\n<code>{code}</code>\n\nАктивуйте командою /redeem {code} або в Mini App → Сертифікати. Діє 1 рік.",
+        "gift_paid_pending": "✅ Оплату отримано. Код сертифіката з'явиться найближчим часом.",
+        "gift_redeem_usage": "Введіть код: /redeem NZK-XXXX-XXXX",
+        "gift_redeem_ok": "✅ Сертифікат активовано. +{amount} грн на подарунковий баланс.\nБаланс: {balance} грн. Його можна витратити лише в магазині.",
+        "gift_redeem_fail": "Не вдалося активувати сертифікат.",
         "banned_user": "🚫 Вас заблоковано в боті UC Shop · Nezuko.\n📝 Причина: {reason}\n\nДля оскарження зверніться до підтримки.",
         "unbanned_user": "✅ Вас розблоковано в боті UC Shop · Nezuko. Ласкаво просимо знову! 🌸",
         "calc_too_small": "❌ Бюджет {budget} грн замалий. Мінімальний пак — {min_price} грн.",
@@ -415,7 +435,9 @@ BOT = {
             "Статус: /status\n"
             "Профиль: /profile\n"
             "Достижения: /achievements\n"
-            "Язык: /language\n\n"
+            "Язык: /language\n"
+            "Сертификаты: /gift\n"
+            "Активировать код: /redeem NZK-XXXX-XXXX\n\n"
             "· · E · · · · · · · · ·"
         ),
         "no_bonuses": "🎁 Активных бонусов нет.\n🪙 Баллы: {pts}",
@@ -561,6 +583,24 @@ BOT = {
         "pay_banned": "⛔ Ваш аккаунт заблокирован за многократные неудачные попытки оплаты.",
         "stars_paid": "✅ Оплата успешна!\n\n🪙 На ваш счёт начислено *{points} баллов*.\n\nСпасибо за поддержку! 🌸",
         "stars_paid_fallback": "✅ Оплата получена! Баллы будут начислены в ближайшее время.",
+        "gift_menu": "🎁 Подарочные сертификаты\n\nВыберите номинал. После оплаты вы получите код NZK-XXXX-XXXX. Сертификат действует 1 год. Баланс можно потратить только в магазине.",
+        "gift_buy_amount": "🎁 {amount} грн · {stars}⭐",
+        "gift_pick_pay": "🎁 Сертификат на {amount} грн\n\nВыберите способ оплаты:",
+        "gift_pay_card": "💳 Картой (UAH)",
+        "gift_pay_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "gift_pay_crypto_gram": "💎 GRAM (TON)",
+        "gift_pay_crypto_usdt": "💎 USDT (TON)",
+        "gift_card_pay": "💳 Оплата сертификата\n\nСумма: {amount} грн\nКарта: {card}\nЗаказ: {order_id}\n\nПосле перевода нажмите «Я оплатил».",
+        "gift_crypto_pay": "💎 Оплата сертификата криптой\n\nСумма: {amount} {currency}\nКошелёк: {wallet}\nMemo: {memo}\nЗаказ: {order_id}\n\nОтправляйте только в сети TON.",
+        "gift_stars_sent": "⭐ Инвойс на {stars} Stars отправлен. Оплатите в сообщении выше.",
+        "gift_stars_fail": "❌ Не удалось создать инвойс: {error}",
+        "gift_i_paid": "✅ Я оплатил",
+        "gift_bad_amount": "Выберите сертификат на 100, 200 или 500 грн",
+        "gift_issued": "🎁 Ваш сертификат на {amount} грн:\n<code>{code}</code>\n\nАктивируйте командой /redeem {code} или в Mini App → Сертификаты. Действует 1 год.",
+        "gift_paid_pending": "✅ Оплата получена. Код сертификата появится в ближайшее время.",
+        "gift_redeem_usage": "Введите код: /redeem NZK-XXXX-XXXX",
+        "gift_redeem_ok": "✅ Сертификат активирован. +{amount} грн на подарочный баланс.\nБаланс: {balance} грн. Его можно потратить только в магазине.",
+        "gift_redeem_fail": "Не удалось активировать сертификат.",
         "banned_user": "🚫 Вас заблокировали в боте UC Shop · Nezuko.\n📝 Причина: {reason}\n\nДля обжалования обратитесь в поддержку.",
         "unbanned_user": "✅ Вас разблокировали в боте UC Shop · Nezuko. Добро пожаловать снова! 🌸",
         "calc_too_small": "❌ Бюджет {budget} грн слишком мал. Минимальный пак — {min_price} грн.",
@@ -638,7 +678,9 @@ BOT = {
             "Status: /status\n"
             "Profile: /profile\n"
             "Achievements: /achievements\n"
-            "Language: /language\n\n"
+            "Language: /language\n"
+            "Certificates: /gift\n"
+            "Redeem a code: /redeem NZK-XXXX-XXXX\n\n"
             "· · E · · · · · · · · ·"
         ),
         "no_bonuses": "🎁 You have no active bonuses.\n🪙 Points: {pts}",
@@ -784,6 +826,24 @@ BOT = {
         "pay_banned": "⛔ Your account was blocked after repeated failed payment attempts.",
         "stars_paid": "✅ Payment successful!\n\n🪙 *{points} points* were added to your account.\n\nThank you for your support! 🌸",
         "stars_paid_fallback": "✅ Payment received! Points will be credited shortly.",
+        "gift_menu": "🎁 Gift certificates\n\nChoose an amount. After payment you will receive a NZK-XXXX-XXXX code. The certificate is valid for 1 year. The balance can only be spent in the shop.",
+        "gift_buy_amount": "🎁 {amount} UAH · {stars}⭐",
+        "gift_pick_pay": "🎁 Certificate for {amount} UAH\n\nChoose a payment method:",
+        "gift_pay_card": "💳 Card (UAH)",
+        "gift_pay_stars": "⭐ Telegram Stars ({stars}⭐)",
+        "gift_pay_crypto_gram": "💎 GRAM (TON)",
+        "gift_pay_crypto_usdt": "💎 USDT (TON)",
+        "gift_card_pay": "💳 Certificate payment\n\nAmount: {amount} UAH\nCard: {card}\nOrder: {order_id}\n\nAfter the transfer tap “I paid”.",
+        "gift_crypto_pay": "💎 Pay for the certificate with crypto\n\nAmount: {amount} {currency}\nWallet: {wallet}\nMemo: {memo}\nOrder: {order_id}\n\nSend only on the TON network.",
+        "gift_stars_sent": "⭐ Invoice for {stars} Stars sent. Pay in the message above.",
+        "gift_stars_fail": "❌ Could not create the invoice: {error}",
+        "gift_i_paid": "✅ I paid",
+        "gift_bad_amount": "Choose a 100, 200 or 500 UAH certificate",
+        "gift_issued": "🎁 Your {amount} UAH certificate:\n<code>{code}</code>\n\nRedeem with /redeem {code} or in the Mini App → Certificates. Valid for 1 year.",
+        "gift_paid_pending": "✅ Payment received. The certificate code will appear shortly.",
+        "gift_redeem_usage": "Enter the code: /redeem NZK-XXXX-XXXX",
+        "gift_redeem_ok": "✅ Certificate redeemed. +{amount} UAH added to your gift balance.\nBalance: {balance} UAH. It can only be spent in the shop.",
+        "gift_redeem_fail": "Could not redeem the certificate.",
         "banned_user": "🚫 You have been blocked in the UC Shop · Nezuko bot.\n📝 Reason: {reason}\n\nContact support to appeal.",
         "unbanned_user": "✅ You have been unblocked in the UC Shop · Nezuko bot. Welcome back! 🌸",
         "calc_too_small": "❌ Budget {budget} UAH is too small. The smallest pack is {min_price} UAH.",
