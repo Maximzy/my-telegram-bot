@@ -26,6 +26,7 @@ import crypto_rates
 import fragment_prices
 import fragment_delivery
 import owner_alerts
+import customer_features
 import crypto_verifier
 import i18n
 from auth_security import (
@@ -3664,6 +3665,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
             orders = growth_features.attach_referral_payment_to_orders(growth_features.attach_gifts_to_orders(orders))
+            orders = customer_features.attach_order_progress(orders)
             _json_response(self, {"orders": orders}); return
 
         if path == "/api/all-orders":
@@ -3677,6 +3679,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             orders = [{"id": r[0], "pack": r[1], "status": r[2], "player_id": r[3],
                        "created_at": (r[4] or "")[:16], "amount": r[5] or "?", "player_nick": r[6] or "", "payment_bank": r[7] or ""} for r in rows]
             orders = growth_features.attach_referral_payment_to_orders(growth_features.attach_gifts_to_orders(orders))
+            orders = customer_features.attach_order_progress(orders)
             _json_response(self, {"orders": orders}); return
 
         if path == "/api/checkout-discounts":
@@ -4303,6 +4306,20 @@ class PolicyHandler(BaseHTTPRequestHandler):
             payload = {"ok": True, "settings": settings}
             set_global_read_cache("growth-settings", payload)
             _json_response(self, payload); return
+
+        if path == "/api/newyear":
+            _json_response(self, {"ok": True, "newyear": customer_features.newyear_public_payload()}); return
+
+        if path == "/api/faq":
+            lang = (params.get("lang") or self.headers.get("X-App-Lang") or "uk").strip().lower()
+            _json_response(self, {"ok": True, "items": customer_features.faq_items(lang), "manager_url": customer_features.manager_url()}); return
+
+        if path == "/api/admin/newyear":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {"ok": True, "newyear": customer_features.newyear_admin_payload()}); return
 
         if path == "/api/shop-plus":
             payload = shop_plus.public_settings()
@@ -6180,6 +6197,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": _err_adm}, 403); return
             result = growth_features.save_auto_pricing_config(data if isinstance(data, dict) else {})
             invalidate_prices_cache()
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
+        if path == "/api/admin/newyear":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = customer_features.save_newyear_settings(data if isinstance(data, dict) else {})
+            if result.get("ok"):
+                result["newyear"] = customer_features.newyear_admin_payload()
             _json_response(self, result, 200 if result.get("ok") else 400); return
 
         if path == "/api/admin/growth-settings":
@@ -8262,6 +8289,14 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for o in orders: msg += f"🆔 {o[0]}\n🎁 {o[1]}\n📌 {status_text(o[2], user_id=uid)}\n\n"
     await update.message.reply_text(msg)
 
+async def faq_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    lang = i18n.get_user_lang(uid)
+    labels = {"uk": "💬 Написати менеджеру", "ru": "💬 Написать менеджеру", "en": "💬 Message the manager"}
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(labels.get(lang, labels["uk"]), url=customer_features.manager_url())]])
+    await update.message.reply_text(customer_features.faq_text(lang), reply_markup=markup, parse_mode="HTML")
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     await update.message.reply_text(i18n.tu(uid, "help_text"))
@@ -10230,6 +10265,7 @@ def main():
     app.add_handler(CommandHandler("status", status_command))
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("faq", faq_command))
     app.add_handler(CommandHandler("mypromos", mypromos_command))
     app.add_handler(CommandHandler("calc", calc_command))
     app.add_handler(CommandHandler("admin", admin_panel))
@@ -10269,6 +10305,14 @@ def main():
     app.run_polling(drop_pending_updates=True)
 
 def _configure_growth_features():
+    customer_features.configure(
+        db_query=db_query,
+        db_query_one=db_query_one,
+        get_setting=get_setting,
+        set_setting=set_setting,
+        kyiv_now=_kyiv_now,
+        manager_dm_url=growth_features.manager_dm_url,
+    )
     growth_features.configure(
         db_query=db_query,
         db_query_one=db_query_one,

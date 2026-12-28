@@ -211,6 +211,40 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .sub-tab:active{transform:var(--lg-press)}
 .sub-tab.active{background-color:rgba(255,45,120,.18);background-image:var(--lg-sheen),var(--lg-pink);color:#fff;border:1px solid rgba(255,170,210,0.42);box-shadow:inset 0 1px 0 rgba(255,255,255,0.42),0 4px 14px rgba(255,45,120,.28);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
 
+
+/* ── NEW YEAR MODE ─────────────────────── */
+#nySnowCanvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:60}
+.ny-banner{position:relative;overflow:hidden;border-radius:16px;padding:12px 14px;margin-bottom:10px;background:linear-gradient(135deg,rgba(20,60,110,.78),rgba(120,20,70,.72));border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 22px rgba(0,0,0,.25);-webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%)}
+.ny-banner-title{font-size:15px;font-weight:900;color:#fff;letter-spacing:.01em}
+.ny-banner-sub{font-size:12px;color:rgba(255,255,255,.86);margin-top:3px;line-height:1.4}
+.ny-promo-row{display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap}
+.ny-promo-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;font-weight:800;letter-spacing:.08em;color:#fff;padding:6px 12px;border-radius:999px;border:1px dashed rgba(255,255,255,.6);background:rgba(255,255,255,.12)}
+.ny-promo-btn{border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.16);color:#fff;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer}
+/* ── ORDER PROGRESS TRACKER ────────────── */
+.order-track{display:flex;align-items:flex-start;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.ot-step{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;position:relative;text-align:center}
+.ot-step::before{content:'';position:absolute;top:9px;left:-50%;width:100%;height:2px;background:rgba(255,255,255,.14);z-index:0}
+.ot-step:first-child::before{display:none}
+.ot-step.done::before,.ot-step.current::before{background:rgba(74,222,128,.7)}
+.ot-step.final::before,.ot-step.error::before{background:rgba(248,113,113,.7)}
+.ot-dot{position:relative;z-index:1;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.22);color:rgba(255,255,255,.6)}
+.ot-step.done .ot-dot{background:rgba(74,222,128,.22);border-color:rgba(74,222,128,.8);color:#86efac}
+.ot-step.current .ot-dot{background:rgba(255,45,120,.25);border-color:rgba(255,120,180,.9);color:#fff;box-shadow:0 0 0 4px rgba(255,45,120,.16)}
+.ot-step.final .ot-dot,.ot-step.error .ot-dot{background:rgba(248,113,113,.22);border-color:rgba(248,113,113,.85);color:#fca5a5}
+.ot-label{font-size:10.5px;font-weight:700;margin-top:5px;color:var(--muted);line-height:1.25;overflow-wrap:anywhere}
+.ot-step.done .ot-label,.ot-step.current .ot-label{color:var(--text)}
+.ot-step.final .ot-label,.ot-step.error .ot-label{color:#fca5a5}
+.ot-time{font-size:9.5px;color:var(--muted);margin-top:2px;min-height:12px}
+.order-track-note{font-size:11.5px;margin-top:8px;line-height:1.4;color:#ffd166}
+.order-track-note.bad{color:#fca5a5}
+/* ── FAQ ───────────────────────────────── */
+.faq-item{background:var(--card);border:1px solid var(--border);border-radius:14px;margin-bottom:8px;overflow:hidden}
+.faq-q{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;background:transparent;border:0;color:var(--text);font:inherit;font-size:13.5px;font-weight:700;text-align:left;padding:13px 14px;cursor:pointer}
+.faq-q .faq-arrow{transition:transform .2s;color:var(--acc);flex-shrink:0}
+.faq-item.open .faq-q .faq-arrow{transform:rotate(180deg)}
+.faq-a{display:none;padding:0 14px 13px;font-size:12.5px;line-height:1.55;color:var(--muted);white-space:pre-line}
+.faq-item.open .faq-a{display:block}
+
 /* ── TELEGRAM-STYLE PILL TABS ───────────── */
 .pill-tab-sticky{position:sticky;top:var(--header-h);z-index:28;padding:8px 0 10px;margin:0 0 8px;max-width:100%;overflow:visible;background:transparent}
 .pill-tab-bar{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px 8px;scroll-padding-inline:8px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(21,21,42,.52));border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
@@ -587,6 +621,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 </style>
 </head>
 <body>
+<canvas id="nySnowCanvas" aria-hidden="true" style="display:none"></canvas>
 
 <!-- Sakura petals overlay -->
 <div id="sakura-container"></div>
@@ -760,6 +795,16 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div>
           <div class="nezuko-mood-text" id="nezukoMoodText" data-i18n="str_9">Незуко чекає на твоє замовлення!</div>
           <div class="nezuko-mood-sub" id="nezukoMoodSub"><span data-i18n="mood_sub">Настрій магазину • онлайн:</span> <span id="nezukoOnlineCnt">—</span></div>
+        </div>
+      </div>
+      <div class="ny-banner" id="nyBanner" style="display:none">
+        <div class="ny-banner-title" data-i18n="ny_title">🎄 З Новим роком!</div>
+        <div class="ny-banner-sub" data-i18n="ny_sub">Святковий настрій у магазині. Гарних свят і вдалих покупок! ❄️</div>
+        <div class="ny-promo-row" id="nyPromoRow" style="display:none">
+          <span style="font-size:12px;color:rgba(255,255,255,.86)" data-i18n="ny_promo_lbl">🎁 Новорічний промокод:</span>
+          <span class="ny-promo-code" id="nyPromoCode"></span>
+          <button type="button" class="ny-promo-btn" onclick="copyNyPromo()" data-i18n="ny_copy">📋 Скопіювати</button>
+          <button type="button" class="ny-promo-btn" onclick="openNyPromo()" data-i18n="ny_activate">✨ Активувати</button>
         </div>
       </div>
       <div id="saleBanner" style="display:none;background:linear-gradient(135deg,#7c3aed,#db2777);border-radius:12px;padding:10px 14px;margin-bottom:10px;text-align:center">
@@ -1122,6 +1167,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="sub-tab pill-tab" data-svc="calc" data-i18n="str_63">🧮 Калькулятор</div>
         <div class="sub-tab pill-tab" data-svc="policy" data-i18n="str_64">📄 Політика</div>
         <div class="sub-tab pill-tab" data-svc="help" data-i18n="str_65">ℹ️ Допомога</div>
+        <div class="sub-tab pill-tab" data-svc="faq" data-i18n="faq_tab">❓ Часті питання</div>
       </div>
     </div>
 
@@ -1342,6 +1388,19 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       <div class="card" style="position:relative">
         <div style="font-size:13px;font-weight:600;margin-bottom:5px" data-i18n="str_112">🏅 Досягнення</div>
         <div style="font-size:12px;color:var(--muted)" data-i18n="str_113">Виконуй різні дії, щоб отримувати унікальні нагороди. Деякі досягнення секретні — спробуй знайти!</div>
+      </div>
+    </div>
+    <!-- FAQ -->
+    <div class="svc" id="svc-faq" style="display:none">
+      <div class="card" style="text-align:center;padding:14px">
+        <div style="font-size:30px;margin-bottom:4px">❓</div>
+        <div style="font-size:16px;font-weight:800" data-i18n="faq_title">Часті питання</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:3px" data-i18n="faq_sub">Натисніть на питання, щоб побачити відповідь</div>
+      </div>
+      <div id="faqList"></div>
+      <div class="card mt-8" style="text-align:center">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px" data-i18n="faq_more">Не знайшли відповідь?</div>
+        <a id="faqManagerLink" href="https://t.me/Manager_Nezuko" target="_blank"><button class="btn btn-sm" data-i18n="manager_nezuko">💬 Написати @Manager_Nezuko</button></a>
       </div>
     </div>
   </div>
@@ -2019,6 +2078,23 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <button class="btn-ghost btn" onclick="issueLeaderboardRewards()">🏆 Видати купони −5% топ-3 минулого місяця</button>
           <button class="btn" onclick="saveGrowthSettings()">💾 Зберегти налаштування росту</button>
           <div class="divider"></div>
+          <div class="section-title">🎄 Новорічний режим (Mini App)</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Сніг і святкова плашка на головному екрані. В режимі «Авто» вмикається з 20 грудня і вимикається після 14 січня (за Києвом).</div>
+          <label style="font-size:12px;color:var(--muted)">Режим</label>
+          <select id="nyMode">
+            <option value="auto">Авто (за датами)</option>
+            <option value="on">Завжди увімкнено</option>
+            <option value="off">Завжди вимкнено</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted)">Промокод на плашці (існуючий промокод; порожньо — не показувати)</label>
+          <input type="text" id="nyPromoInput" maxlength="32" placeholder="Наприклад NEWYEAR" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
+          <div style="display:flex;gap:8px">
+            <div style="flex:1"><label style="font-size:12px;color:var(--muted)">Початок (ММ-ДД)</label><input type="text" id="nyStart" maxlength="5" placeholder="12-20"></div>
+            <div style="flex:1"><label style="font-size:12px;color:var(--muted)">Кінець (ММ-ДД)</label><input type="text" id="nyEnd" maxlength="5" placeholder="01-14"></div>
+          </div>
+          <div id="nyAdminStatus" style="font-size:12px;color:var(--muted);margin:6px 0"></div>
+          <button class="btn" onclick="saveNewYearSettings()">💾 Зберегти новорічний режим</button>
+          <div class="divider"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px">
             <div class="section-title" style="margin:0">📊 Реферальний підсумок</div>
             <button class="btn-ghost btn btn-sm" onclick="loadReferralAdminSummary()">↻</button>
@@ -2214,7 +2290,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 'use strict';
 // --- SERVICE VISIBILITY STATE (declared first so early startup renders never hit TDZ) ---
 var serviceVisibility = {};
-var SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'];
+var SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq'];
 var SHOP_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass', 'vip', 'tg_stars', 'tg_premium'];
 var PUBG_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass'];
 var CAT_VIS_KEY = { uc: 'uc', uc_small: 'uc', uc_medium: 'uc', uc_large: 'uc', prime: 'prime', primeplus: 'prime_plus', rise: 'rise', rp: 'rp', rpplus: 'rp_plus', bonuspass: 'bonus_pass', vip: 'vip' };
@@ -2720,6 +2796,33 @@ const I18N = {
     "crypto_memo_required": "Обов'язково вкажіть цей коментар (Memo) при переказі — оплата підтвердиться автоматично.",
     "crypto_memo_fallback": "Якщо ви вже оплатили без коментаря, надішліть скріншот чека адміну в чат бота — він перевірить вручну.",
     "crypto_create_order": "💎 Створити замовлення і отримати реквізити",
+    "ny_title": "🎄 З Новим роком!",
+    "ny_sub": "Святковий настрій у магазині. Гарних свят і вдалих покупок! ❄️",
+    "ny_promo_lbl": "🎁 Новорічний промокод:",
+    "ny_copy": "📋 Скопіювати",
+    "ny_activate": "✨ Активувати",
+    "ny_copied": "Промокод скопійовано",
+    "ot_created": "Створено",
+    "ot_paid": "Оплачено",
+    "ot_delivering": "Видається",
+    "ot_delivered": "Видано",
+    "ot_canceled": "Скасовано",
+    "ot_failed": "Помилка видачі",
+    "ot_refunded": "Повернено",
+    "ot_awaiting": "Очікує підтвердження оплати",
+    "ot_note_manual": "Автоматична видача не вдалася — менеджер видасть замовлення вручну.",
+    "ot_note_refund_pending": "💸 Запит на повернення надіслано, очікуйте рішення адміністратора.",
+    "ot_note_refund_rejected": "Запит на повернення відхилено. Якщо є питання — напишіть менеджеру.",
+    "ot_note_canceled": "❌ Замовлення скасовано. Використані бонуси, бали та знижки повернуто.",
+    "ot_note_failed": "⚠️ Сталася помилка під час видачі. Адміністратор перевірить замовлення — якщо довго немає відповіді, напишіть менеджеру.",
+    "ot_note_refunded": "💸 Кошти за це замовлення повернено.",
+    "faq_tab": "❓ Часті питання",
+    "ot_badge_processing": "⚙️ Видається",
+    "ot_badge_failed": "⚠️ Помилка видачі",
+    "ot_badge_refunded": "💸 Повернено",
+    "faq_title": "Часті питання",
+    "faq_sub": "Натисніть на питання, щоб побачити відповідь",
+    "faq_more": "Не знайшли відповідь?",
     "crypto_pay_hint": "Перекажіть точну суму з коментарем (Memo). Оплата перевіриться автоматично."
   },
   "ru": {
@@ -3186,6 +3289,33 @@ const I18N = {
     "crypto_memo_required": "Обязательно укажите этот комментарий (Memo) при переводе — оплата подтвердится автоматически.",
     "crypto_memo_fallback": "Если вы уже оплатили без комментария, отправьте скриншот чека админу в чат бота — он проверит вручную.",
     "crypto_create_order": "💎 Создать заказ и получить реквизиты",
+    "ny_title": "🎄 С Новым годом!",
+    "ny_sub": "Праздничное настроение в магазине. Хороших праздников и удачных покупок! ❄️",
+    "ny_promo_lbl": "🎁 Новогодний промокод:",
+    "ny_copy": "📋 Скопировать",
+    "ny_activate": "✨ Активировать",
+    "ny_copied": "Промокод скопирован",
+    "ot_created": "Создан",
+    "ot_paid": "Оплачен",
+    "ot_delivering": "Выдаётся",
+    "ot_delivered": "Выдан",
+    "ot_canceled": "Отменён",
+    "ot_failed": "Ошибка выдачи",
+    "ot_refunded": "Возвращён",
+    "ot_awaiting": "Ожидает подтверждения оплаты",
+    "ot_note_manual": "Автоматическая выдача не удалась — менеджер выдаст заказ вручную.",
+    "ot_note_refund_pending": "💸 Запрос на возврат отправлен, ожидайте решения администратора.",
+    "ot_note_refund_rejected": "Запрос на возврат отклонён. Если есть вопросы — напишите менеджеру.",
+    "ot_note_canceled": "❌ Заказ отменён. Использованные бонусы, баллы и скидки возвращены.",
+    "ot_note_failed": "⚠️ Произошла ошибка при выдаче. Администратор проверит заказ — если долго нет ответа, напишите менеджеру.",
+    "ot_note_refunded": "💸 Деньги за этот заказ возвращены.",
+    "faq_tab": "❓ Частые вопросы",
+    "ot_badge_processing": "⚙️ Выдаётся",
+    "ot_badge_failed": "⚠️ Ошибка выдачи",
+    "ot_badge_refunded": "💸 Возвращён",
+    "faq_title": "Частые вопросы",
+    "faq_sub": "Нажмите на вопрос, чтобы увидеть ответ",
+    "faq_more": "Не нашли ответ?",
     "crypto_pay_hint": "Переведите точную сумму с комментарием (Memo). Оплата проверится автоматически."
   },
   "en": {
@@ -3652,6 +3782,33 @@ const I18N = {
     "crypto_memo_required": "Be sure to include this comment (Memo) in the transfer — the payment will be confirmed automatically.",
     "crypto_memo_fallback": "If you already paid without the comment, send the receipt screenshot to the admin in the bot chat for a manual check.",
     "crypto_create_order": "💎 Create order and get payment details",
+    "ny_title": "🎄 Happy New Year!",
+    "ny_sub": "Festive mood in the shop. Happy holidays and good shopping! ❄️",
+    "ny_promo_lbl": "🎁 New Year promo code:",
+    "ny_copy": "📋 Copy",
+    "ny_activate": "✨ Activate",
+    "ny_copied": "Promo code copied",
+    "ot_created": "Created",
+    "ot_paid": "Paid",
+    "ot_delivering": "Delivering",
+    "ot_delivered": "Delivered",
+    "ot_canceled": "Canceled",
+    "ot_failed": "Delivery error",
+    "ot_refunded": "Refunded",
+    "ot_awaiting": "Waiting for payment confirmation",
+    "ot_note_manual": "Automatic delivery did not succeed — the manager will deliver the order manually.",
+    "ot_note_refund_pending": "💸 Refund request sent, please wait for the admin's decision.",
+    "ot_note_refund_rejected": "The refund request was rejected. If you have questions, contact the manager.",
+    "ot_note_canceled": "❌ Order canceled. Used bonuses, points and discounts were returned.",
+    "ot_note_failed": "⚠️ A delivery error occurred. The admin will check the order — if there is no answer for a long time, contact the manager.",
+    "ot_note_refunded": "💸 This order was refunded.",
+    "faq_tab": "❓ FAQ",
+    "ot_badge_processing": "⚙️ Delivering",
+    "ot_badge_failed": "⚠️ Delivery error",
+    "ot_badge_refunded": "💸 Refunded",
+    "faq_title": "Frequently asked questions",
+    "faq_sub": "Tap a question to see the answer",
+    "faq_more": "Didn't find an answer?",
     "crypto_pay_hint": "Send the exact amount with the comment (Memo). The payment will be checked automatically."
   }
 };
@@ -3798,6 +3955,7 @@ function refreshLocalizedViews() {
   applyI18n();
   try { if (typeof loadPolicy === 'function' && document.getElementById('svc-policy') && document.getElementById('svc-policy').style.display !== 'none') loadPolicy(); } catch (e) {}
   try { if (typeof loadOrders === 'function' && document.getElementById('tab-orders') && document.getElementById('tab-orders').classList.contains('active')) loadOrders(); } catch (e) {}
+  try { if (typeof loadFaq === 'function' && document.getElementById('svc-faq') && document.getElementById('svc-faq').style.display !== 'none') loadFaq(true); } catch (e) {}
   try { if (typeof loadCart === 'function' && document.getElementById('otab-cart') && document.getElementById('otab-cart').style.display !== 'none') loadCart(); } catch (e) {}
   try { if (typeof loadProfile === 'function' && document.getElementById('tab-profile') && document.getElementById('tab-profile').classList.contains('active')) loadProfile(); } catch (e) {}
   try { if (typeof renderPopular === 'function') renderPopular(); } catch (e) {}
@@ -4542,8 +4700,8 @@ const SVC_CATS = {
   games: ['bonus', 'wheel', 'points'],
   promo: ['referral'],
   community: ['top', 'reviews'],
-  info: ['support', 'calc', 'policy', 'help'],
-  all: ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'],
+  info: ['support', 'calc', 'policy', 'help', 'faq'],
+  all: ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq'],
 };
 const ADMIN_CATS = {
   orders: ['aords', 'acart', 'afind'],
@@ -4628,6 +4786,7 @@ function loadServicePane(svc) {
   else if (svc === 'bonus') loadBonuses();
   else if (svc === 'support') loadTickets();
   else if (svc === 'policy') loadPolicy();
+  else if (svc === 'faq') loadFaq();
 }
 
 function activateServicePane(svc, opts) {
@@ -6352,7 +6511,8 @@ async function loadOrders() {
   const orders = r.orders || [];
   if (!orders.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">📦</div><span data-i18n="str_169">Замовлень ще немає</span></div>'; applyI18n(el); return; }
   const cls = { pending: 's-pending', done: 's-done', canceled: 's-canceled' };
-  const lbl = { pending: tx('⏳ Очікує'), done: tx('✅ Виконано'), canceled: tx('❌ Відхилено') };
+  const lbl = { pending: tx('⏳ Очікує'), done: tx('✅ Виконано'), canceled: tx('❌ Відхилено'), processing: t('ot_badge_processing'), failed: t('ot_badge_failed'), refunded: t('ot_badge_refunded') };
+  cls.processing = 's-pending'; cls.failed = 's-canceled'; cls.refunded = 's-canceled';
   ordersHistoryCache = orders.slice();
   el.innerHTML = orders.map(o => `
     <div class="order-card">
@@ -6363,11 +6523,202 @@ async function loadOrders() {
       <div class="order-pack">${esc(displayPackName(o.pack))}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
       <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${money(o.amount)}${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} ${currencyLabel()}` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
       ${repeatHistoryButtonHtml(o)}
+      ${orderProgressHtml(o)}
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
   applyI18n(el);
 }
 
+
+
+// ─── ORDER PROGRESS TRACKER ──────────────────────────────────────────────────
+function orderProgressHtml(o) {
+  const p = o && o.progress;
+  if (!p || !Array.isArray(p.steps)) return '';
+  const labels = { created: 'ot_created', paid: 'ot_paid', delivering: 'ot_delivering', delivered: 'ot_delivered', canceled: 'ot_canceled', failed: 'ot_failed', refunded: 'ot_refunded' };
+  const icons = { done: '✓', current: '●', final: '✕', error: '!', todo: '' };
+  const steps = p.steps.map(st => {
+    const state = ['done', 'current', 'final', 'error'].includes(st.state) ? st.state : 'todo';
+    return `<div class="ot-step ${state}"><div class="ot-dot">${icons[state]}</div><div class="ot-label">${esc(t(labels[st.key] || 'ot_created'))}</div><div class="ot-time">${esc(st.at || '')}</div></div>`;
+  }).join('');
+  let note = '';
+  let bad = false;
+  if (p.final === 'canceled') { note = t('ot_note_canceled'); bad = true; }
+  else if (p.final === 'failed') { note = t('ot_note_failed'); bad = true; }
+  else if (p.final === 'refunded') { note = t('ot_note_refunded'); }
+  else if (p.note === 'manual') { note = t('ot_note_manual'); }
+  else if (p.note === 'refund_pending') { note = t('ot_note_refund_pending'); }
+  else if (p.note === 'refund_rejected') { note = t('ot_note_refund_rejected'); }
+  else if (p.current === 'awaiting_payment') { note = '⏳ ' + t('ot_awaiting'); }
+  return `<div class="order-track">${steps}</div>` + (note ? `<div class="order-track-note${bad ? ' bad' : ''}">${esc(note)}</div>` : '');
+}
+
+// ─── NEW YEAR MODE ───────────────────────────────────────────────────────────
+var _nyState = { active: false, promo: '' };
+var _nySnow = { raf: 0, flakes: [], running: false, w: 0, h: 0 };
+
+function _nyReducedMotion() {
+  try { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+}
+
+function _nySnowResize() {
+  const c = document.getElementById('nySnowCanvas');
+  if (!c) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  _nySnow.w = window.innerWidth; _nySnow.h = window.innerHeight;
+  c.width = Math.floor(_nySnow.w * dpr); c.height = Math.floor(_nySnow.h * dpr);
+  const ctx = c.getContext('2d');
+  if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function _nySnowInit() {
+  const count = window.innerWidth < 480 ? 26 : 38;
+  _nySnow.flakes = [];
+  for (let i = 0; i < count; i++) {
+    _nySnow.flakes.push({ x: Math.random() * _nySnow.w, y: Math.random() * _nySnow.h, r: 1.2 + Math.random() * 2.2, s: 0.35 + Math.random() * 0.7, d: Math.random() * Math.PI * 2, o: 0.45 + Math.random() * 0.45 });
+  }
+}
+
+function _nySnowDraw(move) {
+  const c = document.getElementById('nySnowCanvas');
+  const ctx = c && c.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, _nySnow.w, _nySnow.h);
+  for (const f of _nySnow.flakes) {
+    if (move) {
+      f.y += f.s; f.d += 0.01; f.x += Math.sin(f.d) * 0.35;
+      if (f.y > _nySnow.h + 4) { f.y = -4; f.x = Math.random() * _nySnow.w; }
+      if (f.x > _nySnow.w + 4) f.x = -4; else if (f.x < -4) f.x = _nySnow.w + 4;
+    }
+    ctx.beginPath();
+    ctx.globalAlpha = f.o;
+    ctx.fillStyle = '#ffffff';
+    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function _nySnowLoop() {
+  if (!_nySnow.running) return;
+  _nySnowDraw(true);
+  _nySnow.raf = requestAnimationFrame(_nySnowLoop);
+}
+
+function startNySnow() {
+  const c = document.getElementById('nySnowCanvas');
+  if (!c) return;
+  c.style.display = 'block';
+  _nySnowResize();
+  if (!_nySnow.flakes.length) _nySnowInit();
+  if (_nyReducedMotion()) { _nySnow.running = false; _nySnowDraw(false); return; }
+  if (document.hidden) { _nySnow.running = false; _nySnowDraw(false); return; }
+  if (!_nySnow.running) { _nySnow.running = true; _nySnow.raf = requestAnimationFrame(_nySnowLoop); }
+}
+
+function stopNySnow() {
+  _nySnow.running = false;
+  if (_nySnow.raf) cancelAnimationFrame(_nySnow.raf);
+  _nySnow.raf = 0;
+  const c = document.getElementById('nySnowCanvas');
+  if (c) { const ctx = c.getContext('2d'); if (ctx) ctx.clearRect(0, 0, _nySnow.w, _nySnow.h); c.style.display = 'none'; }
+}
+
+function applyNewYear(ny) {
+  const active = !!(ny && ny.active);
+  _nyState.active = active;
+  _nyState.promo = active ? String(ny.promo_code || '') : '';
+  const banner = document.getElementById('nyBanner');
+  if (banner) banner.style.display = active ? '' : 'none';
+  const row = document.getElementById('nyPromoRow');
+  const codeEl = document.getElementById('nyPromoCode');
+  if (row) row.style.display = _nyState.promo ? '' : 'none';
+  if (codeEl) codeEl.textContent = _nyState.promo;
+  document.body.classList.toggle('ny-mode', active);
+  if (active) startNySnow(); else stopNySnow();
+}
+
+async function loadNewYear() {
+  try {
+    const r = await api('/api/newyear');
+    applyNewYear(r && r.ok ? r.newyear : null);
+  } catch (e) { applyNewYear(null); }
+}
+
+function copyNyPromo() {
+  if (!_nyState.promo) return;
+  try { navigator.clipboard && navigator.clipboard.writeText(_nyState.promo); } catch (e) {}
+  toast(t('ny_copied'), 'success');
+}
+
+function openNyPromo() {
+  const code = _nyState.promo;
+  openServicePane('bonus');
+  const input = document.getElementById('promoCode');
+  if (input && code) input.value = code;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!_nyState.active) return;
+  if (document.hidden) {
+    _nySnow.running = false;
+    if (_nySnow.raf) cancelAnimationFrame(_nySnow.raf);
+    _nySnow.raf = 0;
+  } else {
+    startNySnow();
+  }
+});
+window.addEventListener('resize', () => { if (_nyState.active) { _nySnowResize(); _nySnowInit(); if (!_nySnow.running) _nySnowDraw(false); } });
+
+// ─── FAQ ─────────────────────────────────────────────────────────────────────
+var _faqLoadedLang = '';
+async function loadFaq(force) {
+  const list = document.getElementById('faqList');
+  if (!list) return;
+  if (!force && _faqLoadedLang === currentLang && list.children.length) return;
+  const r = await api('/api/faq?lang=' + encodeURIComponent(currentLang));
+  const items = (r && r.items) || [];
+  if (r && r.manager_url && /^https:\/\/t\.me\//.test(r.manager_url)) {
+    const link = document.getElementById('faqManagerLink');
+    if (link) link.href = r.manager_url;
+  }
+  list.innerHTML = items.map((it, i) => `<div class="faq-item${i === 0 ? ' open' : ''}"><button type="button" class="faq-q" onclick="toggleFaq(this)" aria-expanded="${i === 0 ? 'true' : 'false'}"><span>${esc(it.q)}</span><span class="faq-arrow">▾</span></button><div class="faq-a">${esc(it.a)}</div></div>`).join('');
+  _faqLoadedLang = currentLang;
+}
+function toggleFaq(btn) {
+  const item = btn && btn.closest('.faq-item');
+  if (!item) return;
+  const open = item.classList.toggle('open');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+// ─── ADMIN: NEW YEAR ─────────────────────────────────────────────────────────
+async function loadNewYearAdmin() {
+  const r = await api('/api/admin/newyear');
+  const ny = (r && r.newyear) || {};
+  const mode = document.getElementById('nyMode');
+  if (mode) mode.value = ny.mode || 'auto';
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  set('nyPromoInput', ny.configured_promo_code || '');
+  set('nyStart', ny.start || '12-20');
+  set('nyEnd', ny.end || '01-14');
+  const st = document.getElementById('nyAdminStatus');
+  if (st) {
+    if (!r || !r.ok) st.textContent = (r && r.error) || '';
+    else st.textContent = (ny.active ? '✅ Зараз увімкнено' : '⛔ Зараз вимкнено') + (ny.in_window ? ' · дата в святковому періоді' : ' · дата поза святковим періодом') + (ny.configured_promo_code && !ny.promo_exists ? ' · ⚠️ промокод не знайдено або вичерпано' : '');
+  }
+}
+async function saveNewYearSettings() {
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const r = await api('/api/admin/newyear', 'POST', {
+    newyear_mode: val('nyMode') || 'auto',
+    newyear_promo_code: val('nyPromoInput').toUpperCase(),
+    newyear_start: val('nyStart'),
+    newyear_end: val('nyEnd'),
+  });
+  if (r && r.ok) { toast('Новорічний режим збережено', 'success'); loadNewYearAdmin(); loadNewYear(); }
+  else toast((r && r.error) || 'Помилка', 'error');
+}
 
 // ─── REPEAT ORDER FROM HISTORY ───────────────────────────────────────────────
 var ordersHistoryCache = [];
@@ -8551,6 +8902,7 @@ async function saveAutoPricing() {
 }
 
 async function loadGrowthSettings() {
+  loadNewYearAdmin();
   const [r] = await Promise.all([
     api('/api/admin/growth-settings'),
     loadPriceAlertAdminCounts(),
@@ -10368,6 +10720,7 @@ async function issueLeaderboardRewards() {
 }
 
 api('/api/growth-settings').then(r => { if (r && r.settings) _growthSettings = r.settings; }).catch(() => {});
+loadNewYear();
 if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; if (r && r.lang) syncLanguageFromServer(r.lang); if (r && r.ok) setReviewDiscountAvailable(r.review_discount_available); }).catch(() => {});
 applyI18n();
 renderQuickReplyChips();
