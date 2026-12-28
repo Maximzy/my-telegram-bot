@@ -28,6 +28,7 @@ import fragment_delivery
 import owner_alerts
 import customer_features
 import crypto_verifier
+import gift_certificates
 import i18n
 from auth_security import (
     INIT_DATA_HEADER,
@@ -262,6 +263,7 @@ def get_active_sale():
         return None
 
 def get_pack_category(pack):
+    if gift_certificates.is_gift_cert_pack(pack): return "gift_cert"
     if pack in PACKS: return "uc"
     if pack in PRIME_PACKS: return "prime"
     if pack in PRIME_PLUS_PACKS: return "prime_plus"
@@ -673,6 +675,100 @@ def db_query_one(sql, params=()):
         return _pg_run("one", sql, params)
     return _sqlite_db_query_one(sql, params)
 
+
+def db_in_transaction(callback):
+    """Run callback(exec, query_one, query) in one committed transaction."""
+    if DB_TYPE == "postgres":
+        wrapper = None
+        borrowed = False
+        try:
+            wrapper, borrowed = borrow_pg_connection()
+            if wrapper is None:
+                with db_lock:
+                    try:
+                        def _exec(sql, params=()):
+                            cur = conn.cursor()
+                            cur.execute(sql, params)
+                            return cur
+
+                        def _one(sql, params=()):
+                            cur = conn.cursor()
+                            cur.execute(sql, params)
+                            return cur.fetchone()
+
+                        def _all(sql, params=()):
+                            cur = conn.cursor()
+                            cur.execute(sql, params)
+                            return cur.fetchall()
+
+                        result = callback(_exec, _one, _all)
+                        conn.commit()
+                        return result
+                    except Exception:
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                        raise
+            raw = getattr(wrapper, "_conn", None)
+            if raw is not None:
+                raw.autocommit = False
+
+            def _exec(sql, params=()):
+                cur = wrapper.cursor()
+                cur.execute(sql, params)
+                return cur
+
+            def _one(sql, params=()):
+                cur = wrapper.cursor()
+                cur.execute(sql, params)
+                return cur.fetchone()
+
+            def _all(sql, params=()):
+                cur = wrapper.cursor()
+                cur.execute(sql, params)
+                return cur.fetchall()
+
+            result = callback(_exec, _one, _all)
+            wrapper.commit()
+            return result
+        except Exception:
+            if wrapper is not None:
+                try:
+                    wrapper.rollback()
+                except Exception:
+                    pass
+            raise
+        finally:
+            if borrowed and wrapper is not None:
+                return_pg_connection(wrapper, close=False)
+    with db_lock:
+        try:
+            def _exec(sql, params=()):
+                cur = conn.cursor()
+                cur.execute(sql, params)
+                return cur
+
+            def _one(sql, params=()):
+                cur = conn.cursor()
+                cur.execute(sql, params)
+                return cur.fetchone()
+
+            def _all(sql, params=()):
+                cur = conn.cursor()
+                cur.execute(sql, params)
+                return cur.fetchall()
+
+            result = callback(_exec, _one, _all)
+            conn.commit()
+            return result
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+
 # --- ІНІЦІАЛІЗАЦІЯ ТАБЛИЦЬ ---
 def _migration_id_type():
     """Telegram user/chat/admin IDs exceed 32-bit INTEGER on modern accounts."""
@@ -829,6 +925,12 @@ def run_migrations(connection):
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS price_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id {id_type}, alert_type TEXT, pack_key TEXT, baseline_price REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT, last_notified_at TEXT)")
     _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_user_type_pack ON price_alerts(user_id, alert_type, pack_key)", optional=True)
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS user_languages (user_id {id_type} PRIMARY KEY, lang TEXT DEFAULT 'uk', updated_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS gift_certificates (code TEXT PRIMARY KEY, amount_uah REAL NOT NULL, buyer_id {id_type}, order_id TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'active', created_at TEXT, expires_at TEXT, redeemed_by {id_type}, redeemed_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS gift_balances (user_id {id_type} PRIMARY KEY, balance_uah REAL DEFAULT 0, updated_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS gift_order_holds (order_id TEXT PRIMARY KEY, user_id {id_type}, amount_uah REAL, status TEXT DEFAULT 'held', created_at TEXT, refunded_at TEXT)")
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS gift_redeem_attempts (user_id {id_type} PRIMARY KEY, fail_count INTEGER DEFAULT 0, window_start TEXT, paused_until TEXT)")
+    _migration_execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS idx_gift_certificates_order ON gift_certificates(order_id)", optional=True)
+    _migration_add_column(connection, "orders", "gift_paid_uah", "REAL DEFAULT 0")
     try:
         fragment_delivery.ensure_schema(
             connection, lambda c, sql: _migration_execute(c, sql, optional=True)
@@ -1892,7 +1994,7 @@ def _order_is_monobank_payable(payment_card_id, payment_bank, payment_method=Non
     method = str(payment_method or "").strip().lower()
     if (card_id and card_id != "monobank") or (bank and not _is_monobank_name(bank)):
         return False
-    if method.startswith("crypto_") or method in ("referral", "stars", "bonus"):
+    if method.startswith("crypto_") or method in ("referral", "stars", "bonus", "gift"):
         return False
     return True
 
@@ -2264,6 +2366,272 @@ def _apply_referral_checkout(user_id, order_id, payable, data):
         "original_uah": round(float(payable or 0), 2),
         "fully_covered": remaining <= 0 and applied > 0,
     }, None
+
+
+def _gift_covered_payment():
+    return {
+        "payment_bank": "Подарунковий баланс",
+        "payment_card_id": "gift",
+        "payment_card_label": "Подарунковий баланс",
+        "receipt_url": "",
+        "receipt_id": "",
+        "requires_receipt": False,
+        "is_monobank": False,
+        "image_bytes": None,
+        "image_mime": None,
+        "holder_name": "",
+        "note": "",
+        "payment_method": "gift",
+        "crypto_currency": "",
+        "crypto_amount": "",
+        "crypto_rate_uah": "",
+        "crypto_wallet_address": "",
+        "crypto_tx_hash": "",
+        "crypto_memo": "",
+    }
+
+
+def _checkout_wants_gift(data):
+    if not isinstance(data, dict):
+        return False, None
+    use = bool(data.get("use_gift_balance"))
+    requested = data.get("gift_uah")
+    try:
+        requested_val = float(requested) if requested not in (None, "") else None
+    except (TypeError, ValueError):
+        requested_val = None
+    if requested_val is not None and requested_val < 0:
+        return True, requested_val
+    if requested_val and requested_val > 0:
+        use = True
+    return use, requested_val
+
+
+def _apply_gift_checkout(user_id, order_id, payable, data, pack=None):
+    if gift_certificates.is_gift_cert_pack(pack):
+        use, _requested = _checkout_wants_gift(data)
+        if use:
+            return None, "Подарунковим балансом не можна купити сертифікат"
+        return {
+            "applied_uah": 0.0,
+            "payable_uah": round(float(payable or 0), 2),
+            "original_uah": round(float(payable or 0), 2),
+            "fully_covered": False,
+        }, None
+    use, requested = _checkout_wants_gift(data)
+    if requested is not None and requested < 0:
+        return None, "Невірна сума подарункового балансу"
+    quote = gift_certificates.quote_checkout(user_id, payable, use_balance=use, requested_uah=requested)
+    if use and not quote.get("ok"):
+        return None, quote.get("error") or "Подарунковий баланс недостатній або вже використано"
+    applied = float(quote.get("applied_uah") or 0)
+    remaining = float(quote.get("payable_uah") or payable or 0)
+    if use and applied <= 0:
+        return None, "Подарунковий баланс недостатній або вже використано"
+    if applied > 0:
+        hold = gift_certificates.hold_for_order(user_id, order_id, applied)
+        if not hold.get("ok"):
+            return None, hold.get("error") or "Не вдалося списати подарунковий баланс"
+        applied = float(hold.get("applied_uah") or applied)
+        remaining = round(max(0.0, float(payable or 0) - applied), 2)
+    return {
+        "applied_uah": round(applied, 2),
+        "payable_uah": remaining,
+        "original_uah": round(float(payable or 0), 2),
+        "fully_covered": remaining <= 0 and applied > 0,
+    }, None
+
+
+def _refund_gift_hold(order_id):
+    try:
+        gift_certificates.refund_for_order(order_id)
+    except Exception as exc:
+        logging.warning("gift refund failed for %s: %s", order_id, exc)
+
+
+def _persist_gift_paid(order_id, gift_pay, pay_info=None):
+    try:
+        db_exec(
+            "UPDATE orders SET gift_paid_uah=? WHERE id=?",
+            (float((gift_pay or {}).get("applied_uah") or 0), order_id),
+        )
+    except Exception as exc:
+        logging.warning("failed to persist gift_paid_uah: %s", exc)
+    if pay_info and str(pay_info.get("payment_method") or "") == "gift":
+        try:
+            db_exec(
+                "UPDATE orders SET payment_method=?, payment_verified=1 WHERE id=?",
+                ("gift", order_id),
+            )
+        except Exception as exc:
+            logging.warning("failed to persist gift payment method: %s", exc)
+
+
+def _on_order_payment_confirmed(order_id):
+    try:
+        gift_certificates.on_payment_confirmed(order_id)
+    except Exception as exc:
+        logging.warning("gift cert issue after payment failed for %s: %s", order_id, exc)
+
+
+def _resolve_gift_crypto_payment(data, payable_uah):
+    currency = _crypto_method_code(data)
+    if not currency:
+        return None, "Оберіть спосіб криптооплати"
+    wallet_row = None
+    for row in _crypto_wallet_rows():
+        if str(row[0] or "").upper() == currency:
+            wallet_row = row
+            break
+    if not wallet_row:
+        return None, "Криптогаманець не налаштовано"
+    address = str(wallet_row[1] or "").strip()
+    enabled = bool(wallet_row[3])
+    memo = str(wallet_row[2] or "").strip()
+    if not enabled or not address:
+        return None, "Цей криптогаманець вимкнено"
+    quote = crypto_rates.quote_crypto_from_uah(payable_uah, currency)
+    if not quote.get("ok"):
+        return None, quote.get("error") or crypto_rates.UNAVAILABLE_BOTH
+    try:
+        amount = float(quote.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    if not math.isfinite(amount) or amount <= 0:
+        return None, "Невірна сума криптооплати"
+    method = "crypto_gram" if currency == "GRAM" else "crypto_usdt_ton"
+    label = _format_crypto_admin_line(currency, quote.get("amount_display"), quote.get("rate_uah"), payable_uah)
+    return {
+        "payment_bank": label,
+        "payment_card_id": method,
+        "payment_card_label": label,
+        "receipt_url": "",
+        "receipt_id": "",
+        "requires_receipt": False,
+        "is_monobank": False,
+        "image_bytes": None,
+        "image_mime": None,
+        "holder_name": "",
+        "note": memo,
+        "payment_method": method,
+        "crypto_currency": currency,
+        "crypto_amount": quote.get("amount_display") or "",
+        "crypto_rate_uah": "" if quote.get("rate_uah") is None else f"{float(quote['rate_uah']):.6f}".rstrip("0").rstrip("."),
+        "crypto_wallet_address": address,
+        "crypto_tx_hash": "",
+        "crypto_memo": memo,
+        "crypto_quote": quote,
+    }, None
+
+
+def _create_gift_cert_order(user_id, username, data):
+    """Create a pending gift-certificate order using the existing payment resolvers."""
+    if not isinstance(data, dict):
+        return None, "Невірні дані"
+    if data.get("use_gift_balance") or data.get("gift_uah"):
+        return None, "Подарунковим балансом не можна купити сертифікат"
+    amount = gift_certificates.normalize_amount(data.get("amount_uah") or data.get("amount"))
+    if not amount:
+        return None, "Оберіть сертифікат на 100, 200 або 500 грн"
+    pack = gift_certificates.pack_name(amount)
+    order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
+    method_raw = str(data.get("payment_method") or "card").strip().lower()
+    if method_raw in ("stars", "xtr"):
+        pay_info = {
+            "payment_bank": "Telegram Stars",
+            "payment_card_id": "stars",
+            "payment_card_label": "Telegram Stars",
+            "receipt_url": "",
+            "receipt_id": "",
+            "requires_receipt": False,
+            "is_monobank": False,
+            "payment_method": "stars",
+            "crypto_currency": "",
+            "crypto_amount": str(gift_certificates.stars_for_uah(amount, get_effective_stars_rate())),
+            "crypto_rate_uah": "",
+            "crypto_wallet_address": "",
+            "crypto_tx_hash": "",
+            "crypto_memo": "",
+        }
+    elif _crypto_method_code(data) or method_raw.startswith("crypto") or method_raw in ("gram", "usdt", "usdt_ton"):
+        pay_info, pay_err = _resolve_gift_crypto_payment(data, amount)
+        if pay_err:
+            return None, pay_err
+        pay_info["crypto_memo"] = order_id
+    else:
+        pay_info, pay_err = _resolve_order_payment(data, user_id)
+        if pay_err:
+            return None, pay_err
+    db_exec(
+        "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_bank, payment_card_id, payment_card_label, receipt_url, receipt_id, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            order_id,
+            username or str(user_id),
+            pack,
+            "pending",
+            user_id,
+            str(user_id),
+            created_at_now(),
+            _store_order_amount(amount),
+            pay_info.get("payment_bank") or None,
+            pay_info.get("payment_card_id") or None,
+            pay_info.get("payment_card_label") or None,
+            pay_info.get("receipt_url") or None,
+            pay_info.get("receipt_id") or None,
+            amount,
+        ),
+    )
+    _persist_order_crypto_fields(order_id, pay_info)
+    try:
+        db_exec("UPDATE orders SET payment_method=? WHERE id=?", (pay_info.get("payment_method") or "card", order_id))
+    except Exception:
+        pass
+    stars = gift_certificates.stars_for_uah(amount, get_effective_stars_rate())
+    return {
+        "ok": True,
+        "order_id": order_id,
+        "pack": pack,
+        "amount_uah": amount,
+        "stars": stars,
+        "payment_method": pay_info.get("payment_method") or "card",
+        "payment_bank": pay_info.get("payment_bank") or "",
+        "crypto_payment": ({
+            "currency": pay_info.get("crypto_currency") or "",
+            "amount": pay_info.get("crypto_amount") or "",
+            "wallet_address": pay_info.get("crypto_wallet_address") or "",
+            "memo": pay_info.get("crypto_memo") or "",
+            "payment_method": pay_info.get("payment_method") or "",
+        } if str(pay_info.get("payment_method") or "").startswith("crypto_") else None),
+    }, None
+
+
+def _gift_stars_invoice_link(user_id, order_id, amount_uah, stars):
+    payload = f"gift_cert_{order_id}_{int(user_id)}"
+    title = f"Сертифікат {int(amount_uah)} грн"
+    body = {
+        "title": title,
+        "description": f"Подарунковий сертифікат Nezuko на {int(amount_uah)} грн",
+        "payload": payload,
+        "provider_token": "",
+        "currency": "XTR",
+        "prices": [{"label": title, "amount": int(stars)}],
+    }
+    try:
+        resp = _tg_api_request("createInvoiceLink", fields={
+            "title": body["title"],
+            "description": body["description"],
+            "payload": body["payload"],
+            "provider_token": "",
+            "currency": "XTR",
+            "prices": json.dumps(body["prices"]),
+        })
+        raw = resp.read() if hasattr(resp, "read") else resp
+        result = json.loads(raw.decode() if isinstance(raw, (bytes, bytearray)) else raw)
+        if isinstance(result, dict) and result.get("ok") and result.get("result"):
+            return str(result.get("result")), payload
+    except Exception as exc:
+        logging.warning("gift cert invoice link failed: %s", exc)
+    return "", payload
 
 
 def _resolve_order_payment(data, user_id):
@@ -3826,6 +4194,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "growth": growth_features.growth_public_settings(),
                 "vip": shop_plus.get_user_vip(user_id),
                 "referral_balance_uah": growth_features.get_referral_balance(user_id).get("balance_uah") or 0,
+                "gift_balance_uah": gift_certificates.get_balance(user_id),
                 "vip_catalog": shop_plus.vip_public_catalog(),
                 "vip_intro": shop_plus.vip_program_intro(),
                 "vip_terms": shop_plus.vip_program_terms(),
@@ -4314,6 +4683,27 @@ class PolicyHandler(BaseHTTPRequestHandler):
             lang = (params.get("lang") or self.headers.get("X-App-Lang") or "uk").strip().lower()
             _json_response(self, {"ok": True, "items": customer_features.faq_items(lang), "manager_url": customer_features.manager_url()}); return
 
+        if path == "/api/gift-certificates":
+            user_id, _auth_err = _require_webapp_user(self, params=params)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            stars_rate = get_effective_stars_rate()
+            _json_response(self, {
+                "ok": True,
+                "catalog": gift_certificates.public_catalog(stars_rate),
+                "balance_uah": gift_certificates.get_balance(user_id),
+                "certificates": gift_certificates.list_for_buyer(user_id),
+                "redeemed": gift_certificates.list_redeemed_by(user_id),
+                "stars_rate": stars_rate,
+            }); return
+
+        if path == "/api/admin/gift-certificates":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, {"ok": True, "certificates": gift_certificates.admin_list()}); return
+
         if path == "/api/admin/newyear":
             pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
@@ -4527,6 +4917,57 @@ class PolicyHandler(BaseHTTPRequestHandler):
             saved = i18n.set_user_lang(user_id, lang)
             _json_response(self, {"ok": True, "lang": saved}); return
 
+        if path == "/api/gift-certificates/buy":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            if user_id and not _rl_allow(f"giftbuy:{user_id}", 5, 60):
+                _json_response(self, {"ok": False, "error": "Забагато замовлень. Зачекайте хвилину."}, 429); return
+            username = _sanitize(str(data.get("username", "")), 64)
+            created, err = _create_gift_cert_order(user_id, username, data)
+            if err:
+                _json_response(self, {"ok": False, "error": err}, 400); return
+            try:
+                _notify_admin_order(
+                    created["order_id"], created["pack"], str(user_id), created["amount_uah"], user_id, username,
+                    payment_bank=created.get("payment_bank") or None,
+                )
+            except Exception as notify_exc:
+                logging.warning("gift cert admin notify failed: %s", notify_exc)
+            if created.get("payment_method") == "stars":
+                link, payload = _gift_stars_invoice_link(user_id, created["order_id"], created["amount_uah"], created["stars"])
+                created["invoice_link"] = link
+                created["invoice_payload"] = payload
+            invalidate_user_read_cache(user_id)
+            _json_response(self, created); return
+
+        if path == "/api/gift-certificates/redeem":
+            user_id, _auth_err = _require_webapp_user(self, data=data)
+            if _auth_err:
+                _reject_user_auth(self, _auth_err); return
+            if not _rl_allow(f"giftredeem-ip:{ip}", 10, 60):
+                _json_response(self, {"ok": False, "error": "Забагато спроб. Зачекайте хвилину."}, 429); return
+            if user_id and not _rl_allow(f"giftredeem:{user_id}", 8, 60):
+                _json_response(self, {"ok": False, "error": "Забагато спроб. Зачекайте хвилину."}, 429); return
+            code = _sanitize(str(data.get("code") or ""), 32)
+            result = gift_certificates.redeem(user_id, code)
+            status = 200 if result.get("ok") else (429 if result.get("paused") else 400)
+            _json_response(self, result, status); return
+
+        if path == "/api/admin/gift-certificates/disable":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            result = gift_certificates.admin_disable(data.get("code"))
+            if result.get("ok"):
+                try:
+                    disabled_code = gift_certificates.normalize_code(data.get("code"))
+                    log_admin_action(0, "GIFT_CERT_DISABLE", f"code_tail={disabled_code[-4:] if disabled_code else ''}")
+                except Exception:
+                    pass
+            _json_response(self, result, 200 if result.get("ok") else 400); return
+
         if path == "/api/check-admin":
             init_data = _init_data_from_request(self, data)
             result = validate_telegram_init_data(init_data, TOKEN)
@@ -4668,21 +5109,33 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if points_quote.get("discount_uah"):
                 final_price = points_quote["final_price"]
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
+            original_price = final_price
+            gift_pay, gift_err = _apply_gift_checkout(user_id, order_id, final_price, data, pack=pack)
+            if gift_err:
+                _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
+                pts_used = int(points_quote.get("points_used") or 0)
+                if pts_used > 0:
+                    add_points(user_id, pts_used, f"Повернення балів: подарункова оплата не вдалася", notify=False)
+                _json_response(self, {"ok": False, "error": gift_err}, 409); return
+            final_price = gift_pay["payable_uah"]
             referral_pay, referral_err = _apply_referral_checkout(user_id, order_id, final_price, data)
             if referral_err:
+                _refund_gift_hold(order_id)
                 _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
                 pts_used = int(points_quote.get("points_used") or 0)
                 if pts_used > 0:
                     add_points(user_id, pts_used, f"Повернення балів: реферальна оплата не вдалася", notify=False)
                 _json_response(self, {"ok": False, "error": referral_err}, 409); return
-            original_price = final_price
             final_price = referral_pay["payable_uah"]
-            if referral_pay.get("fully_covered"):
+            if gift_pay.get("fully_covered"):
+                pay_info = _gift_covered_payment()
+            elif referral_pay.get("fully_covered"):
                 pay_info = _referral_covered_payment()
             else:
                 pay_info, pay_err = _resolve_order_payment(data, user_id)
                 if pay_err:
                     growth_features.refund_referral_for_order(order_id)
+                    _refund_gift_hold(order_id)
                     _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
                     pts_used = int(points_quote.get("points_used") or 0)
                     if pts_used > 0:
@@ -4694,10 +5147,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, bonus_id, ref_discount_used, points_used, refunded, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (order_id, username, pack, "pending", user_id, player_id, created_at_now(), _store_order_amount(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, 1 if consumed_ref == 1 else 0, int(points_quote.get("points_used") or 0), 0, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_price)
                 )
+                _persist_gift_paid(order_id, gift_pay, pay_info)
                 if consumed_ref == 2:
                     db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (order_id,))
             except Exception:
                 growth_features.refund_referral_for_order(order_id)
+                _refund_gift_hold(order_id)
                 _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
                 pts_used = int(points_quote.get("points_used") or 0)
                 if pts_used > 0:
@@ -4732,8 +5187,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                                   "promo_discount": disc_pct, "points_used": points_quote.get("points_used", 0),
                                   "points_discount_uah": points_quote.get("discount_uah", 0),
                                   "referral_paid_uah": referral_pay.get("applied_uah") or 0,
+                                  "gift_paid_uah": gift_pay.get("applied_uah") or 0,
                                   "original_amount": original_price,
-                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered"))}); return
+                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered")),
+                                  "fully_covered_by_gift": bool(gift_pay.get("fully_covered"))}); return
 
         if path == "/api/submit-tg-order":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -4765,19 +5222,30 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 amount = tg_discounted
                 tg_review_discount_used = 1
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
+            original_amount = amount
+            gift_pay, gift_err = _apply_gift_checkout(user_id, order_id, amount, data, pack=pack)
+            if gift_err:
+                if tg_review_discount_used:
+                    restore_review_discount(user_id)
+                _json_response(self, {"ok": False, "error": gift_err}, 409); return
+            amount = gift_pay["payable_uah"]
             referral_pay, referral_err = _apply_referral_checkout(user_id, order_id, amount, data)
             if referral_err:
+                _refund_gift_hold(order_id)
                 if tg_review_discount_used:
                     restore_review_discount(user_id)
                 _json_response(self, {"ok": False, "error": referral_err}, 409); return
-            original_amount = amount
             amount = referral_pay["payable_uah"]
-            if referral_pay.get("fully_covered"):
+            covered = bool(gift_pay.get("fully_covered") or referral_pay.get("fully_covered"))
+            if gift_pay.get("fully_covered"):
+                pay_info = _gift_covered_payment()
+            elif referral_pay.get("fully_covered"):
                 pay_info = _referral_covered_payment()
             elif _crypto_method_code(data):
                 pay_info, pay_err = _resolve_tg_crypto_payment(data, user_id, resolved, amount, original_amount)
                 if pay_err:
                     growth_features.refund_referral_for_order(order_id)
+                    _refund_gift_hold(order_id)
                     if tg_review_discount_used:
                         restore_review_discount(user_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
@@ -4785,11 +5253,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 pay_info, pay_err = _resolve_order_payment(data, user_id)
                 if pay_err:
                     growth_features.refund_referral_for_order(order_id)
+                    _refund_gift_hold(order_id)
                     if tg_review_discount_used:
                         restore_review_discount(user_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
             tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
-            if str(pay_info.get("payment_method") or "").startswith("crypto_") and not referral_pay.get("fully_covered"):
+            if str(pay_info.get("payment_method") or "").startswith("crypto_") and not covered:
                 # Unique per-order comment: the buyer puts the order id into the transfer comment.
                 pay_info["crypto_memo"] = order_id
             try:
@@ -4798,10 +5267,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
                 )
                 _persist_order_crypto_fields(order_id, pay_info)
+                _persist_gift_paid(order_id, gift_pay, pay_info)
                 if tg_review_discount_used:
                     db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (order_id,))
             except Exception:
                 growth_features.refund_referral_for_order(order_id)
+                _refund_gift_hold(order_id)
                 if tg_review_discount_used:
                     restore_review_discount(user_id)
                 raise
@@ -4852,21 +5323,23 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     urllib.request.urlopen(req, timeout=5)
             except Exception as e:
                 logging.warning(f"TG order admin notify error: {e}")
-            if referral_pay.get("fully_covered"):
+            if gift_pay.get("fully_covered") or referral_pay.get("fully_covered"):
                 fragment_delivery.maybe_schedule_for_paid_order(order_id)
             update_user_profile(user_id, username=username or None)
             invalidate_user_read_cache(user_id)
             _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount,
                                   "referral_paid_uah": referral_pay.get("applied_uah") or 0,
+                                  "gift_paid_uah": gift_pay.get("applied_uah") or 0,
                                   "original_amount": original_amount,
                                   "fully_covered_by_referral": bool(referral_pay.get("fully_covered")),
+                                  "fully_covered_by_gift": bool(gift_pay.get("fully_covered")),
                                   "crypto_payment": ({
                                       "currency": pay_info.get("crypto_currency") or "",
                                       "amount": pay_info.get("crypto_amount") or "",
                                       "wallet_address": pay_info.get("crypto_wallet_address") or "",
                                       "memo": pay_info.get("crypto_memo") or "",
                                       "payment_method": pay_info.get("payment_method") or "",
-                                  } if str(pay_info.get("payment_method") or "").startswith("crypto_") and not referral_pay.get("fully_covered") else None),
+                                  } if str(pay_info.get("payment_method") or "").startswith("crypto_") and not covered else None),
                                   "review_discount_used": bool(tg_review_discount_used),
                                   "review_discount_pct": REVIEW_DISCOUNT_PCT if tg_review_discount_used else 0}); return
 
@@ -5398,6 +5871,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
                 growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
                 shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=True)
+                try:
+                    gift_certificates.on_payment_confirmed(order_id)
+                except Exception as gift_exc:
+                    logging.warning("gift cert issue after admin confirm failed: %s", gift_exc)
                 if "Мікс UC" in pack:
                     done_msg = i18n.tu(chat_id, "order_done_mix", pack=pack)
                 else:
@@ -6463,12 +6940,21 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if fc_order_id:
                     db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (order_id,))
                 fragment_delivery.maybe_schedule_for_paid_order(order_id)
+                gift_issue = None
+                try:
+                    gift_issue = gift_certificates.on_payment_confirmed(order_id)
+                except Exception as gift_exc:
+                    logging.warning("gift cert issue after Mini App verify failed: %s", gift_exc)
                 _send_tg_message(chat_id, result.get("message", "✅ Оплата підтверджена!"), parse_mode="HTML")
                 _send_tg_message(MY_ID,
                     f"🤖 АВТО-ВИДАЧА (Mini App)\n🆔 {order_id}\n📦 {pack}\n🎮 {player_id}\n💵 {amount_str} грн\n"
                     f"✅ Monobank: {mono_tx_id}\n📦 FazerCards: {fc_order_id or 'ручна'} ({fc_status or ''})")
-                _json_response(self, {"ok": True, "verified": True, "message": result.get("message"),
-                                      "fazercards_order_id": fc_order_id, "status": "processing" if fc_order_id else "verified"}); return
+                verify_payload = {"ok": True, "verified": True, "message": result.get("message"),
+                                      "fazercards_order_id": fc_order_id, "status": "processing" if fc_order_id else "verified"}
+                if gift_issue and gift_issue.get("code"):
+                    verify_payload["gift_code"] = gift_issue.get("code")
+                    verify_payload["gift_certificate"] = gift_issue.get("certificate")
+                _json_response(self, verify_payload); return
             else:
                 _json_response(self, {"ok": True, "verified": False, "message": result.get("message")}); return
 
@@ -6518,6 +7004,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
                         if fc_id:
                             db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (oid,))
                         fragment_delivery.maybe_schedule_for_paid_order(oid)
+                        try:
+                            gift_certificates.on_payment_confirmed(oid)
+                        except Exception as gift_exc:
+                            logging.warning("gift cert issue after webhook failed: %s", gift_exc)
                         _send_tg_message(chid, result.get("message", "✅ Оплата підтверджена!"), parse_mode="HTML")
                         _send_tg_message(MY_ID,
                             f"🤖 АВТО-ВИДАЧА (Webhook)\n🆔 {oid}\n📦 {pck}\n🎮 {pid}\n💵 {amount_uah:.0f} грн\n"
@@ -6843,6 +7333,10 @@ def _confirm_crypto_order(order, transfer, via=""):
         fragment_delivery.maybe_schedule_for_paid_order(order_id)
     except Exception as exc:
         logging.warning("fragment schedule after crypto payment failed for %s: %s", order_id, exc)
+    try:
+        gift_certificates.on_payment_confirmed(order_id)
+    except Exception as exc:
+        logging.warning("gift cert issue after crypto payment failed for %s: %s", order_id, exc)
     unit = "GRAM" if str(order.get("crypto_currency")).upper() == "GRAM" else "USDT"
     try:
         _send_tg_message(order.get("chat_id"), "✅ Оплата підтверджена!")
@@ -7977,6 +8471,7 @@ def cancel_order_and_refund(order_id):
         growth_features.refund_referral_for_order(order_id)
     except Exception as referral_refund_exc:
         logging.warning(f"referral refund failed for {order_id}: {referral_refund_exc}")
+    _refund_gift_hold(order_id)
     try:
         db_exec("UPDATE orders SET refunded=1 WHERE id=?", (order_id,))
     except Exception:
@@ -8295,6 +8790,32 @@ async def faq_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     labels = {"uk": "💬 Написати менеджеру", "ru": "💬 Написать менеджеру", "en": "💬 Message the manager"}
     markup = InlineKeyboardMarkup([[InlineKeyboardButton(labels.get(lang, labels["uk"]), url=customer_features.manager_url())]])
     await update.message.reply_text(customer_features.faq_text(lang), reply_markup=markup, parse_mode="HTML")
+
+
+async def gift_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    lang = i18n.get_user_lang(uid)
+    stars_rate = get_effective_stars_rate()
+    rows = []
+    for item in gift_certificates.public_catalog(stars_rate):
+        rows.append([InlineKeyboardButton(
+            i18n.t(lang, "gift_buy_amount", amount=item["amount_uah"], stars=item["stars"]),
+            callback_data=f"giftbuy_{item['amount_uah']}",
+        )])
+    await update.message.reply_text(i18n.t(lang, "gift_menu"), reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def redeem_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    args = context.args or []
+    if not args:
+        await update.message.reply_text(i18n.tu(uid, "gift_redeem_usage"))
+        return
+    result = gift_certificates.redeem(uid, args[0])
+    if result.get("ok"):
+        await update.message.reply_text(i18n.tu(uid, "gift_redeem_ok", amount=result.get("amount_uah"), balance=result.get("balance_uah")))
+    else:
+        await update.message.reply_text(result.get("error") or i18n.tu(uid, "gift_redeem_fail"))
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9569,6 +10090,84 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         return
+    if data.startswith("giftbuy_"):
+        uid = q.from_user.id
+        amount = gift_certificates.normalize_amount(data.split("_", 1)[1])
+        if not amount:
+            await q.answer(i18n.tu(uid, "gift_bad_amount"), show_alert=True); return
+        lang = i18n.get_user_lang(uid)
+        stars = gift_certificates.stars_for_uah(amount, get_effective_stars_rate())
+        btns = InlineKeyboardMarkup([
+            [InlineKeyboardButton(i18n.t(lang, "gift_pay_card"), callback_data=f"giftcard_{amount}")],
+            [InlineKeyboardButton(i18n.t(lang, "gift_pay_stars", stars=stars), callback_data=f"giftstars_{amount}")],
+            [InlineKeyboardButton(i18n.t(lang, "gift_pay_crypto_gram"), callback_data=f"giftgram_{amount}")],
+            [InlineKeyboardButton(i18n.t(lang, "gift_pay_crypto_usdt"), callback_data=f"giftusdt_{amount}")],
+        ])
+        await q.edit_message_text(i18n.t(lang, "gift_pick_pay", amount=amount), reply_markup=btns)
+        return
+
+    if data.startswith("giftcard_") or data.startswith("giftgram_") or data.startswith("giftusdt_") or data.startswith("giftstars_"):
+        uid = q.from_user.id
+        kind, amount_raw = data.split("_", 1)
+        amount = gift_certificates.normalize_amount(amount_raw)
+        if not amount:
+            await q.answer(i18n.tu(uid, "gift_bad_amount"), show_alert=True); return
+        payload = {"amount_uah": amount, "username": q.from_user.username or ""}
+        if kind == "giftcard":
+            payload["payment_method"] = "card"
+        elif kind == "giftgram":
+            payload["payment_method"] = "crypto_gram"
+        elif kind == "giftusdt":
+            payload["payment_method"] = "crypto_usdt_ton"
+        else:
+            payload["payment_method"] = "stars"
+        created, err = _create_gift_cert_order(uid, q.from_user.username or "", payload)
+        if err:
+            await q.edit_message_text(f"❌ {err}"); return
+        try:
+            _notify_admin_order(created["order_id"], created["pack"], str(uid), created["amount_uah"], uid, q.from_user.username or "")
+        except Exception:
+            pass
+        lang = i18n.get_user_lang(uid)
+        if kind == "giftstars":
+            stars = created["stars"]
+            try:
+                await context.bot.send_invoice(
+                    chat_id=uid,
+                    title=f"Сертифікат {amount} грн",
+                    description=f"Подарунковий сертифікат на {amount} грн",
+                    payload=f"gift_cert_{created['order_id']}_{uid}",
+                    provider_token="",
+                    currency="XTR",
+                    prices=[LabeledPrice(f"Сертифікат {amount} грн", int(stars))],
+                )
+                await q.edit_message_text(i18n.t(lang, "gift_stars_sent", stars=stars))
+            except Exception as exc:
+                await q.edit_message_text(i18n.t(lang, "gift_stars_fail", error=str(exc)[:120]))
+            return
+        if kind == "giftcard":
+            card = _monobank_checkout_card()
+            btn = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.t(lang, "gift_i_paid"), callback_data=f"paid_{created['order_id']}")]])
+            await q.edit_message_text(
+                i18n.t(lang, "gift_card_pay", amount=amount, card=card.get("card_number") or PAYMENT_CARD, order_id=created["order_id"]),
+                reply_markup=btn,
+            )
+            return
+        crypto = created.get("crypto_payment") or {}
+        btn = InlineKeyboardMarkup([[InlineKeyboardButton(i18n.t(lang, "gift_i_paid"), callback_data=f"paid_{created['order_id']}")]])
+        await q.edit_message_text(
+            i18n.t(
+                lang, "gift_crypto_pay",
+                amount=crypto.get("amount") or "",
+                currency=crypto.get("currency") or "",
+                wallet=crypto.get("wallet_address") or "",
+                memo=crypto.get("memo") or created["order_id"],
+                order_id=created["order_id"],
+            ),
+            reply_markup=btn,
+        )
+        return
+
     if data.startswith("setlang:"):
         lang = data.split(":", 1)[1]
         uid = q.from_user.id
@@ -9686,6 +10285,14 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         result = growth_features.complete_refund(q.from_user.id, order_id)
         if result.get("forbidden"):
             return
+        if result.get("ok"):
+            # A completed refund closes a pending order; give back any gift balance held for it (idempotent).
+            try:
+                st_row = db_query_one("SELECT status FROM orders WHERE id=?", (order_id,))
+                if st_row and str(st_row[0] or "") == "refunded":
+                    _refund_gift_hold(order_id)
+            except Exception as gift_refund_exc:
+                logging.warning("gift refund after completed refund failed for %s: %s", order_id, gift_refund_exc)
         try:
             await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
         except Exception:
@@ -9905,6 +10512,10 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         amount_row = db_query_one("SELECT amount FROM orders WHERE id=?", (order_id,))
         growth_features.process_completed_order_rewards(order_id, chat_id, amount_row[0] if amount_row else 0)
         shop_plus.on_order_completed(order_id, chat_id, amount_row[0] if amount_row else 0, pack, send_share=False)
+        try:
+            gift_certificates.on_payment_confirmed(order_id)
+        except Exception as gift_exc:
+            logging.warning("gift cert issue after callback confirm failed: %s", gift_exc)
         if "Мікс UC" in pack:
             done_msg = i18n.tu(chat_id, "order_done_mix", pack=dynamic_label(pack))
         else:
@@ -10076,6 +10687,10 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
             fragment_delivery.maybe_schedule_for_paid_order(order_id)
+            try:
+                gift_certificates.on_payment_confirmed(order_id)
+            except Exception as gift_exc:
+                logging.warning("gift cert issue after bot verify failed: %s", gift_exc)
             if fc_order_id:
                 db_exec("UPDATE orders SET auto_delivered=1, status='processing' WHERE id=?", (order_id,))
                 btn = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 В меню", callback_data="back_to_main")]])
@@ -10198,13 +10813,97 @@ async def _send_db_to_owner(context: ContextTypes.DEFAULT_TYPE):
         logging.warning(f"send_db_to_owner error: {e}")
 
 
+def _gift_cert_stars_payload(payload):
+    text = str(payload or "")
+    if not text.startswith("gift_cert_"):
+        return None
+    parts = text.split("_")
+    # gift_cert_{order_id}_{user_id}
+    if len(parts) < 4:
+        return None
+    order_id = parts[2]
+    try:
+        uid = int(parts[3])
+    except (TypeError, ValueError):
+        return None
+    return order_id, uid
+
+
 async def pre_checkout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.pre_checkout_query.answer(ok=True)
+    query = update.pre_checkout_query
+    parsed = _gift_cert_stars_payload(getattr(query, "invoice_payload", "") or "")
+    if parsed:
+        order_id, uid = parsed
+        row = db_query_one("SELECT chat_id, pack, amount, status, payment_method FROM orders WHERE id=?", (order_id,))
+        ok = bool(row) and int(row[0] or 0) == int(query.from_user.id) == uid and gift_certificates.is_gift_cert_pack(row[1]) and str(row[3] or "") == "pending"
+        if ok:
+            stored = db_query_one("SELECT crypto_amount FROM orders WHERE id=?", (order_id,))
+            try:
+                expected = int(float((stored[0] if stored else 0) or 0))
+            except (TypeError, ValueError):
+                expected = 0
+            if expected <= 0:
+                expected = gift_certificates.stars_for_uah(gift_certificates.amount_from_pack(row[1]), get_effective_stars_rate())
+            try:
+                paid = int(query.total_amount)
+            except (TypeError, ValueError):
+                paid = -1
+            currency = str(getattr(query, "currency", "") or "").upper()
+            ok = paid == int(expected) and (not currency or currency == "XTR")
+        if not ok:
+            await query.answer(ok=False, error_message="Невірне замовлення сертифіката")
+            return
+    await query.answer(ok=True)
 
 async def successful_payment_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment = update.message.successful_payment
     payload = payment.invoice_payload
     uid = update.effective_user.id
+    parsed_gift = _gift_cert_stars_payload(payload)
+    if parsed_gift:
+        order_id, payload_uid = parsed_gift
+        try:
+            paid_amount = int(payment.total_amount)
+        except (TypeError, ValueError):
+            paid_amount = -1
+        currency = str(getattr(payment, "currency", "") or "").upper()
+        row = db_query_one("SELECT chat_id, pack, amount, status, crypto_amount FROM orders WHERE id=?", (order_id,))
+        if not row or int(row[0] or 0) != int(uid) or int(payload_uid) != int(uid) or not gift_certificates.is_gift_cert_pack(row[1]):
+            logging.warning("[SECURITY] gift cert Stars payload mismatch uid=%s order=%s", uid, order_id)
+            return
+        if str(row[3] or "") not in ("pending", "done"):
+            logging.warning("[SECURITY] gift cert Stars payment for non-payable order=%s status=%s", order_id, row[3])
+            return
+        try:
+            expected = int(float(row[4] or 0))
+        except (TypeError, ValueError):
+            expected = 0
+        if expected <= 0:
+            expected = gift_certificates.stars_for_uah(gift_certificates.amount_from_pack(row[1]), get_effective_stars_rate())
+        if paid_amount != int(expected) or (currency and currency != "XTR"):
+            logging.warning("[SECURITY] gift cert Stars amount mismatch order=%s paid=%s expected=%s", order_id, paid_amount, expected)
+            return
+        charge_id = str(getattr(payment, "telegram_payment_charge_id", "") or "").strip()
+        if charge_id:
+            cur = db_exec(
+                "INSERT OR IGNORE INTO telegram_star_charges (charge_id, user_id, payload, amount, created_at) VALUES (?,?,?,?,?)",
+                (charge_id, str(uid), str(payload or ""), paid_amount, created_at_now()),
+            )
+            if _exec_rowcount(cur) == 0:
+                logging.warning("[SECURITY] Duplicate gift cert Stars payment ignored: charge already processed (uid=%s)", uid)
+                gift_certificates.on_payment_confirmed(order_id)
+                return
+        db_exec("UPDATE orders SET payment_verified=1, payment_method=? WHERE id=?", ("stars", order_id))
+        issued = gift_certificates.on_payment_confirmed(order_id)
+        code = (issued or {}).get("code") or ""
+        if code:
+            await update.message.reply_text(
+                i18n.tu(uid, "gift_issued", code=code, amount=gift_certificates.amount_from_pack(row[1])),
+                parse_mode="HTML",
+            )
+        else:
+            await update.message.reply_text(i18n.tu(uid, "gift_paid_pending"))
+        return
     try:
         parts = payload.split("_")
         pkg_id = "_".join(parts[2:4])
@@ -10266,6 +10965,8 @@ def main():
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("faq", faq_command))
+    app.add_handler(CommandHandler("gift", gift_command))
+    app.add_handler(CommandHandler("redeem", redeem_command))
     app.add_handler(CommandHandler("mypromos", mypromos_command))
     app.add_handler(CommandHandler("calc", calc_command))
     app.add_handler(CommandHandler("admin", admin_panel))
@@ -10304,7 +11005,27 @@ def main():
     logging.info("Бот запущено!")
     app.run_polling(drop_pending_updates=True)
 
+def _notify_gift_cert_buyer(user_id, cert):
+    cert = cert or {}
+    code = cert.get("code") or ""
+    amount = cert.get("amount_uah") or ""
+    if not code:
+        return
+    _send_tg_message(user_id, i18n.tu(user_id, "gift_issued", code=code, amount=amount), parse_mode="HTML")
+
+
 def _configure_growth_features():
+    gift_certificates.configure(
+        db_exec=db_exec,
+        db_query=db_query,
+        db_query_one=db_query_one,
+        db_in_transaction=db_in_transaction,
+        created_at_now=created_at_now,
+        id_type=_migration_id_type(),
+        notify_buyer=_notify_gift_cert_buyer,
+        invalidate_user_read_cache=invalidate_user_read_cache,
+    )
+    gift_certificates.ensure_schema()
     customer_features.configure(
         db_query=db_query,
         db_query_one=db_query_one,

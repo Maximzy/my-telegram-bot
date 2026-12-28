@@ -281,6 +281,20 @@ class MiniAppI18nKeyTests(unittest.TestCase):
         self.assertNotEqual(self.i18n["ru"]["mood_sub"], self.i18n["uk"]["mood_sub"])
         self.assertNotEqual(self.i18n["en"]["calc_hint_html"], self.i18n["uk"]["calc_hint_html"])
 
+    def test_mood_card_omits_online_count(self):
+        self.assertEqual(self.i18n["uk"]["mood_sub"], "Настрій магазину")
+        self.assertEqual(self.i18n["ru"]["mood_sub"], "Настроение магазина")
+        self.assertEqual(self.i18n["en"]["mood_sub"], "Shop mood")
+        self.assertEqual(self.i18n["uk"]["str_241"], "Настрій магазину")
+        self.assertEqual(self.i18n["ru"]["str_241"], "Настроение магазина")
+        self.assertEqual(self.i18n["en"]["str_241"], "Shop mood")
+        self.assertNotIn("nezukoOnlineCnt", self.html)
+        self.assertNotIn("• онлайн:", self.html)
+        self.assertNotIn("• online:", self.html)
+        self.assertNotIn("getElementById('nezukoOnlineCnt')", self.html)
+        main_src = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('if path == "/api/online-count":', main_src)
+
 
 class LanguageApiTests(unittest.TestCase):
     server = None

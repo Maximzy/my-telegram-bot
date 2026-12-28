@@ -812,7 +812,7 @@ html,body{overscroll-behavior-y:contain}
         <div class="nezuko-mood-emoji" id="nezukoMoodEmoji">🌸</div>
         <div>
           <div class="nezuko-mood-text" id="nezukoMoodText" data-i18n="str_9">Незуко чекає на твоє замовлення!</div>
-          <div class="nezuko-mood-sub" id="nezukoMoodSub"><span data-i18n="mood_sub">Настрій магазину • онлайн:</span> <span id="nezukoOnlineCnt">—</span></div>
+          <div class="nezuko-mood-sub" id="nezukoMoodSub" data-i18n="mood_sub">Настрій магазину</div>
         </div>
       </div>
       <div class="ny-banner" id="nyBanner" style="display:none">
@@ -930,8 +930,8 @@ html,body{overscroll-behavior-y:contain}
       <div class="card">
         <div class="section-title" style="margin-top:0" data-i18n="order_summary_title">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
-        <div style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
-        <div style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
+        <div id="payPidRow" style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
+        <div id="payNickRow" style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
@@ -954,6 +954,13 @@ html,body{overscroll-behavior-y:contain}
           <div id="payReferralAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
           <input type="number" id="payReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" data-i18n-placeholder="str_135" oninput="refreshPayReferral()" style="margin-top:8px;display:none">
           <div id="payReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+        </div>
+        <div id="payGiftBalBox" style="display:none;margin-top:10px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+            <input type="checkbox" id="payUseGiftBal" onchange="refreshPayGiftBal()"> <span data-i18n="gift_spend">Сплатити подарунковим балансом</span>
+          </label>
+          <div id="payGiftBalAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+          <div id="payGiftBalHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
         <div class="divider"></div>
         <label id="payGiftRow" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
@@ -1073,6 +1080,12 @@ html,body{overscroll-behavior-y:contain}
           <input type="number" id="tgPayReferralAmount" min="0" step="0.01" inputmode="decimal" placeholder="Сума з балансу, грн" data-i18n-placeholder="str_135" oninput="refreshTgPayReferral()" style="margin-top:8px;display:none">
           <div id="tgPayReferralHint" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
         </div>
+        <div id="tgPayGiftBalBox" style="display:none;margin-top:10px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
+            <input type="checkbox" id="tgPayUseGiftBal" onchange="refreshTgPayGiftBal()"> <span data-i18n="gift_spend">Сплатити подарунковим балансом</span>
+          </label>
+          <div id="tgPayGiftBalAvail" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+        </div>
       </div>
       <div class="card" id="tgPayMethodCard" style="display:none">
         <div class="section-title" style="margin-top:0" data-i18n="pay_method">Спосіб оплати</div>
@@ -1186,7 +1199,38 @@ html,body{overscroll-behavior-y:contain}
         <div class="sub-tab pill-tab" data-svc="policy" data-i18n="str_64">📄 Політика</div>
         <div class="sub-tab pill-tab" data-svc="help" data-i18n="str_65">ℹ️ Допомога</div>
         <div class="sub-tab pill-tab" data-svc="faq" data-i18n="faq_tab">❓ Часті питання</div>
+        <div class="sub-tab pill-tab" data-svc="certs" data-i18n="gift_certs_tab">🎁 Сертифікати</div>
       </div>
+    </div>
+
+    <!-- Gift certificates -->
+    <div class="svc" id="svc-certs" style="display:none">
+      <div class="section-title" data-i18n="gift_certs_tab">🎁 Сертифікати</div>
+      <div class="card">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px" data-i18n="gift_certs_intro">Купіть сертифікат на 100, 200 або 500 грн. Після оплати ви отримаєте код. Баланс можна витратити лише в магазині — вивести його не можна.</div>
+        <div id="giftCertBalance" style="font-size:14px;font-weight:700;margin-bottom:10px"></div>
+        <div id="giftCertCatalog" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px"></div>
+        <div id="giftCertPayBox" style="display:none">
+          <div class="section-title" style="margin-top:0" data-i18n="pay_method">Спосіб оплати</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <button type="button" class="btn btn-sm" onclick="buyGiftCert('card')" data-i18n="gift_pay_card">💳 Картка</button>
+            <button type="button" class="btn-ghost btn btn-sm" onclick="buyGiftCert('stars')" data-i18n="gift_pay_stars_btn">⭐ Stars</button>
+            <button type="button" class="btn-ghost btn btn-sm" onclick="buyGiftCert('crypto_gram')">GRAM</button>
+            <button type="button" class="btn-ghost btn btn-sm" onclick="buyGiftCert('crypto_usdt_ton')">USDT</button>
+          </div>
+          <div id="giftCertPayHint" style="font-size:12px;color:var(--muted);line-height:1.45"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-title" style="margin-top:0" data-i18n="gift_redeem_title">Активувати код</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="text" id="giftRedeemCode" placeholder="NZK-XXXX-XXXX" maxlength="16" style="text-transform:uppercase;flex:1" oninput="this.value=this.value.toUpperCase()">
+          <button class="btn btn-sm" onclick="redeemGiftCert()">→</button>
+        </div>
+        <div id="giftRedeemHint" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+      </div>
+      <div class="section-title" data-i18n="gift_mine_title">Мої сертифікати</div>
+      <div id="giftCertMine"><div class="empty" data-i18n="gift_mine_empty">Поки немає сертифікатів</div></div>
     </div>
 
     <!-- Bonus -->
@@ -1555,6 +1599,7 @@ html,body{overscroll-behavior-y:contain}
           <div class="sub-tab pill-tab" data-atab="astats">📊 Статистика</div>
           <div class="sub-tab pill-tab" data-atab="aadmins">👤 Адміни</div>
           <div class="sub-tab pill-tab" data-atab="apromos">🎁 Промокоди</div>
+          <div class="sub-tab pill-tab" data-atab="agiftcerts">🎁 Сертифікати</div>
           <div class="sub-tab pill-tab" data-atab="aprices">💰 Ціни UC</div>
           <div class="sub-tab pill-tab" data-atab="apointsprices">🪙 Ціни балів</div>
           <div class="sub-tab pill-tab" data-atab="atgprices">⭐ TG Ціни</div>
@@ -1595,6 +1640,15 @@ html,body{overscroll-behavior-y:contain}
         </div>
         <div id="aOrdsCount" style="font-size:11px;color:var(--muted);margin-bottom:8px"></div>
         <div id="aOrdersList"><div class="empty"><div class="spinner"></div></div></div>
+      </div>
+
+      <div class="atab" id="atab-agiftcerts" style="display:none">
+        <div class="section-title">Подарункові сертифікати</div>
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+          <input id="aGiftDisableCode" type="text" class="input-field" placeholder="NZK-XXXX-XXXX" style="flex:1;text-transform:uppercase">
+          <button class="btn btn-sm" onclick="disableGiftCert()">Вимкнути</button>
+        </div>
+        <div id="aGiftCertList"><div class="empty"><div class="spinner"></div></div></div>
       </div>
 
       <!-- Stats -->
@@ -2308,7 +2362,7 @@ html,body{overscroll-behavior-y:contain}
 'use strict';
 // --- SERVICE VISIBILITY STATE (declared first so early startup renders never hit TDZ) ---
 var serviceVisibility = {};
-var SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq'];
+var SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq', 'certs'];
 var SHOP_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass', 'vip', 'tg_stars', 'tg_premium'];
 var PUBG_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass'];
 var CAT_VIS_KEY = { uc: 'uc', uc_small: 'uc', uc_medium: 'uc', uc_large: 'uc', prime: 'prime', primeplus: 'prime_plus', rise: 'rise', rp: 'rp', rpplus: 'rp_plus', bonuspass: 'bonus_pass', vip: 'vip' };
@@ -2352,7 +2406,7 @@ function blockIfHidden(key) {
 const I18N = {
   "uk": {
 
-    "mood_sub": "Настрій магазину • онлайн:",
+    "mood_sub": "Настрій магазину",
     "calc_hint_html": "Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків",
     "sale_cats": "Категорії: {cats}{exp}",
     "sale_until": " · до {date}",
@@ -2727,7 +2781,7 @@ const I18N = {
     "str_238": "Купити зараз",
     "str_239": "Збережено:",
     "str_240": "Видалити",
-    "str_241": "Настрій магазину • онлайн:",
+    "str_241": "Настрій магазину",
     "str_242": "Введіть бюджет — я знайду найвигіднішу комбінацію паків",
     "s_100": "100 грн",
     "s_200": "200 грн",
@@ -2841,11 +2895,21 @@ const I18N = {
     "faq_title": "Часті питання",
     "faq_sub": "Натисніть на питання, щоб побачити відповідь",
     "faq_more": "Не знайшли відповідь?",
-    "crypto_pay_hint": "Перекажіть точну суму з коментарем (Memo). Оплата перевіриться автоматично."
+    "crypto_pay_hint": "Перекажіть точну суму з коментарем (Memo). Оплата перевіриться автоматично.",
+    "gift_certs_tab": "🎁 Сертифікати",
+    "gift_certs_intro": "Купіть сертифікат на 100, 200 або 500 грн. Після оплати ви отримаєте код. Баланс можна витратити лише в магазині — вивести його не можна.",
+    "gift_spend": "Сплатити подарунковим балансом",
+    "gift_pay_card": "💳 Картка",
+    "gift_pay_stars_btn": "⭐ Stars",
+    "gift_redeem_title": "Активувати код",
+    "gift_mine_title": "Мої сертифікати",
+    "gift_mine_empty": "Поки немає сертифікатів",
+    "gift_balance_lbl": "Подарунковий баланс: {n} грн",
+    "gift_full_pay": "Замовлення повністю оплачено подарунковим балансом. Адмін виконає його найближчим часом."
   },
   "ru": {
 
-    "mood_sub": "Настроение магазина • онлайн:",
+    "mood_sub": "Настроение магазина",
     "calc_hint_html": "Введите бюджет — я найду<br>самую выгодную комбинацию паков",
     "sale_cats": "Категории: {cats}{exp}",
     "sale_until": " · до {date}",
@@ -3220,7 +3284,7 @@ const I18N = {
     "str_238": "Купить сейчас",
     "str_239": "Сохранено:",
     "str_240": "Удалить",
-    "str_241": "Настроение магазина • онлайн:",
+    "str_241": "Настроение магазина",
     "str_242": "Введите бюджет — я найду самую выгодную комбинацию паков",
     "s_100": "100 грн",
     "s_200": "200 грн",
@@ -3334,11 +3398,21 @@ const I18N = {
     "faq_title": "Частые вопросы",
     "faq_sub": "Нажмите на вопрос, чтобы увидеть ответ",
     "faq_more": "Не нашли ответ?",
-    "crypto_pay_hint": "Переведите точную сумму с комментарием (Memo). Оплата проверится автоматически."
+    "crypto_pay_hint": "Переведите точную сумму с комментарием (Memo). Оплата проверится автоматически.",
+    "gift_certs_tab": "🎁 Сертификаты",
+    "gift_certs_intro": "Купите сертификат на 100, 200 или 500 грн. После оплаты вы получите код. Баланс можно потратить только в магазине — вывести его нельзя.",
+    "gift_spend": "Оплатить подарочным балансом",
+    "gift_pay_card": "💳 Карта",
+    "gift_pay_stars_btn": "⭐ Stars",
+    "gift_redeem_title": "Активировать код",
+    "gift_mine_title": "Мои сертификаты",
+    "gift_mine_empty": "Пока нет сертификатов",
+    "gift_balance_lbl": "Подарочный баланс: {n} грн",
+    "gift_full_pay": "Заказ полностью оплачен подарочным балансом. Админ выполнит его в ближайшее время."
   },
   "en": {
 
-    "mood_sub": "Shop mood • online:",
+    "mood_sub": "Shop mood",
     "calc_hint_html": "Enter a budget — I will find<br>the best pack combination",
     "sale_cats": "Categories: {cats}{exp}",
     "sale_until": " · until {date}",
@@ -3713,7 +3787,7 @@ const I18N = {
     "str_238": "Buy now",
     "str_239": "Saved:",
     "str_240": "Delete",
-    "str_241": "Shop mood • online:",
+    "str_241": "Shop mood",
     "str_242": "Enter a budget — I will find the best pack combination",
     "s_100": "100 UAH",
     "s_200": "200 UAH",
@@ -3827,7 +3901,17 @@ const I18N = {
     "faq_title": "Frequently asked questions",
     "faq_sub": "Tap a question to see the answer",
     "faq_more": "Didn't find an answer?",
-    "crypto_pay_hint": "Send the exact amount with the comment (Memo). The payment will be checked automatically."
+    "crypto_pay_hint": "Send the exact amount with the comment (Memo). The payment will be checked automatically.",
+    "gift_certs_tab": "🎁 Certificates",
+    "gift_certs_intro": "Buy a 100, 200 or 500 UAH certificate. After payment you get a code. The balance can only be spent in the shop and cannot be withdrawn.",
+    "gift_spend": "Pay with gift balance",
+    "gift_pay_card": "💳 Card",
+    "gift_pay_stars_btn": "⭐ Stars",
+    "gift_redeem_title": "Redeem a code",
+    "gift_mine_title": "My certificates",
+    "gift_mine_empty": "No certificates yet",
+    "gift_balance_lbl": "Gift balance: {n} UAH",
+    "gift_full_pay": "The order is fully paid with gift balance. The admin will fulfill it shortly."
   }
 };
 
@@ -4526,10 +4610,6 @@ function startSSE() {
           if (!line) continue;
           try {
             const d = JSON.parse(line.slice(6));
-            if (d.online !== undefined) {
-              const nz = document.getElementById('nezukoOnlineCnt');
-              if (nz) nz.textContent = d.online;
-            }
             if (d.mood) updateNezukoMood(d.mood);
             if (d.notifications && d.notifications.length) {
               d.notifications.forEach(n => showPushNotif(n.message, n.type));
@@ -4718,16 +4798,16 @@ document.querySelectorAll('.nav-item').forEach(el => {
 const _pillMemory = {};
 const SVC_CATS = {
   games: ['bonus', 'wheel', 'points'],
-  promo: ['referral'],
+  promo: ['referral', 'certs'],
   community: ['top', 'reviews'],
   info: ['support', 'calc', 'policy', 'help', 'faq'],
-  all: ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq'],
+  all: ['bonus', 'referral', 'certs', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help', 'faq'],
 };
 const ADMIN_CATS = {
   orders: ['aords', 'acart', 'afind'],
   cards: ['acards'],
   catalog: ['aprices', 'apointsprices', 'atgprices', 'asales'],
-  promo: ['apromos', 'awheel', 'agrowth'],
+  promo: ['apromos', 'agiftcerts', 'awheel', 'agrowth'],
   users: ['auserfull', 'aadmins', 'aachiev'],
   broadcast: ['abroadcast'],
   support: ['atickets', 'areviews'],
@@ -4807,6 +4887,7 @@ function loadServicePane(svc) {
   else if (svc === 'support') loadTickets();
   else if (svc === 'policy') loadPolicy();
   else if (svc === 'faq') loadFaq();
+  else if (svc === 'certs') loadGiftCerts();
 }
 
 function activateServicePane(svc, opts) {
@@ -4857,6 +4938,7 @@ function loadAdminPane(tab) {
   else if (tab === 'astats') loadAStats();
   else if (tab === 'aadmins') loadAdmins();
   else if (tab === 'apromos') loadAPromos();
+  else if (tab === 'agiftcerts') loadAGiftCerts();
   else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
   else if (tab === 'apointsprices') loadAPointsPrices();
   else if (tab === 'acards') { loadACards(); loadACryptoWallets(); }
@@ -5448,6 +5530,13 @@ function setVipPayExtrasVisible(visible) {
 function backFromPay() {
   bumpUiNav();
   document.getElementById('shopPay').style.display = 'none';
+  if (typeof _giftCertCardCheckout !== 'undefined' && _giftCertCardCheckout) {
+    _giftCertCardCheckout = false;
+    setGiftCertCheckoutUi(false);
+    hideAllShopScreens();
+    openServicePane('certs');
+    return;
+  }
   if (vipCheckoutActive) {
     vipCheckoutActive = false;
     setVipPayExtrasVisible(true);
@@ -5537,6 +5626,8 @@ function confirmMix() { goToPaymentDirect(); }
 
 function goToPaymentDirect() {
   vipCheckoutActive = false;
+  _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   setVipPayExtrasVisible(true);
   bumpUiNav();
   const gid = document.getElementById('gameIdInput').value.trim();
@@ -5586,6 +5677,7 @@ function goToPaymentDirect() {
   loadPayCards();
   preparePayPoints();
   preparePayReferral();
+  preparePayGiftBal();
   showWithAnim(document.getElementById('shopPay'));
   loadCheckoutDiscounts();
 }
@@ -5785,7 +5877,7 @@ async function uploadReceiptFile(file) {
 
 async function collectReceiptProof(prefix) {
   const referralKind = (prefix === 'tgPay' || prefix === 'tgCrypto') ? 'tg' : 'pay';
-  if (checkoutFullyCoveredByReferral(referralKind)) return { ok: true, payload: {} };
+  if (checkoutFullyCoveredByReferral(referralKind) || checkoutFullyCoveredByGift(referralKind)) return { ok: true, payload: {} };
   if (prefix !== 'tgCrypto') {
     const card = selectedPayCard();
     if (!cardRequiresReceipt(card)) return { ok: true, payload: {} };
@@ -5840,7 +5932,49 @@ function applyDonePayUi(needsManual) {
   }
 }
 
+async function submitGiftCertCardOrder() {
+  const token = currentUiNav();
+  const btn = document.getElementById('payBtn');
+  btn.disabled = true; btn.textContent = t('sending');
+  const proof = await collectReceiptProof('pay');
+  if (!proof.ok) {
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
+    toast(proof.error, 'error');
+    return;
+  }
+  const payload = {
+    user_id: uid, username: uname, amount_uah: _giftCertAmount, payment_method: 'card',
+    ...paymentPayloadFields(), ...proof.payload
+  };
+  const r = await api('/api/gift-certificates/buy', 'POST', payload);
+  btn.disabled = false; btn.textContent = paySubmitLabel('pay');
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  clearReceiptInputs('pay');
+  if (!canApplyShopNav(token, 'shopPay')) {
+    toast('Замовлення створено', 'success');
+    return;
+  }
+  const donePayInfo = document.getElementById('donePayInfo');
+  const donePayAmt = document.getElementById('donePayAmt');
+  const donePayDisc = document.getElementById('donePayDisc');
+  if (donePayAmt) donePayAmt.textContent = money(r.amount_uah || _giftCertAmount);
+  if (donePayDisc) donePayDisc.textContent = '';
+  if (donePayInfo) donePayInfo.style.display = 'block';
+  document.getElementById('shopPay').style.display = 'none';
+  document.getElementById('doneId').textContent = r.order_id;
+  applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
+  const hint = document.getElementById('donePayHint');
+  if (hint && !cardRequiresReceipt(selectedPayCard())) {
+    hint.textContent = t('check_pay');
+  }
+  showWithAnim(document.getElementById('shopDone'));
+}
+
 async function submitOrder() {
+  if (typeof _giftCertCardCheckout !== 'undefined' && _giftCertCardCheckout) {
+    await submitGiftCertCardOrder();
+    return;
+  }
   const token = currentUiNav();
   const btn = document.getElementById('payBtn');
   btn.disabled = true; btn.textContent = t('sending');
@@ -5876,6 +6010,7 @@ async function submitOrder() {
   const payload = { user_id: uid, username: uname, pack: submitPack,
     player_id: gid, player_nick: gnick, amount: submitAmount, flash_order: isFlash,
     ...paymentPayloadFields(), ...proof.payload };
+  Object.assign(payload, giftCheckoutPayload('pay'));
   Object.assign(payload, referralCheckoutPayload('pay'));
   if (giftOn) {
     payload.is_gift = true;
@@ -5914,8 +6049,11 @@ async function submitOrder() {
     }
     document.getElementById('shopPay').style.display = 'none';
     document.getElementById('doneId').textContent = r.order_id;
-    applyDonePayUi(!!r.fully_covered_by_referral || cardRequiresReceipt(selectedPayCard()));
-    if (r.fully_covered_by_referral) {
+    applyDonePayUi(!!r.fully_covered_by_referral || !!r.fully_covered_by_gift || cardRequiresReceipt(selectedPayCard()));
+    if (r.fully_covered_by_gift) {
+      const hint = document.getElementById('donePayHint');
+      if (hint) hint.textContent = t('gift_full_pay');
+    } else if (r.fully_covered_by_referral) {
       const hint = document.getElementById('donePayHint');
       if (hint) hint.textContent = 'Замовлення повністю оплачено реферальним балансом. Адмін виконає його найближчим часом.';
     }
@@ -5964,6 +6102,9 @@ async function verifyPaymentFromMiniApp() {
 }
 
 function resetShop() {
+  const backToCerts = typeof _giftCertCardCheckout !== 'undefined' && !!_giftCertCardCheckout;
+  if (typeof _giftCertCardCheckout !== 'undefined') _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   vipCheckoutActive = false;
   setVipPayExtrasVisible(true);
   bumpUiNav();
@@ -5992,6 +6133,11 @@ function resetShop() {
   curTgCat = null; curTgPack = null; tgStarsAmount = 0;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
   clearAllReceiptInputs();
+  if (backToCerts) {
+    hideAllShopScreens();
+    openServicePane('certs');
+    return;
+  }
   if (pricesFetchedAt && (Date.now() - pricesFetchedAt) < PRICES_FRESH_MS && Object.keys(prices).length) {
     renderPopular();
   } else {
@@ -6140,6 +6286,7 @@ function goToTgPay() {
   loadPayCards();
   loadTgPaymentOptions();
   prepareTgPayReferral();
+  prepareTgPayGiftBal();
   showWithAnim(document.getElementById('shopTgPay'));
 }
 
@@ -6397,6 +6544,7 @@ async function submitTgOrder() {
     Object.assign(tgPayload, paymentPayloadFields());
     tgPayload.payment_method = 'card';
   }
+  Object.assign(tgPayload, giftCheckoutPayload('tg'));
   Object.assign(tgPayload, referralCheckoutPayload('tg'));
   const r = await api('/api/submit-tg-order', 'POST', tgPayload);
   btn.disabled = false; btn.textContent = paySubmitLabel('tg');
@@ -8481,6 +8629,198 @@ async function prepareTgPayReferral() {
 function refreshPayReferral() { applyReferralPayUi('pay'); }
 function refreshTgPayReferral() { applyReferralPayUi('tg'); }
 
+var _payGiftBalance = 0;
+var _tgPayGiftBalance = 0;
+var _giftCertAmount = 0;
+var _giftCertState = null;
+var _giftCertCardCheckout = false;
+
+function setGiftCertCheckoutUi(on) {
+  const pidRow = document.getElementById('payPidRow');
+  const nickRow = document.getElementById('payNickRow');
+  if (pidRow) pidRow.style.display = on ? 'none' : '';
+  if (nickRow) nickRow.style.display = on ? 'none' : '';
+  ['payDiscountBox', 'payPointsBox', 'payReferralBox', 'payGiftBalBox', 'payReviewDiscountBadge', 'payGiftBox'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (el && on) el.style.display = 'none';
+  });
+  setVipPayExtrasVisible(!on);
+}
+
+function giftCheckoutPayload(kind) {
+  const chk = document.getElementById(kind === 'tg' ? 'tgPayUseGiftBal' : 'payUseGiftBal');
+  if (!chk || !chk.checked) return {};
+  return { use_gift_balance: true };
+}
+
+function checkoutFullyCoveredByGift(kind) {
+  const chk = document.getElementById(kind === 'tg' ? 'tgPayUseGiftBal' : 'payUseGiftBal');
+  if (!chk || !chk.checked) return false;
+  const balance = kind === 'tg' ? _tgPayGiftBalance : _payGiftBalance;
+  const payable = checkoutPayableBeforeReferral(kind);
+  return balance + 1e-9 >= payable && payable > 0;
+}
+
+async function loadGiftBalance() {
+  if (!uid) return 0;
+  try {
+    const r = await api('/api/gift-certificates?user_id=' + uid);
+    _giftCertState = r;
+    return Number(r.balance_uah || 0) || 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function preparePayGiftBal() {
+  const box = document.getElementById('payGiftBalBox');
+  const chk = document.getElementById('payUseGiftBal');
+  const avail = document.getElementById('payGiftBalAvail');
+  if (chk) chk.checked = false;
+  _payGiftBalance = await loadGiftBalance();
+  if (!box) return;
+  if (_payGiftBalance > 0) {
+    box.style.display = '';
+    if (avail) avail.textContent = t('gift_balance_lbl', { n: _payGiftBalance.toFixed(2) });
+  } else {
+    box.style.display = 'none';
+  }
+}
+
+async function prepareTgPayGiftBal() {
+  const box = document.getElementById('tgPayGiftBalBox');
+  const chk = document.getElementById('tgPayUseGiftBal');
+  const avail = document.getElementById('tgPayGiftBalAvail');
+  if (chk) chk.checked = false;
+  _tgPayGiftBalance = await loadGiftBalance();
+  if (!box) return;
+  if (_tgPayGiftBalance > 0) {
+    box.style.display = '';
+    if (avail) avail.textContent = t('gift_balance_lbl', { n: _tgPayGiftBalance.toFixed(2) });
+  } else {
+    box.style.display = 'none';
+  }
+}
+
+function refreshPayGiftBal() {}
+function refreshTgPayGiftBal() {}
+
+async function loadGiftCerts() {
+  const balEl = document.getElementById('giftCertBalance');
+  const catEl = document.getElementById('giftCertCatalog');
+  const mineEl = document.getElementById('giftCertMine');
+  const r = await api('/api/gift-certificates?user_id=' + uid);
+  _giftCertState = r;
+  if (!r || !r.ok) {
+    if (mineEl) mineEl.innerHTML = '<div class="empty">' + esc((r && r.error) || 'Помилка') + '</div>';
+    return;
+  }
+  if (balEl) balEl.textContent = t('gift_balance_lbl', { n: Number(r.balance_uah || 0).toFixed(2) });
+  if (catEl) {
+    catEl.innerHTML = (r.catalog || []).map(item =>
+      `<button type="button" class="btn btn-sm" onclick="selectGiftCertAmount(${Number(item.amount_uah)})">${esc(String(item.amount_uah))} грн<br><span style="font-size:11px;opacity:.8">${esc(String(item.stars))}⭐</span></button>`
+    ).join('');
+  }
+  const mine = r.certificates || [];
+  if (mineEl) {
+    if (!mine.length) mineEl.innerHTML = '<div class="empty">' + esc(t('gift_mine_empty')) + '</div>';
+    else mineEl.innerHTML = mine.map(c =>
+      `<div class="card" style="margin-bottom:8px"><div style="font-weight:800">${esc(c.code || '')}</div><div style="font-size:12px;color:var(--muted)">${esc(String(c.amount_uah))} грн · ${esc(c.status || '')} · ${esc(c.expires_at || '')}</div></div>`
+    ).join('');
+  }
+}
+
+function selectGiftCertAmount(amount) {
+  _giftCertAmount = Number(amount) || 0;
+  const box = document.getElementById('giftCertPayBox');
+  const hint = document.getElementById('giftCertPayHint');
+  if (box) box.style.display = _giftCertAmount ? '' : 'none';
+  if (hint) hint.textContent = _giftCertAmount ? (_giftCertAmount + ' грн') : '';
+}
+
+function startGiftCertCardPay() {
+  if (!_giftCertAmount) { toast('Оберіть номінал', 'error'); return; }
+  _giftCertCardCheckout = true;
+  vipCheckoutActive = false;
+  bumpUiNav();
+  hideAllShopScreens();
+  const pack = '🎁 Сертифікат ' + _giftCertAmount + ' грн';
+  const packEl = document.getElementById('payPackName');
+  const amtEl = document.getElementById('payAmt');
+  const discEl = document.getElementById('payDisc');
+  if (packEl) packEl.textContent = pack;
+  if (amtEl) amtEl.textContent = money(_giftCertAmount);
+  if (discEl) discEl.textContent = '';
+  setPayBasePayable(_giftCertAmount);
+  setGiftCertCheckoutUi(true);
+  resetGiftMode();
+  loadPayCards();
+  showWithAnim(document.getElementById('shopPay'));
+  activateMiniTab('shop');
+}
+
+async function buyGiftCert(method) {
+  if (!_giftCertAmount) { toast('Оберіть номінал', 'error'); return; }
+  if (method === 'card') { startGiftCertCardPay(); return; }
+  const payload = { user_id: uid, username: uname, amount_uah: _giftCertAmount, payment_method: method };
+  const r = await api('/api/gift-certificates/buy', 'POST', payload);
+  const hint = document.getElementById('giftCertPayHint');
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  if (method === 'stars' && r.invoice_link && tg && tg.openInvoice) {
+    tg.openInvoice(r.invoice_link, function(status) {
+      if (status === 'paid') { lazyLoaded['svc_certs'] = false; loadGiftCerts(); }
+    });
+    return;
+  }
+  let text = 'Замовлення ' + (r.order_id || '') + ' створено. ';
+  if (r.crypto_payment) {
+    text += 'Сума: ' + (r.crypto_payment.amount || '') + ' ' + (r.crypto_payment.currency || '') +
+      '. Гаманець: ' + (r.crypto_payment.wallet_address || '') +
+      '. Memo: ' + (r.crypto_payment.memo || r.order_id || '');
+  } else if (method === 'stars') {
+    text += 'Інвойс Stars: ' + (r.stars || '') + '⭐. Якщо вікно оплати не відкрилось, оплатіть через бота /gift.';
+  }
+  if (hint) hint.textContent = text;
+  toast('Замовлення створено', 'success');
+}
+
+async function redeemGiftCert() {
+  const input = document.getElementById('giftRedeemCode');
+  const hint = document.getElementById('giftRedeemHint');
+  const code = (input && input.value || '').trim();
+  const r = await api('/api/gift-certificates/redeem', 'POST', { user_id: uid, code });
+  if (hint) hint.textContent = r.ok ? ('Активовано. Баланс: ' + Number(r.balance_uah || 0).toFixed(2) + ' грн') : (r.error || 'Помилка');
+  if (r.ok) {
+    if (input) input.value = '';
+    lazyLoaded['svc_certs'] = false;
+    loadGiftCerts();
+    toast('Сертифікат активовано', 'success');
+  } else {
+    toast(r.error || 'Помилка', 'error');
+  }
+}
+
+async function loadAGiftCerts() {
+  const box = document.getElementById('aGiftCertList');
+  if (!box) return;
+  const r = await api('/api/admin/gift-certificates');
+  if (!r.ok) { box.innerHTML = '<div class="empty">' + esc(r.error || 'Помилка') + '</div>'; return; }
+  const items = r.certificates || [];
+  if (!items.length) { box.innerHTML = '<div class="empty">Немає сертифікатів</div>'; return; }
+  box.innerHTML = items.map(c =>
+    `<div class="card" style="margin-bottom:8px"><div style="font-weight:800">${esc(c.code || '')}</div><div style="font-size:12px;color:var(--muted)">${esc(String(c.amount_uah))} грн · ${esc(c.status || '')} · buyer ${esc(String(c.buyer_id || ''))} · ${esc(c.order_id || '')}</div>${c.status === 'active' ? `<button class="btn-ghost btn btn-sm" style="margin-top:6px" onclick="disableGiftCert('${esc(c.code || '')}')">Вимкнути</button>` : ''}</div>`
+  ).join('');
+}
+
+async function disableGiftCert(code) {
+  const input = document.getElementById('aGiftDisableCode');
+  const value = (code || (input && input.value) || '').trim();
+  const r = await api('/api/admin/gift-certificates/disable', 'POST', { code: value });
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  toast('Сертифікат вимкнено', 'success');
+  loadAGiftCerts();
+}
+
 function readStartAppParam() {
   const fromTg = tg?.initDataUnsafe?.start_param;
   if (fromTg) return String(fromTg);
@@ -10487,6 +10827,8 @@ async function buyVipPack(pack) {
   if (!base) { toast('Ціна VIP ще завантажується', 'error'); return; }
   curPack = pack;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
+  _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   vipCheckoutActive = true;
   const pid = String(uid);
   const nick = 'VIP';
@@ -10518,6 +10860,7 @@ async function buyVipPack(pack) {
   if (payPointsBox) payPointsBox.style.display = 'none';
   _payPointsSpend = 0;
   preparePayReferral();
+  preparePayGiftBal();
   showWithAnim(document.getElementById('shopPay'));
 }
 

@@ -62,6 +62,10 @@ _INSERT_OR_REPLACE_PKS = {
     'dormant_winback_reminders': 'user_id',
     'crypto_wallets': 'code',
     'user_languages': 'user_id',
+    'gift_balances': 'user_id',
+    'gift_redeem_attempts': 'user_id',
+    'gift_certificates': 'code',
+    'gift_order_holds': 'order_id',
 }
 
 # Maps table name -> PK column for INSERT OR IGNORE -> ON CONFLICT DO NOTHING.
@@ -114,6 +118,10 @@ _INSERT_OR_IGNORE_PKS = {
     'dormant_winback_reminders': 'user_id',
     'crypto_wallets': 'code',
     'user_languages': 'user_id',
+    'gift_balances': 'user_id',
+    'gift_redeem_attempts': 'user_id',
+    'gift_certificates': 'code',
+    'gift_order_holds': 'order_id',
 }
 
 

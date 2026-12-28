@@ -35,6 +35,10 @@ REQUIRED_TABLES = (
     "price_alerts",
     "known_users",
     "user_languages",
+    "gift_certificates",
+    "gift_balances",
+    "gift_order_holds",
+    "gift_redeem_attempts",
 )
 UNQUOTED_USER_RE = re.compile(r'(?<!")\buser\b(?!")', re.IGNORECASE)
 CREATE_TABLE_RE = re.compile(
