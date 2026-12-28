@@ -66,6 +66,13 @@ input:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .btn-ghost,.btn-ghost.btn{background-color:var(--lg-tint);background-image:var(--lg-sheen),linear-gradient(180deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));color:var(--text);border:1px solid rgba(255,255,255,0.16);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),var(--lg-shadow-soft);text-shadow:none}
 .btn-ghost:active,.btn-ghost.btn:active{transform:var(--lg-press);filter:brightness(1.06)}
 .btn-sm{padding:7px 14px;font-size:13px;width:auto;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+/* Stars / Premium checkout: recommend paying with crypto */
+.tg-pay-method-row{display:flex;gap:8px;align-items:stretch}
+.tg-pay-method-row>button{flex:1 1 0;min-width:0;white-space:normal;line-height:1.25;padding:8px 8px;text-align:center}
+#tgPayMethodCryptoBtn{flex-direction:column;gap:3px}
+.tg-pay-crypto-label{display:block;max-width:100%;overflow-wrap:anywhere}
+.tg-pay-crypto-rec{display:inline-block;max-width:100%;font-size:10.5px;font-weight:800;line-height:1.2;padding:2px 7px;border-radius:999px;color:#b9f6cf;background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.38);white-space:normal}
+.tg-pay-crypto-faster{margin-top:8px;font-size:12px;line-height:1.4;color:var(--muted);text-align:center;overflow-wrap:anywhere}
 .btn-danger,.btn.btn-danger,.btn-danger.btn{background-color:rgba(239,68,68,.16);background-image:var(--lg-sheen),var(--lg-red);color:#fff;border:1px solid rgba(255,170,170,.42);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.38),var(--lg-shadow-red);text-shadow:0 1px 1px rgba(80,0,0,.28)}
 .btn-purple,.btn-purple.btn{background-color:rgba(124,58,237,.16);background-image:var(--lg-sheen),var(--lg-purple);color:#fff;width:100%;padding:14px;display:block;border-radius:14px;border:1px solid rgba(196,181,253,.42);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.38),var(--lg-shadow-purple)}
 .btn[style*="background:var(--success)"],.btn[style*="background: var(--success)"]{background-color:rgba(34,197,94,.16)!important;background-image:var(--lg-sheen),var(--lg-green)!important;color:#fff!important;border:1px solid rgba(134,239,172,.46)!important;-webkit-backdrop-filter:blur(18px) saturate(160%)!important;backdrop-filter:blur(18px) saturate(160%)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.40),var(--lg-shadow-green)!important}
@@ -920,10 +927,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
       </div>
       <div class="card" id="tgPayMethodCard" style="display:none">
         <div class="section-title" style="margin-top:0" data-i18n="pay_method">Спосіб оплати</div>
-        <div style="display:flex;gap:8px">
-          <button type="button" class="btn btn-sm" id="tgPayMethodCardBtn" style="flex:1" onclick="selectTgPayMethod('card')" data-i18n="pay_card_uah">💳 Картка (UAH)</button>
-          <button type="button" class="btn-ghost btn btn-sm" id="tgPayMethodCryptoBtn" style="flex:1" onclick="selectTgPayMethod('crypto')" data-i18n="pay_crypto">💎 Крипта (GRAM / USDT TON)</button>
+        <div class="tg-pay-method-row">
+          <button type="button" class="btn btn-sm" id="tgPayMethodCardBtn" onclick="selectTgPayMethod('card')" data-i18n="pay_card_uah">💳 Картка (UAH)</button>
+          <button type="button" class="btn-ghost btn btn-sm" id="tgPayMethodCryptoBtn" onclick="selectTgPayMethod('crypto')">
+            <span class="tg-pay-crypto-label" data-i18n="pay_crypto">💎 Крипта (GRAM / USDT TON)</span>
+            <span class="tg-pay-crypto-rec" id="tgPayCryptoRecommended" data-i18n="pay_crypto_recommended">(рекомендовано)</span>
+          </button>
         </div>
+        <div class="tg-pay-crypto-faster" id="tgPayCryptoFasterNote" data-i18n="pay_crypto_faster">⚡ Криптою швидше — замовлення обробляється миттєво</div>
       </div>
       <div class="card" id="tgPayCardBox">
         <div class="section-title" style="margin-top:0" data-i18n="str_27">💳 Оплата карткою</div>
@@ -2534,6 +2545,8 @@ const I18N = {
     "pay_method": "Спосіб оплати",
     "pay_card_uah": "💳 Картка (UAH)",
     "pay_crypto": "💎 Крипта (GRAM / USDT TON)",
+    "pay_crypto_recommended": "(рекомендовано)",
+    "pay_crypto_faster": "⚡ Криптою швидше — замовлення обробляється миттєво",
     "pay_crypto_title": "💎 Оплата криптою",
     "ton_network": "Мережа: TON",
     "crypto_amount_lbl": "Сума до сплати",
@@ -2983,6 +2996,8 @@ const I18N = {
     "pay_method": "Способ оплаты",
     "pay_card_uah": "💳 Карта (UAH)",
     "pay_crypto": "💎 Крипта (GRAM / USDT TON)",
+    "pay_crypto_recommended": "(рекомендовано)",
+    "pay_crypto_faster": "⚡ Криптой быстрее — выдача проходит быстрее",
     "pay_crypto_title": "💎 Оплата криптой",
     "ton_network": "Сеть: TON",
     "crypto_amount_lbl": "Сумма к оплате",
@@ -3432,6 +3447,8 @@ const I18N = {
     "pay_method": "Payment method",
     "pay_card_uah": "💳 Card (UAH)",
     "pay_crypto": "💎 Crypto (GRAM / USDT TON)",
+    "pay_crypto_recommended": "(recommended)",
+    "pay_crypto_faster": "⚡ Faster with crypto — quicker delivery",
     "pay_crypto_title": "💎 Pay with crypto",
     "ton_network": "Network: TON",
     "crypto_amount_lbl": "Amount to send",
@@ -4162,9 +4179,8 @@ async function initUser() {
     }
   } catch(e) {}
 }
-loadServiceVisibility();
 setTimeout(initUser, 150);
-setTimeout(() => { Promise.resolve(_svcVisPromise).catch(() => null).then(() => applyStartAppDeepLink()); }, 400);
+setTimeout(() => { Promise.resolve(typeof _svcVisPromise !== 'undefined' ? _svcVisPromise : null).catch(() => null).then(() => applyStartAppDeepLink()); }, 400);
 
 // ─── ANIMATION HELPER ────────────────────────────────────────────────────────
 function showWithAnim(el) {
@@ -9925,11 +9941,12 @@ function applyServiceVisibilityPayload(r) {
   }
 }
 
-let _svcVisPromise = null;
+var _svcVisPromise = null;
 function loadServiceVisibility() {
   _svcVisPromise = api('/api/service-visibility').then(r => { applyServiceVisibilityPayload(r); return r; }).catch(() => null);
   return _svcVisPromise;
 }
+loadServiceVisibility();
 
 let _adminVisServices = [];
 async function loadAdminVisibility() {
