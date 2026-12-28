@@ -450,6 +450,8 @@ class AuditBugfixRound4Tests(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200, mono)
+        # Leftover pending orders from other modules sharing the DB must not make the amount ambiguous.
+        self.main.db_exec("UPDATE orders SET status='cancelled' WHERE status='pending' AND id<>?", (mono["order_id"],))
         status, verified_mono = self._user(
             "/api/verify-payment",
             method="POST",
