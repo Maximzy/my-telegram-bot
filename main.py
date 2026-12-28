@@ -1899,18 +1899,12 @@ def _select_monobank_webhook_candidates(rows, webhook_amount_uah):
         if order_amount is None or order_amount <= 0:
             continue
         diff = abs(order_amount - webhook_amount_uah)
-        # item keeps created_at (row[8]) as 6th element for the ambiguity window check.
         item = (oid, pack, player_id, chat_id, order_amount, row[8] if len(row) > 8 else None)
         if diff < 0.01:
             exact.append(item)
         elif diff <= 1.0 + 1e-9:
             near.append(item)
     return exact if exact else near
-
-
-# Pending Monobank orders older than this are treated as abandoned when deciding
-# whether a payment amount is ambiguous, so they cannot block today's buyers.
-MONOBANK_AMBIGUITY_WINDOW_SECONDS = 30 * 60
 
 
 def _order_blocks_monobank_auto(payment_card_id, payment_bank, payment_method=None, payment=None):
@@ -1920,45 +1914,23 @@ def _order_blocks_monobank_auto(payment_card_id, payment_bank, payment_method=No
     return not _order_is_monobank_payable(payment_card_id, payment_bank, payment_method)
 
 
-def _order_created_is_recent(created_at, now=None, window_seconds=None):
-    """True if the order was created within the ambiguity window (unknown time => recent)."""
-    window = MONOBANK_AMBIGUITY_WINDOW_SECONDS if window_seconds is None else window_seconds
-    text = str(created_at or "").strip()
-    if not text:
-        return True
-    parsed = None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S.%f"):
-        try:
-            parsed = datetime.strptime(text[:26].split("+")[0].rstrip("Z"), fmt)
-            break
-        except ValueError:
-            continue
-    if parsed is None:
-        return True
-    now = now or datetime.now()
-    return (now - parsed).total_seconds() <= window
-
-
-def _monobank_webhook_decision(candidates, now=None):
+def _monobank_webhook_decision(candidates):
     """Decide what the Monobank webhook does with amount-matching pending orders.
 
     candidates: [(id, pack, player_id, chat_id, amount, created_at)] (created_at optional).
     Returns ("none", []), ("deliver", [candidate]) or ("ambiguous", competing_candidates).
-    Old abandoned pending orders (outside the window) do not compete with a fresh
-    order; if no fresh order matches, the old ones are considered as before, but
-    only delivered when exactly one of them matches.
+    Every open pending order matching the amount competes, regardless of its age:
+    an order stops competing only when it is paid, cancelled or otherwise no longer pending.
     """
     cands = list(candidates or [])
     if not cands:
         return "none", []
-    recent = [c for c in cands if _order_created_is_recent(c[5] if len(c) > 5 else None, now=now)]
-    pool = recent if recent else cands
-    if len(pool) == 1:
-        return "deliver", [pool[0]]
-    return "ambiguous", pool
+    if len(cands) == 1:
+        return "deliver", [cands[0]]
+    return "ambiguous", cands
 
 
-def _monobank_amount_competitors(order_id, order_amount_uah, owner_chat_id, now=None, order_created_at=None):
+def _monobank_amount_competitors(order_id, order_amount_uah, owner_chat_id):
     """Other users' active pending Monobank orders whose amount is within ±1 UAH.
 
     Used by /api/verify-payment and the paid_ callback: if another user is waiting
@@ -1981,7 +1953,7 @@ def _monobank_amount_competitors(order_id, order_amount_uah, owner_chat_id, now=
         owner = 0
     out = []
     for row in rows or []:
-        oid, chat_id, amount, card_id, bank, method, payment, created_at = row[:8]
+        oid, chat_id, amount, card_id, bank, method, payment = row[:7]
         try:
             other = int(chat_id or 0)
         except (TypeError, ValueError):
@@ -1994,10 +1966,6 @@ def _monobank_amount_competitors(order_id, order_amount_uah, owner_chat_id, now=
         if other_amount is None or other_amount <= 0:
             continue
         if abs(other_amount - order_amount_uah) > 1.0 + 1e-9:
-            continue
-        # A stale competitor only matters when the checked order is itself stale;
-        # an abandoned order from hours ago must not block today's buyer.
-        if not _order_created_is_recent(created_at, now=now) and _order_created_is_recent(order_created_at, now=now):
             continue
         out.append((oid, chat_id))
     return out
@@ -6372,7 +6340,6 @@ class PolicyHandler(BaseHTTPRequestHandler):
             payment_bank = str((res[6] if len(res) > 6 else "") or "").strip()
             payment_method = res[7] if len(res) > 7 else None
             payment_kind = res[8] if len(res) > 8 else None
-            order_created_at = res[9] if len(res) > 9 else None
             if status != "pending":
                 _json_response(self, {"ok": True, "verified": True, "message": "Замовлення вже оброблено", "status": status}); return
             if (payment_card_id and payment_card_id != "monobank") or (payment_bank and not _is_monobank_name(payment_bank)):
@@ -6386,7 +6353,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": True, "verified": False, "message": "Це замовлення не оплачується через Monobank — його перевіряє адмін"}); return
             if parsed_amount is None or parsed_amount <= 0 or amount_uah <= 0:
                 _json_response(self, {"ok": True, "verified": False, "message": "Це замовлення без оплати — його перевіряє адмін"}); return
-            competitors = _monobank_amount_competitors(order_id, parsed_amount, chat_id, order_created_at=order_created_at)
+            competitors = _monobank_amount_competitors(order_id, parsed_amount, chat_id)
             if competitors:
                 logging.warning(f"[SECURITY] verify-payment ambiguous amount for order={order_id}: competitors={[c[0] for c in competitors]}")
                 _notify_admin_monobank_ambiguous(parsed_amount, [order_id] + [c[0] for c in competitors], "Mini App", checked_order_id=order_id)
@@ -9742,7 +9709,6 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         paid_bank = res[6] if len(res) > 6 else None
         paid_method = res[7] if len(res) > 7 else None
         paid_kind = res[8] if len(res) > 8 else None
-        paid_created_at = res[9] if len(res) > 9 else None
         if not _order_belongs_to(chat_id, pay_uid):
             logging.warning(f"[SECURITY] paid_ callback ownership mismatch: caller={pay_uid} order={order_id}")
             await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
@@ -9784,7 +9750,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         # H2: another user has an active pending Monobank order for the same amount.
-        paid_competitors = _monobank_amount_competitors(order_id, paid_parsed_amount, chat_id, order_created_at=paid_created_at)
+        paid_competitors = _monobank_amount_competitors(order_id, paid_parsed_amount, chat_id)
         if paid_competitors:
             logging.warning(f"[SECURITY] paid_ ambiguous amount for order={order_id}: competitors={[c[0] for c in paid_competitors]}")
             _notify_admin_monobank_ambiguous(paid_parsed_amount, [order_id] + [c[0] for c in paid_competitors], "Telegram", checked_order_id=order_id)
