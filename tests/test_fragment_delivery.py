@@ -557,6 +557,7 @@ class FragmentFlowTests(unittest.TestCase):
 
 
 USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+USDT_MASTER_RAW = "0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE"
 WALLET = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"
 
 
@@ -567,6 +568,7 @@ class FragmentCurrencyTests(FragmentFlowTests):
         super().setUp()
         self._addr_env = patch.dict(os.environ, {"FRAGMENT_WALLET_ADDRESS": "", "FRAGMENT_PAYMENT_METHOD": ""})
         self._addr_env.start()
+        self.fd.reset_wallet_balance_cache()
         self.script = {}      # payment_method -> response behaviour
         self.balances = None  # (ton, usdt) or None
 
@@ -756,10 +758,12 @@ class FragmentCurrencyTests(FragmentFlowTests):
         self._order("FDBAL1")
         self.assertTrue(self.fd.deliver_order("FDBAL1")["ok"])
         self.assertEqual(self._methods(), ["usdt_ton"])
+        self.fd.reset_wallet_balance_cache()
         self.balances = (30.0, 0.0)   # topped up with TON only
         self._order("FDBAL2")
         self.assertTrue(self.fd.deliver_order("FDBAL2")["ok"])
         self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        self.fd.reset_wallet_balance_cache()
         self.balances = (30.0, 50.0)  # both -> prefer USDT
         self._order("FDBAL3", pack="Telegram Premium 3 міс")
         self.assertTrue(self.fd.deliver_order("FDBAL3")["ok"])
@@ -767,6 +771,7 @@ class FragmentCurrencyTests(FragmentFlowTests):
         status, payload = self._admin("/api/admin/fragment-delivery")
         self.assertEqual(payload["wallet_balances"], {"ton": 30.0, "usdt": 50.0})
         self.assertTrue(payload["wallet_address_configured"])
+        self.fd.reset_wallet_balance_cache()
         self.balances = None          # TON API down -> unknown -> USDT first
         self._order("FDBAL4")
         self.assertTrue(self.fd.deliver_order("FDBAL4")["ok"])
@@ -828,6 +833,119 @@ class FragmentCurrencyTests(FragmentFlowTests):
         self.assertIn('id="fragmentTestPaymentMethod"', html)
         self.assertIn("payment_method: payMethod", html)
         self.assertIn("d.payment_method === 'usdt_ton'", html)
+
+
+
+    # ── wallet_balances(): TonAPI -> TonCenter fallback and the 60 s cache ──
+    def _setup_balance_sources(self):
+        os.environ["FRAGMENT_WALLET_ADDRESS"] = WALLET
+        self.fd.reset_wallet_balance_cache()
+        self.calls = []
+        self.tonapi_status = 429
+        self.toncenter_native = (200, {"ok": True, "result": "498942729"})
+        self.toncenter_jettons = (200, {"jetton_wallets": []})
+        self.tonapi_ok = None  # (ton, usdt) when TonAPI should succeed
+        self.fd.set_http_impl(self._balance_router)
+
+    def _balance_router(self, method, url, headers, body, timeout):
+        self.calls.append(url)
+        if "tonapi.io" in url:
+            if self.tonapi_ok is None:
+                return self.tonapi_status, {"error": "rate limit"}
+            ton, usdt = self.tonapi_ok
+            if url.endswith("/jettons"):
+                return 200, {"balances": [{"balance": str(int(round(usdt * 1_000_000))),
+                                           "jetton": {"address": USDT_MASTER, "decimals": 6}}]}
+            return 200, {"balance": str(int(round(ton * 1_000_000_000)))}
+        if "toncenter.com/api/v2/getAddressBalance" in url:
+            return self.toncenter_native
+        if "toncenter.com/api/v3/jetton/wallets" in url:
+            return self.toncenter_jettons
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    def _toncenter_calls(self):
+        return [u for u in self.calls if "toncenter.com" in u]
+
+    def test_tonapi_429_falls_back_to_toncenter_zero_usdt(self):
+        self._setup_balance_sources()
+        got = self.fd.wallet_balances()
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got["ton"], 0.498942729)
+        self.assertEqual(got["usdt"], 0.0)
+        self.assertEqual(got["address"], WALLET)
+        self.assertEqual(len(self._toncenter_calls()), 2)
+
+    def test_tonapi_429_falls_back_to_toncenter_nonzero_usdt_raw_master(self):
+        self._setup_balance_sources()
+        self.toncenter_jettons = (200, {"jetton_wallets": [
+            {"address": "0:0000", "balance": "12345678", "jetton": USDT_MASTER_RAW},
+        ]})
+        got = self.fd.wallet_balances()
+        self.assertAlmostEqual(got["ton"], 0.498942729)
+        self.assertAlmostEqual(got["usdt"], 12.345678)
+
+    def test_tonapi_429_falls_back_to_toncenter_nonzero_usdt_friendly_master(self):
+        self._setup_balance_sources()
+        self.toncenter_jettons = (200, {"jetton_wallets": [
+            {"balance": "5000000", "jetton": "0:1111111111111111111111111111111111111111111111111111111111111111"},
+            {"balance": "2500000", "jetton": USDT_MASTER},
+        ]})
+        got = self.fd.wallet_balances()
+        self.assertAlmostEqual(got["usdt"], 2.5)
+
+    def test_tonapi_timeout_falls_back_to_toncenter(self):
+        self._setup_balance_sources()
+        original = self._balance_router
+
+        def timing_out(method, url, headers, body, timeout):
+            if "tonapi.io" in url:
+                self.calls.append(url)
+                raise TimeoutError("read timed out")
+            return original(method, url, headers, body, timeout)
+
+        self.fd.set_http_impl(timing_out)
+        got = self.fd.wallet_balances()
+        self.assertAlmostEqual(got["ton"], 0.498942729)
+
+    def test_both_sources_fail_returns_none(self):
+        self._setup_balance_sources()
+        self.toncenter_native = (500, {"ok": False, "error": "boom"})
+        self.assertIsNone(self.fd.wallet_balances())
+        self.toncenter_native = (200, {"ok": True, "result": "498942729"})
+        self.toncenter_jettons = (429, {})
+        self.assertIsNone(self.fd.wallet_balances())
+
+    def test_both_fail_does_not_return_expired_cache(self):
+        self._setup_balance_sources()
+        self.tonapi_ok = (1.5, 3.0)
+        self.assertAlmostEqual(self.fd.wallet_balances()["ton"], 1.5)
+        # Age the cache entry past the TTL.
+        with self.fd._balance_cache_lock:
+            saved_at, value = self.fd._balance_cache[WALLET]
+            self.fd._balance_cache[WALLET] = (saved_at - self.fd.BALANCE_CACHE_TTL_SEC - 1, value)
+        self.tonapi_ok = None
+        self.toncenter_native = (503, {})
+        self.assertIsNone(self.fd.wallet_balances())
+
+    def test_success_is_cached_for_60_seconds(self):
+        self._setup_balance_sources()
+        first = self.fd.wallet_balances()
+        n = len(self.calls)
+        self.assertGreater(n, 0)
+        second = self.fd.wallet_balances()
+        self.assertEqual(len(self.calls), n)
+        self.assertEqual(first, second)
+        self.assertEqual(self.fd.BALANCE_CACHE_TTL_SEC, 60)
+        # force=True bypasses the cache.
+        self.fd.wallet_balances(force=True)
+        self.assertGreater(len(self.calls), n)
+
+    def test_tonapi_success_does_not_call_toncenter(self):
+        self._setup_balance_sources()
+        self.tonapi_ok = (2.0, 7.0)
+        got = self.fd.wallet_balances()
+        self.assertEqual((got["ton"], got["usdt"]), (2.0, 7.0))
+        self.assertEqual(self._toncenter_calls(), [])
 
 
 if __name__ == "__main__":

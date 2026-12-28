@@ -37,6 +37,11 @@ SETTING_PAYMENT_METHOD = "fragment_payment_method"
 PAYMENT_METHODS = ("auto", "usdt_ton", "ton")
 USDT_TON_JETTON_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
 TONAPI_BASE = "https://tonapi.io/v2"
+TONCENTER_BASE = "https://toncenter.com"
+# TonCenter v3 sits behind Cloudflare, which rejects the default Python-urllib User-Agent (403).
+TONCENTER_HEADERS = {"User-Agent": "nezuko-shop/1.0"}
+USDT_TON_DECIMALS = 6
+BALANCE_CACHE_TTL_SEC = 60
 # TON kept on the wallet for network fees when paying Stars in USDT on TON.
 USDT_GAS_RESERVE_TON = 0.05
 BALANCE_TIMEOUT_SEC = 8
@@ -62,6 +67,8 @@ _FALSE = ("0", "false", "no", "off", "disabled")
 _ctx = {}
 _http_impl = None  # tests inject a fake transport
 _lock = threading.Lock()
+_balance_cache = {}  # address -> (monotonic time, balances dict)
+_balance_cache_lock = threading.Lock()
 
 
 def configure(**kwargs):
@@ -456,27 +463,67 @@ def _b64_addr_key(addr):
     return raw.lower()
 
 
-def wallet_balances():
+def wallet_balances(force=False):
     """Return {'ton': float, 'usdt': float, 'address': str} or None when unknown.
 
-    Uses the public TON API and only the public address from FRAGMENT_WALLET_ADDRESS.
+    Uses public TON APIs and only the public address from FRAGMENT_WALLET_ADDRESS.
     The seed is never used or sent anywhere for this lookup.
+    TonAPI is tried first; if it fails, TonCenter is used as a fallback.
+    A successful result is cached per address for BALANCE_CACHE_TTL_SEC seconds.
+    Pass force=True to bypass the cached value and query the network again.
     """
     address = wallet_address()
     if not address or provider_name() != "fragment_space":
         return None
+    if not force:
+        cached = _cached_wallet_balance(address)
+        if cached is not None:
+            return cached
+    result, tonapi_reason = _tonapi_wallet_balances(address)
+    if result is None:
+        result, toncenter_reason = _toncenter_wallet_balances(address)
+        if result is None:
+            logging.warning(
+                "fragment wallet balance unavailable: tonapi: %s; toncenter: %s",
+                redact(tonapi_reason), redact(toncenter_reason),
+            )
+            return None
+    with _balance_cache_lock:
+        _balance_cache[address] = (time.monotonic(), dict(result))
+    return dict(result)
+
+
+def _cached_wallet_balance(address):
+    """Return a fresh (within TTL) cached balance for the address, or None."""
+    with _balance_cache_lock:
+        entry = _balance_cache.get(address)
+        if not entry:
+            return None
+        saved_at, value = entry
+        if time.monotonic() - saved_at > BALANCE_CACHE_TTL_SEC:
+            return None
+        return dict(value)
+
+
+def reset_wallet_balance_cache():
+    """Drop all cached wallet balances (used by tests)."""
+    with _balance_cache_lock:
+        _balance_cache.clear()
+
+
+def _tonapi_wallet_balances(address):
+    """Return (balances, '') from TonAPI, or (None, reason)."""
     quoted = urllib.parse.quote(address, safe="")
     try:
         st, acc = _http("GET", f"{TONAPI_BASE}/accounts/{quoted}", timeout=BALANCE_TIMEOUT_SEC)
-        if st != 200 or acc.get("balance") is None:
-            return None
+        if st != 200 or not isinstance(acc, dict) or acc.get("balance") is None or "raw" in acc:
+            return None, f"HTTP {st}"
         ton = int(str(acc.get("balance"))) / 1e9
         st, jets = _http("GET", f"{TONAPI_BASE}/accounts/{quoted}/jettons", timeout=BALANCE_TIMEOUT_SEC)
-        if st != 200:
-            return None
+        if st != 200 or not isinstance(jets, dict) or "raw" in jets:
+            return None, f"jettons HTTP {st}"
     except Exception as exc:
-        logging.info("fragment wallet balance unavailable: %s", redact(exc))
-        return None
+        return None, redact(exc) or exc.__class__.__name__
     usdt = 0.0
     master_key = _b64_addr_key(USDT_TON_JETTON_MASTER)
     for entry in jets.get("balances") or []:
@@ -490,7 +537,46 @@ def wallet_balances():
             usdt = int(str(entry.get("balance") or "0")) / (10 ** decimals)
         except (TypeError, ValueError):
             usdt = 0.0
-    return {"ton": ton, "usdt": usdt, "address": address}
+    return {"ton": ton, "usdt": usdt, "address": address}, ""
+
+
+def _toncenter_wallet_balances(address):
+    """Return (balances, '') from TonCenter, or (None, reason)."""
+    quoted = urllib.parse.quote(address, safe="")
+    master_q = urllib.parse.quote(USDT_TON_JETTON_MASTER, safe="")
+    try:
+        st, acc = _http(
+            "GET", f"{TONCENTER_BASE}/api/v2/getAddressBalance?address={quoted}",
+            headers=TONCENTER_HEADERS, timeout=BALANCE_TIMEOUT_SEC,
+        )
+        if st != 200 or not isinstance(acc, dict) or acc.get("ok") is not True or acc.get("result") is None:
+            return None, f"HTTP {st}"
+        ton = int(str(acc.get("result"))) / 1e9
+        st, jets = _http(
+            "GET",
+            f"{TONCENTER_BASE}/api/v3/jetton/wallets?owner_address={quoted}&jetton_address={master_q}",
+            headers=TONCENTER_HEADERS, timeout=BALANCE_TIMEOUT_SEC,
+        )
+        if st != 200 or not isinstance(jets, dict) or not isinstance(jets.get("jetton_wallets"), list):
+            return None, f"jettons HTTP {st}"
+    except Exception as exc:
+        return None, redact(exc) or exc.__class__.__name__
+    usdt = 0.0
+    master_key = _b64_addr_key(USDT_TON_JETTON_MASTER)
+    for entry in jets.get("jetton_wallets") or []:
+        if not isinstance(entry, dict):
+            continue
+        jetton = entry.get("jetton")
+        if isinstance(jetton, dict):
+            jetton = jetton.get("address")
+        # TonCenter v3 returns raw "0:<hex>" master addresses; _b64_addr_key handles both forms.
+        if _b64_addr_key(jetton) != master_key:
+            continue
+        try:
+            usdt = int(str(entry.get("balance") or "0")) / (10 ** USDT_TON_DECIMALS)
+        except (TypeError, ValueError):
+            return None, "invalid jetton balance"
+    return {"ton": ton, "usdt": usdt, "address": address}, ""
 
 
 def _price_estimates(item):
