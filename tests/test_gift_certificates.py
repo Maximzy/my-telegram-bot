@@ -470,3 +470,60 @@ class GiftCertificateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GiftRefundCompletionTests(unittest.TestCase):
+    """Reuses the gift test fixtures without re-running the inherited tests."""
+    setUpClass = GiftCertificateTests.__dict__["setUpClass"]
+    tearDownClass = GiftCertificateTests.__dict__["tearDownClass"]
+    setUp = GiftCertificateTests.setUp
+    req = GiftCertificateTests.req
+    req_raw = GiftCertificateTests.__dict__["req_raw"]
+
+    def test_admin_completed_refund_returns_held_gift_balance(self):
+        import asyncio
+        import growth_features as gf
+
+        spender = SPENDER
+        self.main.db_exec(
+            "INSERT OR REPLACE INTO gift_balances (user_id, balance_uah, updated_at) VALUES (?,?,?)",
+            (spender, 100, self.main.created_at_now()),
+        )
+        self.main.reset_rate_limits()
+        status, res = self.req(
+            "/api/submit-order", "POST",
+            {"pack": PACK_40, "player_id": PLAYER_ID, "amount": 40, "use_gift_balance": True},
+            user=spender,
+        )
+        self.assertTrue(res.get("ok"), res)
+        order_id = res["order_id"]
+        self.assertAlmostEqual(self.gifts.get_balance(spender), 60.0)
+        self.assertTrue(gf.start_refund_request(spender, order_id).get("ok"))
+        self.assertTrue(gf.submit_refund_card(spender, "4111111111111111").get("ok"))
+
+        class _User:
+            id = 1440236609
+
+        class _Q:
+            data = f"refund_done:{order_id}"
+            from_user = _User()
+
+            async def answer(self, *a, **kw):
+                return None
+
+            async def edit_message_text(self, text, **kw):
+                return None
+
+        class _Upd:
+            callback_query = _Q()
+            effective_user = _User()
+
+        asyncio.run(self.main.callback(_Upd(), None))
+        row = self.main.db_query_one("SELECT status FROM orders WHERE id=?", (order_id,))
+        self.assertEqual(row[0], "refunded")
+        self.assertAlmostEqual(self.gifts.get_balance(spender), 100.0)
+        hold = self.main.db_query_one("SELECT status FROM gift_order_holds WHERE order_id=?", (order_id,))
+        self.assertEqual(hold[0], "refunded")
+        # second completion is idempotent
+        asyncio.run(self.main.callback(_Upd(), None))
+        self.assertAlmostEqual(self.gifts.get_balance(spender), 100.0)

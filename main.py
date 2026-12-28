@@ -10285,6 +10285,14 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         result = growth_features.complete_refund(q.from_user.id, order_id)
         if result.get("forbidden"):
             return
+        if result.get("ok"):
+            # A completed refund closes a pending order; give back any gift balance held for it (idempotent).
+            try:
+                st_row = db_query_one("SELECT status FROM orders WHERE id=?", (order_id,))
+                if st_row and str(st_row[0] or "") == "refunded":
+                    _refund_gift_hold(order_id)
+            except Exception as gift_refund_exc:
+                logging.warning("gift refund after completed refund failed for %s: %s", order_id, gift_refund_exc)
         try:
             await q.edit_message_text(result.get("message") or result.get("error") or "Готово")
         except Exception:
