@@ -33,6 +33,13 @@ FRAGMENTAPI_BASE = "https://v1.fragmentapi.app/api/v1/partner"
 QONIX_BASE = "https://api.qonixcore.com/v1"
 PROVIDERS = ("fragment_space", "fragmentapi", "qonix")
 SETTING_ENABLED = "fragment_auto_delivery_enabled"
+SETTING_PAYMENT_METHOD = "fragment_payment_method"
+PAYMENT_METHODS = ("auto", "usdt_ton", "ton")
+USDT_TON_JETTON_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+TONAPI_BASE = "https://tonapi.io/v2"
+# TON kept on the wallet for network fees when paying Stars in USDT on TON.
+USDT_GAS_RESERVE_TON = 0.05
+BALANCE_TIMEOUT_SEC = 8
 HTTP_TIMEOUT_SEC = 60
 POLL_INTERVAL_SEC = 3
 POLL_MAX_SEC = 90
@@ -113,6 +120,8 @@ def ensure_schema(connection, execute):
         "cost_ton REAL, error TEXT, attempts INTEGER DEFAULT 0, notified INTEGER DEFAULT 0, "
         "created_at TEXT, updated_at TEXT)",
     )
+    # Which currency paid for the delivery: 'usdt_ton' or 'ton'. Old rows stay NULL.
+    execute(connection, "ALTER TABLE fragment_deliveries ADD COLUMN payment_method TEXT")
 
 
 # ── configuration ─────────────────────────────────────────────────────────
@@ -141,6 +150,34 @@ def is_enabled() -> bool:
 
 def set_enabled(enabled: bool):
     _set_setting(SETTING_ENABLED, "1" if enabled else "0")
+
+
+def _normalize_payment_method(raw):
+    value = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if value in ("usdt", "usdt_ton", "usdtton"):
+        return "usdt_ton"
+    if value in ("ton", "gram", "grams"):
+        return "ton"
+    if value == "auto":
+        return "auto"
+    return None
+
+
+def payment_method_setting() -> str:
+    """Configured currency mode: DB setting, else FRAGMENT_PAYMENT_METHOD, else 'auto'."""
+    db_val = _normalize_payment_method(_get_setting(SETTING_PAYMENT_METHOD, ""))
+    if db_val:
+        return db_val
+    env_val = _normalize_payment_method(os.environ.get("FRAGMENT_PAYMENT_METHOD"))
+    return env_val or "auto"
+
+
+def set_payment_method(method) -> bool:
+    value = _normalize_payment_method(method)
+    if not value:
+        return False
+    _set_setting(SETTING_PAYMENT_METHOD, value)
+    return True
 
 
 def _float_env(name):
@@ -273,10 +310,16 @@ def _http(method, url, headers=None, body=None, timeout=HTTP_TIMEOUT_SEC):
 
 
 class ProviderError(Exception):
-    def __init__(self, message, uncertain=False, ref=""):
+    def __init__(self, message, uncertain=False, ref="", insufficient=False, payment_method="",
+                 unsupported_method=False):
         super().__init__(message)
         self.uncertain = uncertain
         self.ref = ref
+        # True only for an explicit pre-purchase "not enough balance" rejection.
+        self.insufficient = insufficient
+        # True only for an explicit pre-purchase rejection of the payment method itself.
+        self.unsupported_method = unsupported_method
+        self.payment_method = payment_method
 
 
 def _err_text(status, payload):
@@ -288,6 +331,153 @@ def _err_text(status, payload):
     else:
         text = str(err or payload.get("message") or payload.get("detail") or "")
     return redact(f"HTTP {status} {text}".strip())
+
+
+_INSUFFICIENT_CODES = ("INSUFFICIENT_BALANCE", "INSUFFICIENT_WALLET_BALANCE", "INSUFFICIENT_FUNDS",
+                       "INSUFFICIENT_USDT", "INSUFFICIENT_TON")
+
+
+def _payload_has_request_id(payload):
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("request_id"):
+        return True
+    data = payload.get("data")
+    return isinstance(data, dict) and bool(data.get("request_id"))
+
+
+def _is_pre_purchase_insufficient(status, payload):
+    """True only when the purchase POST itself was rejected for low balance (nothing spent).
+
+    Never true for 5xx, timeouts, or any response that already carries a request_id.
+    """
+    if not isinstance(payload, dict):
+        return False
+    if status >= 500 or status < 400:
+        if not (status < 500 and payload.get("success") is False):
+            return False
+    if _payload_has_request_id(payload):
+        return False
+    text = _err_text(status, payload).upper()
+    if any(code in text for code in _INSUFFICIENT_CODES):
+        return True
+    low = text.lower()
+    return "insufficient" in low and ("balance" in low or "fund" in low or "usdt" in low)
+
+
+def _is_pre_purchase_unsupported_method(status, payload):
+    """True only when the purchase POST was rejected because the payment method is not supported."""
+    if not isinstance(payload, dict):
+        return False
+    if status >= 500:
+        return False
+    if status < 400 and payload.get("success") is not False:
+        return False
+    if _payload_has_request_id(payload):
+        return False
+    low = _err_text(status, payload).lower()
+    if "payment_method" not in low and "payment method" not in low and "usdt" not in low:
+        return False
+    return any(w in low for w in (
+        "unsupported", "not supported", "not_supported", "invalid", "only ton", "not allowed", "unknown",
+    ))
+
+
+# ── wallet balances (optional, public data only) ───────────────────────────
+def wallet_address() -> str:
+    return (os.environ.get("FRAGMENT_WALLET_ADDRESS") or "").strip()
+
+
+def _b64_addr_key(addr):
+    """Normalize a friendly TON address to its 32-byte hash (hex) for comparison."""
+    raw = str(addr or "").strip()
+    if not raw:
+        return ""
+    if ":" in raw:
+        return raw.split(":", 1)[1].lower()
+    try:
+        decoded = base64.b64decode(raw.replace("-", "+").replace("_", "/") + "=" * (-len(raw) % 4))
+        if len(decoded) == 36:
+            return decoded[2:34].hex()
+    except Exception:
+        pass
+    return raw.lower()
+
+
+def wallet_balances():
+    """Return {'ton': float, 'usdt': float, 'address': str} or None when unknown.
+
+    Uses the public TON API and only the public address from FRAGMENT_WALLET_ADDRESS.
+    The seed is never used or sent anywhere for this lookup.
+    """
+    address = wallet_address()
+    if not address or provider_name() != "fragment_space":
+        return None
+    quoted = urllib.parse.quote(address, safe="")
+    try:
+        st, acc = _http("GET", f"{TONAPI_BASE}/accounts/{quoted}", timeout=BALANCE_TIMEOUT_SEC)
+        if st != 200 or acc.get("balance") is None:
+            return None
+        ton = int(str(acc.get("balance"))) / 1e9
+        st, jets = _http("GET", f"{TONAPI_BASE}/accounts/{quoted}/jettons", timeout=BALANCE_TIMEOUT_SEC)
+        if st != 200:
+            return None
+    except Exception as exc:
+        logging.info("fragment wallet balance unavailable: %s", redact(exc))
+        return None
+    usdt = 0.0
+    master_key = _b64_addr_key(USDT_TON_JETTON_MASTER)
+    for entry in jets.get("balances") or []:
+        if not isinstance(entry, dict):
+            continue
+        jetton = entry.get("jetton") if isinstance(entry.get("jetton"), dict) else {}
+        if _b64_addr_key(jetton.get("address")) != master_key:
+            continue
+        try:
+            decimals = int(jetton.get("decimals", 6))
+            usdt = int(str(entry.get("balance") or "0")) / (10 ** decimals)
+        except (TypeError, ValueError):
+            usdt = 0.0
+    return {"ton": ton, "usdt": usdt, "address": address}
+
+
+def _price_estimates(item):
+    """Return (ton_needed, usdt_needed) for the item, or (None, None)."""
+    prices = _space_prices()
+    if not prices:
+        return None, None
+    try:
+        rate = float(prices.get("commission_rate_no_kyc") or 0.25) / 100.0
+        if item["kind"] == "stars":
+            n = int(item["stars"])
+            ton = float(prices["stars"]["price_with_commission_no_kyc"]) * n
+            usdt_raw = prices["stars"].get("price_per_star_usdt_ton")
+            usdt = float(usdt_raw) * n * (1 + rate) if usdt_raw is not None else None
+        else:
+            prem = prices["premium"][f"{int(item['months'])}_months"]
+            ton = float(prem["price_with_commission_no_kyc"])
+            usdt_raw = prem.get("base_usdt_ton")
+            usdt = float(usdt_raw) * (1 + rate) if usdt_raw is not None else None
+        return ton, usdt
+    except Exception:
+        return None, None
+
+
+def _auto_first_method(item, balances):
+    """Pick the first currency for Stars in 'auto' mode."""
+    if not balances:
+        return "usdt_ton"  # user prefers USDT on TON; TON is tried only after an explicit low-balance rejection
+    ton_needed, usdt_needed = _price_estimates(item)
+    ton_bal = float(balances.get("ton") or 0)
+    usdt_bal = float(balances.get("usdt") or 0)
+    if usdt_needed is not None and usdt_bal + 1e-9 >= usdt_needed and ton_bal + 1e-9 >= USDT_GAS_RESERVE_TON:
+        return "usdt_ton"
+    if usdt_needed is None and usdt_bal > 0 and ton_bal + 1e-9 >= USDT_GAS_RESERVE_TON:
+        return "usdt_ton"  # USDT price unknown, but the wallet holds USDT and gas
+    if ton_needed is not None and ton_bal + 1e-9 >= ton_needed + USDT_GAS_RESERVE_TON:
+        return "ton"
+    # Neither is clearly enough: still try USDT first, then TON on explicit low balance.
+    return "usdt_ton"
 
 
 def _space_prices():
@@ -339,9 +529,9 @@ def _space_poll(request_id):
         time.sleep(POLL_INTERVAL_SEC)
 
 
-def _buy_fragment_space(item, username, order_id):
+def _space_buy_once(item, username, order_id, method):
     seed = _wallet_seed_b64()
-    body = {"username": "@" + username, "seed": seed, "payment_method": "ton"}
+    body = {"username": "@" + username, "seed": seed, "payment_method": method}
     if item["kind"] == "stars":
         path = "/api/v1/stars/buy"
         body["amount"] = int(item["stars"])
@@ -351,27 +541,79 @@ def _buy_fragment_space(item, username, order_id):
     try:
         status, payload = _http("POST", FRAGMENT_SPACE_BASE + path, body=body)
     except Exception as exc:
-        raise ProviderError(f"Помилка з'єднання з Fragment: {redact(exc)}", uncertain=True)
+        raise ProviderError(f"Помилка з'єднання з Fragment: {redact(exc)}", uncertain=True, payment_method=method)
     if status >= 500:
-        raise ProviderError(_err_text(status, payload), uncertain=True)
+        raise ProviderError(_err_text(status, payload), uncertain=True, payment_method=method)
     if status >= 400 or payload.get("success") is False:
-        raise ProviderError(_err_text(status, payload))
+        raise ProviderError(
+            _err_text(status, payload),
+            insufficient=_is_pre_purchase_insufficient(status, payload),
+            unsupported_method=_is_pre_purchase_unsupported_method(status, payload),
+            payment_method=method,
+        )
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     request_id = str(data.get("request_id") or "")
     state = str(data.get("status") or "").lower()
     if request_id and state != "completed":
         _update(order_id, provider_ref=request_id)
-        data = _space_poll(request_id)
+        try:
+            data = _space_poll(request_id)
+        except ProviderError as exc:
+            exc.payment_method = method
+            raise
     ref = request_id or str(data.get("transaction_hash") or data.get("transaction_id") or data.get("tx_hash") or "")
     cost = None
-    for key in ("cost_ton", "amount_ton", "total_ton", "paid_ton"):
+    keys = ("cost_usdt", "amount_usdt", "total_usdt", "paid_usdt") if method == "usdt_ton" else ()
+    for key in keys + ("cost_ton", "amount_ton", "total_ton", "paid_ton"):
         try:
             if data.get(key) is not None:
                 cost = float(data.get(key))
                 break
         except (TypeError, ValueError):
             pass
-    return {"ref": ref, "cost_ton": cost}
+    return {"ref": ref, "cost_ton": cost, "payment_method": method}
+
+
+def _buy_fragment_space(item, username, order_id, mode=None):
+    """Buy Stars or Premium via fragment_space, choosing USDT on TON or TON.
+
+    auto: use live balances when known, otherwise try usdt_ton first and switch to ton
+    ONLY after an explicit pre-purchase rejection (low balance, or unsupported method
+    for Premium). Timeouts / 5xx / unknown outcomes never trigger a second purchase.
+    """
+    mode = _normalize_payment_method(mode) or payment_method_setting()
+    if mode == "ton":
+        first = "ton"
+    elif mode == "usdt_ton":
+        first = "usdt_ton"
+    else:
+        first = _auto_first_method(item, wallet_balances())
+    _record_method(order_id, first)
+    try:
+        return _space_buy_once(item, username, order_id, first)
+    except ProviderError as exc:
+        if first != "usdt_ton" or exc.uncertain:
+            raise
+        rejected_method = item["kind"] == "premium" and exc.unsupported_method
+        low_balance_in_auto = mode == "auto" and exc.insufficient
+        if not (rejected_method or low_balance_in_auto):
+            raise
+        logging.info(
+            "fragment: USDT on TON rejected before purchase (%s), trying TON for %s",
+            "unsupported method" if rejected_method else "low balance", order_id,
+        )
+        _record_method(order_id, "ton")
+        try:
+            result = _space_buy_once(item, username, order_id, "ton")
+        except ProviderError as exc2:
+            if exc2.insufficient and low_balance_in_auto:
+                raise ProviderError(
+                    "Недостатньо USDT і TON на гаманці: " + str(exc2),
+                    uncertain=exc2.uncertain, ref=exc2.ref, insufficient=True, payment_method="ton",
+                )
+            raise
+        result["fallback_from"] = "usdt_ton"
+        return result
 
 
 def _partner_recipient_hash(base, headers, kind, username, item):
@@ -442,18 +684,25 @@ def _buy_partner(base, item, username, order_id):
     return {"ref": ref, "cost_ton": cost}
 
 
-def _buy(item, username, order_id):
+def _buy(item, username, order_id, mode=None):
     provider = provider_name()
     if provider == "fragmentapi":
         return _buy_partner(FRAGMENTAPI_BASE, item, username, order_id)
     if provider == "qonix":
         return _buy_partner(QONIX_BASE, item, username, order_id)
-    return _buy_fragment_space(item, username, order_id)
+    return _buy_fragment_space(item, username, order_id, mode=mode)
 
 
 # ── delivery records ──────────────────────────────────────────────────────
 _COLS = ("order_id", "kind", "recipient", "quantity", "months", "provider", "status",
-         "provider_ref", "cost_ton", "error", "attempts", "created_at", "updated_at")
+         "provider_ref", "cost_ton", "error", "attempts", "created_at", "updated_at", "payment_method")
+
+
+def _record_method(order_id, method):
+    try:
+        _update(order_id, payment_method=method or "")
+    except Exception as exc:
+        logging.info("fragment payment method not recorded: %s", redact(exc))
 
 
 def get_delivery(order_id):
@@ -634,8 +883,9 @@ def _deliver_order(order_id, retry=False, trigger="auto"):
         "🧩 FRAGMENT: автовидача виконана\n"
         f"🆔 {order_id}\n🎁 {_item_label(item)}\n📲 @{recipient}\n🏷 {provider_name()}"
         + (f"\n🔗 {result.get('ref')}" if result.get("ref") else "")
+        + (f"\n💱 {'USDT (TON)' if result.get('payment_method') == 'usdt_ton' else 'TON'}" if result.get("payment_method") else "")
     )
-    return {"ok": True, "status": "delivered"}
+    return {"ok": True, "status": "delivered", "payment_method": result.get("payment_method") or ""}
 
 
 def schedule_delivery(order_id, trigger="auto"):
@@ -697,8 +947,14 @@ def admin_status(limit=20):
             "updated_at": d["updated_at"] or "",
             "can_retry": d["status"] in ("manual", "failed") and not str(d["order_id"]).startswith("TEST-"),
             "is_test": str(d["order_id"]).startswith("TEST-"),
+            "payment_method": d.get("payment_method") or "",
         })
     env_enabled = _env_enabled()
+    balances = None
+    try:
+        balances = wallet_balances()
+    except Exception:
+        balances = None
     return {
         "ok": True,
         "enabled": is_enabled(),
@@ -709,6 +965,13 @@ def admin_status(limit=20):
         "provider_env": (os.environ.get("FRAGMENT_PROVIDER") or "").strip().lower(),
         "max_order_stars": max_order_stars(),
         "max_order_ton": max_order_ton(),
+        "payment_method": payment_method_setting(),
+        "payment_method_options": list(PAYMENT_METHODS),
+        "payment_method_env": _normalize_payment_method(os.environ.get("FRAGMENT_PAYMENT_METHOD")) or "",
+        "wallet_address_configured": bool(wallet_address()),
+        "wallet_balances": (
+            {"ton": round(balances["ton"], 4), "usdt": round(balances["usdt"], 4)} if balances else None
+        ),
         "recent": recent,
     }
 
@@ -725,7 +988,7 @@ def _friendly_error(text):
     return ""
 
 
-def admin_test_send(recipient_username, product_type, amount):
+def admin_test_send(recipient_username, product_type, amount, payment_method=None):
     """Admin-only manual test purchase. Returns a dict safe to show in the admin UI."""
     kind = str(product_type or "").strip().lower()
     try:
@@ -745,6 +1008,11 @@ def admin_test_send(recipient_username, product_type, amount):
     recipient = normalize_username(recipient_username)
     if not recipient:
         return {"ok": False, "status": "invalid", "error": "Вкажіть коректний Telegram username отримувача"}
+    mode = None
+    if payment_method is not None and str(payment_method).strip() != "":
+        mode = _normalize_payment_method(payment_method)
+        if not mode:
+            return {"ok": False, "status": "invalid", "error": "Валюта має бути auto, usdt_ton або ton"}
     if not is_configured():
         return {"ok": False, "status": "not_configured",
                 "error": "Fragment не налаштовано: додайте FRAGMENT_WALLET_SEED (або FRAGMENT_API_KEY) у змінні середовища Render"}
@@ -771,7 +1039,7 @@ def admin_test_send(recipient_username, product_type, amount):
     )
     label = _item_label(item)
     try:
-        result = _buy(item, recipient, test_id)
+        result = _buy(item, recipient, test_id, mode=mode)
     except ProviderError as exc:
         status = "uncertain" if exc.uncertain else "failed"
         err = redact(str(exc))
@@ -789,6 +1057,9 @@ def admin_test_send(recipient_username, product_type, amount):
     if result.get("cost_ton") is not None:
         fields["cost_ton"] = result["cost_ton"]
     _update(test_id, **fields)
+    used = result.get("payment_method") or ""
+    used_label = {"usdt_ton": "USDT (TON)", "ton": "TON"}.get(used, "")
     return {"ok": True, "status": "delivered", "test_id": test_id,
-            "message": f"Тестова відправка виконана: {label} → @{recipient}",
+            "message": f"Тестова відправка виконана: {label} → @{recipient}" + (f" · оплата: {used_label}" if used_label else ""),
+            "payment_method": used,
             "provider_ref": result.get("ref") or ""}

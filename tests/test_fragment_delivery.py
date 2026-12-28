@@ -207,6 +207,8 @@ class FragmentFlowTests(unittest.TestCase):
         self.main.db_exec("DELETE FROM fragment_deliveries")
         self.main.db_exec("DELETE FROM settings WHERE key=?", (self.fd.SETTING_ENABLED,))
         self.main.invalidate_settings_cache(self.fd.SETTING_ENABLED)
+        self.main.db_exec("DELETE FROM settings WHERE key=?", (self.fd.SETTING_PAYMENT_METHOD,))
+        self.main.invalidate_settings_cache(self.fd.SETTING_PAYMENT_METHOD)
         self.admin_msgs = []
         self.buyer_msgs = []
         self.fd.configure(
@@ -552,6 +554,280 @@ class FragmentFlowTests(unittest.TestCase):
             self.assertIn("100", i18n.t(lang, "fragment_stars_delivered", stars=100))
             self.assertIn("6", i18n.t(lang, "fragment_premium_delivered", months=6))
         self.assertNotEqual(i18n.t("uk", "fragment_stars_delivered", stars=1), i18n.t("en", "fragment_stars_delivered", stars=1))
+
+
+USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+WALLET = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"
+
+
+class FragmentCurrencyTests(FragmentFlowTests):
+    """USDT on TON / TON / auto currency selection (mocked provider and TON API)."""
+
+    def setUp(self):
+        super().setUp()
+        self._addr_env = patch.dict(os.environ, {"FRAGMENT_WALLET_ADDRESS": "", "FRAGMENT_PAYMENT_METHOD": ""})
+        self._addr_env.start()
+        self.script = {}      # payment_method -> response behaviour
+        self.balances = None  # (ton, usdt) or None
+
+    def tearDown(self):
+        self._addr_env.stop()
+        super().tearDown()
+
+    def _router(self, method, url, headers, body, timeout):
+        if "tonapi.io" in url:
+            self.fake.calls.append({"method": method, "url": url, "headers": {}, "body": body})
+            if self.balances is None:
+                return 500, {}
+            ton, usdt = self.balances
+            if url.endswith("/jettons"):
+                return 200, {"balances": [{"balance": str(int(usdt * 1_000_000)),
+                                           "jetton": {"address": USDT_MASTER, "decimals": 6, "symbol": "USD₮"}}]}
+            return 200, {"balance": str(int(ton * 1_000_000_000))}
+        if url.endswith("/buy"):
+            pm = (body or {}).get("payment_method")
+            behaviour = self.script.get(pm)
+            if behaviour:
+                self.fake.calls.append({"method": method, "url": url, "headers": {}, "body": body})
+                if behaviour == "insufficient":
+                    return 400, {"success": False, "error": {"error_code": "INSUFFICIENT_BALANCE", "message": "low USDT"}}
+                if behaviour == "insufficient402":
+                    return 402, {"success": False, "error": {"error_code": "INSUFFICIENT_WALLET_BALANCE", "message": "low"}}
+                if behaviour == "unsupported":
+                    return 422, {"success": False, "error": {"error_code": "VALIDATION_ERROR",
+                                                             "message": "payment_method usdt_ton is not supported for Premium"}}
+                if behaviour == "user_missing":
+                    return 400, {"success": False, "error": {"error_code": "USER_NOT_FOUND", "message": "no user"}}
+                if behaviour == "timeout":
+                    raise TimeoutError("read timed out")
+                if behaviour == "http500":
+                    return 500, {"success": False, "error": {"error_code": "INTERNAL", "message": "boom"}}
+                if behaviour == "queued_then_insufficient":
+                    return 200, {"success": True, "data": {"request_id": "req_low", "status": "queued"}}
+        if "/api/v1/queue/req_low" in url:
+            return 200, {"success": True, "data": {"status": "failed", "error": "INSUFFICIENT_BALANCE"}}
+        return self.fake(method, url, headers, body, timeout)
+
+    def _use_router(self):
+        self.fd.set_http_impl(self._router)
+
+    def _methods(self):
+        return [c["body"].get("payment_method") for c in self.fake.purchases()]
+
+    def _set_mode(self, mode):
+        status, payload = self._admin("/api/admin/fragment-delivery/payment-method", "POST", {"payment_method": mode})
+        self.assertEqual(status, 200, payload)
+
+    def test_default_mode_is_auto_and_env_override(self):
+        self.assertEqual(self.fd.payment_method_setting(), "auto")
+        os.environ["FRAGMENT_PAYMENT_METHOD"] = "ton"
+        self.assertEqual(self.fd.payment_method_setting(), "ton")
+        os.environ["FRAGMENT_PAYMENT_METHOD"] = ""
+
+    def test_schema_has_payment_method_column(self):
+        cols = [str(c).lower() for c in __import__("db_compat").get_table_columns(self.main.conn, "fragment_deliveries")]
+        self.assertIn("payment_method", cols)
+
+    def test_explicit_usdt_ton_stars_payload(self):
+        self._set_mode("usdt_ton")
+        self._order("FDUSDT1")
+        res = self.fd.deliver_order("FDUSDT1")
+        self.assertTrue(res["ok"], res)
+        buys = self.fake.purchases()
+        self.assertEqual(len(buys), 1)
+        self.assertEqual(buys[0]["body"]["payment_method"], "usdt_ton")
+        self.assertEqual(self._delivery("FDUSDT1")["payment_method"], "usdt_ton")
+
+    def test_explicit_usdt_ton_does_not_fall_back_on_low_balance(self):
+        self._set_mode("usdt_ton")
+        self._use_router()
+        self.script = {"usdt_ton": "insufficient"}
+        self._order("FDUSDT2")
+        res = self.fd.deliver_order("FDUSDT2")
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+        self.assertEqual(self._delivery("FDUSDT2")["status"], "failed")
+
+    def test_explicit_ton_stars_and_premium_payload(self):
+        self._set_mode("ton")
+        self._order("FDTON1")
+        self.assertTrue(self.fd.deliver_order("FDTON1")["ok"])
+        self._order("FDTON2", pack="Telegram Premium 3 міс")
+        self.assertTrue(self.fd.deliver_order("FDTON2")["ok"])
+        self.assertEqual(self._methods(), ["ton", "ton"])
+        self.assertEqual(self._delivery("FDTON1")["payment_method"], "ton")
+        self.assertEqual(self._delivery("FDTON2")["payment_method"], "ton")
+
+    def test_explicit_usdt_ton_premium_payload(self):
+        self._set_mode("usdt_ton")
+        self._order("FDUPREM1", pack="Telegram Premium 6 міс")
+        res = self.fd.deliver_order("FDUPREM1")
+        self.assertTrue(res["ok"], res)
+        buys = self.fake.purchases()
+        self.assertTrue(buys[0]["url"].endswith("/api/v1/premium/buy"))
+        self.assertEqual(buys[0]["body"]["payment_method"], "usdt_ton")
+        self.assertEqual(self._delivery("FDUPREM1")["payment_method"], "usdt_ton")
+
+    def test_premium_usdt_unsupported_falls_back_to_ton_even_when_forced(self):
+        self._set_mode("usdt_ton")
+        self._use_router()
+        self.script = {"usdt_ton": "unsupported"}
+        self._order("FDUPREM2", pack="Telegram Premium 3 міс")
+        res = self.fd.deliver_order("FDUPREM2")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        self.assertEqual(self._delivery("FDUPREM2")["payment_method"], "ton")
+
+    def test_auto_stars_tries_usdt_first(self):
+        self._order("FDAUTO1")
+        self.assertTrue(self.fd.deliver_order("FDAUTO1")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+        self.assertEqual(self._delivery("FDAUTO1")["payment_method"], "usdt_ton")
+
+    def test_auto_falls_back_to_ton_only_on_explicit_insufficient(self):
+        self._use_router()
+        for i, behaviour in enumerate(("insufficient", "insufficient402")):
+            self.script = {"usdt_ton": behaviour}
+            oid = f"FDAUTOLOW{i}"
+            self._order(oid)
+            res = self.fd.deliver_order(oid)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(self._delivery(oid)["payment_method"], "ton")
+        self.assertEqual(self._methods(), ["usdt_ton", "ton", "usdt_ton", "ton"])
+
+    def test_auto_both_insufficient_goes_manual(self):
+        self._use_router()
+        self.script = {"usdt_ton": "insufficient", "ton": "insufficient"}
+        self._order("FDAUTOLOWBOTH")
+        res = self.fd.deliver_order("FDAUTOLOWBOTH")
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        self.assertEqual(self._delivery("FDAUTOLOWBOTH")["status"], "failed")
+        self.assertTrue(any("ручна видача" in m for m in self.admin_msgs))
+
+    def test_auto_does_not_fall_back_on_timeout_or_5xx(self):
+        self._use_router()
+        for i, behaviour in enumerate(("timeout", "http500")):
+            self.script = {"usdt_ton": behaviour}
+            oid = f"FDAUTOUNC{i}"
+            self._order(oid)
+            res = self.fd.deliver_order(oid)
+            self.assertFalse(res["ok"])
+            self.assertEqual(self._delivery(oid)["status"], "uncertain")
+        self.assertEqual(self._methods(), ["usdt_ton", "usdt_ton"])
+
+    def test_auto_does_not_fall_back_after_request_accepted(self):
+        self._use_router()
+        self.script = {"usdt_ton": "queued_then_insufficient"}
+        self._order("FDAUTOQ")
+        res = self.fd.deliver_order("FDAUTOQ")
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+
+    def test_auto_does_not_fall_back_on_other_errors(self):
+        self._use_router()
+        self.script = {"usdt_ton": "user_missing"}
+        self._order("FDAUTOUSER")
+        self.assertFalse(self.fd.deliver_order("FDAUTOUSER")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+
+    def test_auto_premium_tries_usdt_and_falls_back_when_unsupported_or_low(self):
+        self._use_router()
+        self._order("FDAUTOPREM0", pack="Telegram Premium 3 міс")
+        self.assertTrue(self.fd.deliver_order("FDAUTOPREM0")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+        self.script = {"usdt_ton": "unsupported"}
+        self._order("FDAUTOPREM1", pack="Telegram Premium 3 міс")
+        self.assertTrue(self.fd.deliver_order("FDAUTOPREM1")["ok"])
+        self.script = {"usdt_ton": "insufficient"}
+        self._order("FDAUTOPREM2", pack="Telegram Premium 12 міс")
+        self.assertTrue(self.fd.deliver_order("FDAUTOPREM2")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton", "usdt_ton", "ton", "usdt_ton", "ton"])
+        self.script = {"usdt_ton": "timeout"}
+        self._order("FDAUTOPREM3", pack="Telegram Premium 3 міс")
+        self.assertFalse(self.fd.deliver_order("FDAUTOPREM3")["ok"])
+        self.assertEqual(self._methods()[-1], "usdt_ton")
+        self.assertEqual(len(self._methods()), 6)
+
+    def test_auto_uses_live_balances_when_address_configured(self):
+        os.environ["FRAGMENT_WALLET_ADDRESS"] = WALLET
+        self._use_router()
+        self.balances = (0.2, 50.0)   # plenty of USDT, TON only for gas
+        self._order("FDBAL1")
+        self.assertTrue(self.fd.deliver_order("FDBAL1")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton"])
+        self.balances = (30.0, 0.0)   # topped up with TON only
+        self._order("FDBAL2")
+        self.assertTrue(self.fd.deliver_order("FDBAL2")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        self.balances = (30.0, 50.0)  # both -> prefer USDT
+        self._order("FDBAL3", pack="Telegram Premium 3 міс")
+        self.assertTrue(self.fd.deliver_order("FDBAL3")["ok"])
+        self.assertEqual(self._methods(), ["usdt_ton", "ton", "usdt_ton"])
+        status, payload = self._admin("/api/admin/fragment-delivery")
+        self.assertEqual(payload["wallet_balances"], {"ton": 30.0, "usdt": 50.0})
+        self.assertTrue(payload["wallet_address_configured"])
+        self.balances = None          # TON API down -> unknown -> USDT first
+        self._order("FDBAL4")
+        self.assertTrue(self.fd.deliver_order("FDBAL4")["ok"])
+        self.assertEqual(self._methods()[-1], "usdt_ton")
+
+    def test_admin_payment_method_endpoint(self):
+        status, _ = self._admin("/api/admin/fragment-delivery/payment-method", "POST", {"payment_method": "ton"}, token=False)
+        self.assertEqual(status, 403)
+        status, payload = self._admin("/api/admin/fragment-delivery/payment-method", "POST", {"payment_method": "doge"})
+        self.assertEqual(status, 400)
+        self._set_mode("usdt_ton")
+        status, payload = self._admin("/api/admin/fragment-delivery")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["payment_method"], "usdt_ton")
+        self.assertEqual(payload["payment_method_options"], ["auto", "usdt_ton", "ton"])
+        self.assertIsNone(payload["wallet_balances"])
+        self._set_mode("auto")
+        _, payload = self._admin("/api/admin/fragment-delivery")
+        self.assertEqual(payload["payment_method"], "auto")
+        blob = json.dumps(payload)
+        self.assertNotIn(WORDS, blob)
+        self.assertNotIn("word4", blob)
+
+    def test_admin_test_send_with_explicit_payment_method(self):
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50,
+                                      "payment_method": "usdt_ton"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["payment_method"], "usdt_ton")
+        self.assertIn("USDT (TON)", payload["message"])
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "premium", "amount": 3,
+                                      "payment_method": "ton"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["payment_method"], "ton")
+        self.assertEqual(self._methods(), ["usdt_ton", "ton"])
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50,
+                                      "payment_method": "btc"})
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self._methods()), 2)
+        self._use_router()
+        self.script = {"usdt_ton": "insufficient"}
+        status, payload = self._admin("/api/admin/fragment/test-send", "POST",
+                                     {"recipient_username": "my_self_test", "product_type": "stars", "amount": 50,
+                                      "payment_method": "auto"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["payment_method"], "ton")
+        self.assertEqual(self._methods()[-2:], ["usdt_ton", "ton"])
+        _, st = self._admin("/api/admin/fragment-delivery")
+        self.assertTrue(all(d["payment_method"] in ("usdt_ton", "ton") for d in st["recent"] if d["is_test"]))
+
+    def test_miniapp_has_currency_selector(self):
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn("fragmentPaymentMethodSwitch", html)
+        self.assertIn("Авто (USDT / TON)", html)
+        self.assertIn("setFragmentPaymentMethod", html)
+        self.assertIn("/api/admin/fragment-delivery/payment-method", html)
+        self.assertIn('id="fragmentTestPaymentMethod"', html)
+        self.assertIn("payment_method: payMethod", html)
+        self.assertIn("d.payment_method === 'usdt_ton'", html)
 
 
 if __name__ == "__main__":
