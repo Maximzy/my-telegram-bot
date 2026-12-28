@@ -296,6 +296,7 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .s-canceled{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.25)}
 .order-pack{font-size:14px;font-weight:700;margin-bottom:4px}
 .order-meta{font-size:11px;color:var(--muted);line-height:1.5}
+.repeat-order-btn{margin-top:10px;width:100%;min-height:40px;font-size:13px;font-weight:700}
 
 /* ── WHEEL ──────────────────────────────── */
 .wheel-wrap{position:relative;overflow:hidden;height:138px;background:linear-gradient(135deg,var(--card),var(--card2));border-radius:16px;border:1px solid var(--border);margin:10px 0;box-shadow:inset 0 0 30px rgba(255,45,120,.04)}
@@ -525,7 +526,7 @@ button[onclick="closePublicProfile()"]{width:32px;height:32px;border-radius:50%;
   width:100%;height:100%;
   object-fit:cover;object-position:center top;
   pointer-events:none;z-index:0;
-  opacity:0.22;
+  opacity:0.30;
   filter:saturate(1.3) brightness(0.85);
   user-select:none;
 }
@@ -606,6 +607,72 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <!-- Nezuko fullscreen background -->
 <img id="nezuko-bg" src="/nezuko_bg.png" alt="" draggable="false">
+<script>
+(function () {
+  var SCENES = {
+    morning: "/nezuko_bg_morning.jpg",
+    day: "/nezuko_bg_day.jpg",
+    evening: "/nezuko_bg_evening.jpg",
+    night: "/nezuko_bg_night.jpg"
+  };
+  var FALLBACK = "/nezuko_bg.png";
+  var appliedScene = "";
+
+  function getNezukoKyivHour() {
+    var zones = ["Europe/Kyiv", "Europe/Kiev"];
+    for (var i = 0; i < zones.length; i++) {
+      try {
+        var parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone: zones[i],
+          hour: "numeric",
+          hourCycle: "h23"
+        }).formatToParts(new Date());
+        for (var j = 0; j < parts.length; j++) {
+          if (parts[j].type === "hour") {
+            var kyivHour = parseInt(parts[j].value, 10);
+            if (kyivHour === 24) kyivHour = 0;
+            if (kyivHour >= 0 && kyivHour <= 23) return kyivHour;
+          }
+        }
+      } catch (e) {}
+    }
+    return new Date().getHours();
+  }
+
+  function getNezukoTimeScene(hour) {
+    var h = (typeof hour === "number" && isFinite(hour)) ? hour : getNezukoKyivHour();
+    if (h >= 6 && h < 12) return "morning";
+    if (h >= 12 && h < 18) return "day";
+    if (h >= 18 && h < 23) return "evening";
+    return "night";
+  }
+
+  function setNezukoImage(img, src) {
+    if (!img) return;
+    img.onerror = function () {
+      img.onerror = null;
+      if (img.getAttribute("src") !== FALLBACK) img.src = FALLBACK;
+    };
+    if (img.getAttribute("src") !== src) img.src = src;
+  }
+
+  function applyNezukoTimeScene() {
+    var scene = getNezukoTimeScene();
+    if (scene === appliedScene) return scene;
+    appliedScene = scene;
+    var src = SCENES[scene] || FALLBACK;
+    setNezukoImage(document.getElementById("splash-nezuko"), src);
+    setNezukoImage(document.getElementById("nezuko-bg"), src);
+    return scene;
+  }
+
+  applyNezukoTimeScene();
+  setInterval(applyNezukoTimeScene, 5 * 60 * 1000);
+  window.getNezukoTimeScene = getNezukoTimeScene;
+  window.getNezukoKyivHour = getNezukoKyivHour;
+  window.applyNezukoTimeScene = applyNezukoTimeScene;
+})();
+</script>
 
 <!-- UC Coins falling -->
 <div id="uc-coins-container"></div>
@@ -803,6 +870,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
+        <div id="payReviewDiscountBadge" style="display:none;font-size:12px;color:var(--success);margin-top:2px" data-i18n="review_discount_badge">🎁 Знижка за відгук -1%</div>
         <div id="payDiscountBox" class="disc-select" style="display:none">
           <div class="disc-select-title" data-i18n="checkout_discount_title">Знижка на це замовлення</div>
           <div id="payDiscountOptions"></div>
@@ -917,6 +985,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div style="font-size:12px;color:var(--muted)"><span data-i18n="telegram_3">Telegram тег:</span> <span id="tgPayTag" style="color:var(--acc);font-weight:700"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="tgPayAmt"></div>
+        <div id="tgReviewDiscountBadge" style="display:none;font-size:12px;color:var(--success);margin-top:2px" data-i18n="review_discount_badge">🎁 Знижка за відгук -1%</div>
         <div id="tgPayReferralBox" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;line-height:1.4">
             <input type="checkbox" id="tgPayUseReferral" onchange="refreshTgPayReferral()"> <span data-i18n="str_24">Сплатити реферальним балансом</span>
@@ -1143,6 +1212,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div class="svc" id="svc-reviews" style="display:none">
       <div class="section-title" data-i18n="str_91">Написати відгук</div>
       <textarea id="reviewTxt" rows="3" placeholder="Напишіть відгук..." data-i18n-placeholder="str_136" style="resize:none"></textarea>
+      <div id="reviewDiscountHint" data-i18n="review_discount_hint" style="font-size:12px;color:var(--acc);margin-top:6px">🎁 Залиште відгук — отримайте знижку 1% на наступну покупку!</div>
       <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
         <button class="btn" style="flex:1" onclick="sendReview()" data-i18n="str_92">Надіслати</button>
       </div>
@@ -2172,6 +2242,9 @@ const I18N = {
     "mix_packs_one": "{n} паки в одному замовленні",
     "mix_first_disc": " (✂️ -{pct}% на 1-й пак)",
     "repeat_order": "🔁 Повторити минуле замовлення",
+    "repeat_history_btn": "🔁 Повторити замовлення",
+    "repeat_history_prefilled": "✅ Дані замовлення підставлено — перевірте і підтвердіть оплату",
+    "repeat_history_unavailable": "Цей пак зараз недоступний",
     "price_now": "{n} {cur} зараз",
     "price_was": "раніше {n} {cur}",
     "claim_uc": "🎁 Отримати {n} UC безкоштовно",
@@ -2573,6 +2646,9 @@ const I18N = {
     "checkout_discount_keep": "Одноразову знижку буде списано після оформлення.",
     "checkout_discount_stack": "Разом із VIP: −{pct}%",
     "checkout_ref_discount": "Реферальна знижка 1%",
+    "review_discount_badge": "🎁 Знижка за відгук -1%",
+    "review_discount_hint": "🎁 Залиште відгук — отримайте знижку 1% на наступну покупку!",
+    "review_discount_granted": "🎁 Дякуємо за відгук! Знижка 1% на наступну покупку вже ваша.",
     "checkout_discount_price": "{price}",
     "discount_unavailable": "Ця знижка недоступна для цього замовлення",
     "discount_missing": "Знижку не знайдено або вже використано",
@@ -2624,6 +2700,9 @@ const I18N = {
     "mix_packs_one": "{n} паки в одном заказе",
     "mix_first_disc": " (✂️ -{pct}% на 1-й пак)",
     "repeat_order": "🔁 Повторить прошлый заказ",
+    "repeat_history_btn": "🔁 Повторить заказ",
+    "repeat_history_prefilled": "✅ Данные заказа подставлены — проверьте и подтвердите оплату",
+    "repeat_history_unavailable": "Этот пак сейчас недоступен",
     "price_now": "{n} {cur} сейчас",
     "price_was": "раньше {n} {cur}",
     "claim_uc": "🎁 Получить {n} UC бесплатно",
@@ -3025,6 +3104,9 @@ const I18N = {
     "checkout_discount_keep": "Одноразовая скидка будет списана после оформления.",
     "checkout_discount_stack": "Вместе с VIP: −{pct}%",
     "checkout_ref_discount": "Реферальная скидка 1%",
+    "review_discount_badge": "🎁 Скидка за отзыв -1%",
+    "review_discount_hint": "🎁 Оставьте отзыв — получите скидку 1% на следующую покупку!",
+    "review_discount_granted": "🎁 Спасибо за отзыв! Скидка 1% на следующую покупку уже ваша.",
     "checkout_discount_price": "{price}",
     "discount_unavailable": "Эта скидка недоступна для этого заказа",
     "discount_missing": "Скидка не найдена или уже использована",
@@ -3076,6 +3158,9 @@ const I18N = {
     "mix_packs_one": "{n} packs in one order",
     "mix_first_disc": " (✂️ -{pct}% on the 1st pack)",
     "repeat_order": "🔁 Repeat last order",
+    "repeat_history_btn": "🔁 Repeat order",
+    "repeat_history_prefilled": "✅ Order details filled in — check them and confirm payment",
+    "repeat_history_unavailable": "This pack is currently unavailable",
     "price_now": "{n} {cur} now",
     "price_was": "previously {n} {cur}",
     "claim_uc": "🎁 Claim {n} UC for free",
@@ -3477,6 +3562,9 @@ const I18N = {
     "checkout_discount_keep": "This one-time discount will be used after checkout.",
     "checkout_discount_stack": "Combined with VIP: −{pct}%",
     "checkout_ref_discount": "Referral discount 1%",
+    "review_discount_badge": "🎁 Review discount -1%",
+    "review_discount_hint": "🎁 Leave a review and get a 1% discount on your next purchase!",
+    "review_discount_granted": "🎁 Thanks for your review! Your 1% discount on the next purchase is ready.",
     "checkout_discount_price": "{price}",
     "discount_unavailable": "This discount is not available for this order",
     "discount_missing": "Discount not found or already used",
@@ -3795,6 +3883,57 @@ async function loadUserBonuses(force=false) {
 }
 
 let _userVip = null;
+var _reviewDiscountAvailable = false;
+
+function setReviewDiscountAvailable(flag) {
+  _reviewDiscountAvailable = !!flag;
+}
+
+function reviewDiscountedAmount(amount) {
+  var base = Math.max(0, Math.floor(Number(amount) || 0));
+  if (base <= 0) return 0;
+  return Math.max(1, Math.floor(base * 99 / 100));
+}
+
+function updatePubgReviewDiscountBadge() {
+  var badge = document.getElementById('payReviewDiscountBadge');
+  if (!badge) return;
+  var opt = selectedCheckoutDiscountOption();
+  var show = !!(_payDiscountReady && opt && opt.kind === 'review');
+  badge.style.display = show ? '' : 'none';
+  if (show) badge.textContent = t('review_discount_badge');
+}
+
+function applyTgReviewDiscountUi(amount) {
+  var base = Math.max(0, Number(amount) || 0);
+  var badge = document.getElementById('tgReviewDiscountBadge');
+  var finalAmount = base;
+  if (_reviewDiscountAvailable && base > 0) {
+    finalAmount = reviewDiscountedAmount(base);
+    if (badge) { badge.style.display = ''; badge.textContent = t('review_discount_badge'); }
+  } else if (badge) {
+    badge.style.display = 'none';
+  }
+  setTgPayBasePayable(finalAmount);
+  var amtEl = document.getElementById('tgPayAmt');
+  if (amtEl) {
+    if (finalAmount !== base) {
+      amtEl.innerHTML = '<s style="opacity:.35;font-size:.55em;font-weight:600">' + base + '</s> ' + money(finalAmount);
+    } else {
+      amtEl.textContent = money(finalAmount);
+    }
+  }
+  return finalAmount;
+}
+
+async function refreshReviewDiscountState() {
+  if (!uid) return false;
+  try {
+    var r = await api('/api/profile?user_id=' + uid);
+    if (r && r.ok) setReviewDiscountAvailable(r.review_discount_available);
+  } catch (e) {}
+  return _reviewDiscountAvailable;
+}
 function isVipPackName(packName) {
   return /VIP (Сквад|Завойовник|Імператор|I|II|III)/.test(String(packName || ''));
 }
@@ -3919,6 +4058,7 @@ function checkoutDiscountOptionName(opt) {
   if (opt.kind === 'none') return t('checkout_discount_none');
   if (opt.kind === 'vip') return t('checkout_discount_vip', {pct: opt.pct || opt.vip_pct || 0});
   if (opt.kind === 'ref') return t('checkout_ref_discount');
+  if (opt.kind === 'review') return t('review_discount_badge');
   return tx(opt.name || '');
 }
 
@@ -3927,6 +4067,7 @@ function renderCheckoutDiscountSelector() {
   const list = document.getElementById('payDiscountOptions');
   const hint = document.getElementById('payDiscountHint');
   if (!box || !list) return;
+  updatePubgReviewDiscountBadge();
   if (vipCheckoutActive || isVipPackName(curPack) || !_payDiscountReady || !(_payDiscountOptions || []).length) {
     box.style.display = 'none';
     list.innerHTML = '';
@@ -3989,6 +4130,7 @@ function applyCheckoutDiscountUi() {
     }
   }
   renderCheckoutDiscountSelector();
+  updatePubgReviewDiscountBadge();
   const pointsChk = document.getElementById('payUsePoints');
   if (pointsChk && pointsChk.checked) refreshPayPoints();
   else applyReferralPayUi('pay');
@@ -5745,8 +5887,14 @@ function goToTgPay() {
   tgPayNameEl.dataset.pack = packName;
   tgPayNameEl.textContent = localizedTgPayPackName(packName);
   document.getElementById('tgPayTag').textContent = tgTag;
-  setTgPayBasePayable(amount);
-  document.getElementById('tgPayAmt').textContent = money(amount);
+  applyTgReviewDiscountUi(amount);
+  refreshReviewDiscountState().then(function() {
+    var tgPay = document.getElementById('shopTgPay');
+    if (tgPay && tgPay.style.display !== 'none') {
+      applyTgReviewDiscountUi(amount);
+      applyReferralPayUi('tg');
+    }
+  });
   document.getElementById('tgShopTagDisplay').textContent = tgShopTag || '@NezukoUCShop';
   document.getElementById('shopTg').style.display = 'none';
   loadPayCards();
@@ -6111,6 +6259,7 @@ async function loadOrders() {
   if (!orders.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">📦</div><span data-i18n="str_169">Замовлень ще немає</span></div>'; applyI18n(el); return; }
   const cls = { pending: 's-pending', done: 's-done', canceled: 's-canceled' };
   const lbl = { pending: tx('⏳ Очікує'), done: tx('✅ Виконано'), canceled: tx('❌ Відхилено') };
+  ordersHistoryCache = orders.slice();
   el.innerHTML = orders.map(o => `
     <div class="order-card">
       <div class="order-header">
@@ -6119,9 +6268,133 @@ async function loadOrders() {
       </div>
       <div class="order-pack">${esc(displayPackName(o.pack))}${o.is_gift ? ' · <span style="color:#f9a8d4">' + t('gift_badge') + '</span>' : ''}</div>
       <div class="order-meta">ID: ${esc(o.player_id)}${o.player_nick ? ` · 🪪 ${esc(o.player_nick)}` : ''} · ${esc(o.created_at)} · ${money(o.amount)}${Number(o.referral_paid_uah) > 0 ? ` · 👥 −${esc(String(o.referral_paid_uah))} ${currencyLabel()}` : ''}${o.payment_bank ? ` · <span style="color:#ffd166">🏦 ${esc(o.payment_bank)}</span>` : ''}${o.is_gift && o.gift_note ? ` · 💌 ${esc(o.gift_note)}` : ''}</div>
+      ${repeatHistoryButtonHtml(o)}
     </div>`).join('');
   staggerShow([...el.querySelectorAll('.order-card')], 45);
   applyI18n(el);
+}
+
+
+// ─── REPEAT ORDER FROM HISTORY ───────────────────────────────────────────────
+var ordersHistoryCache = [];
+
+function repeatHistoryStarsCount(pack) {
+  var m = String(pack || '').match(/⭐\s*(\d+)\s*(?:Зірок|Звёзд|Звезд|Stars)/i);
+  return m ? (parseInt(m[1], 10) || 0) : 0;
+}
+
+function repeatHistoryKind(o) {
+  if (!o) return '';
+  var pack = String(o.pack || '').trim();
+  var target = String(o.player_id || '').trim();
+  if (!pack || !target || target === '—' || target === '-') return '';
+  if (/бонус|bonus/i.test(pack)) return '';
+  if (/Мікс UC|Микс UC|UC Mix/i.test(pack)) return '';
+  if (repeatHistoryStarsCount(pack) > 0) {
+    return target.replace(/^@+/, '').length >= 3 ? 'stars' : '';
+  }
+  if (/Telegram Premium/i.test(pack) && /(3|6|12)\s*(міс|мес|month)/i.test(pack)) {
+    return target.replace(/^@+/, '').length >= 3 ? 'premium' : '';
+  }
+  if (typeof serviceKeyForPack === 'function' && serviceKeyForPack(pack) === 'uc' && /^\d+\s*UC/.test(pack)) {
+    return /^\d{5,16}$/.test(target) ? 'uc' : '';
+  }
+  return '';
+}
+
+function repeatHistoryServiceKey(kind) {
+  if (kind === 'stars') return 'tg_stars';
+  if (kind === 'premium') return 'tg_premium';
+  if (kind === 'uc') return 'uc';
+  return '';
+}
+
+function repeatHistoryUcPackKey(pack) {
+  var want = String(pack || '').trim();
+  if (typeof prices === 'undefined' || !prices || !Object.keys(prices).length) return want;
+  if (Object.prototype.hasOwnProperty.call(prices, want)) return want;
+  var m = want.match(/^(\d+)\s*UC/);
+  if (!m) return '';
+  var keys = Object.keys(prices);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var km = k.match(/^(\d+)\s*UC/);
+    if (km && km[1] === m[1] && typeof serviceKeyForPack === 'function' && serviceKeyForPack(k) === 'uc') return k;
+  }
+  return '';
+}
+
+function repeatHistoryAllowed(o) {
+  var kind = repeatHistoryKind(o);
+  if (!kind) return false;
+  if (typeof svcVisible === 'function' && !svcVisible(repeatHistoryServiceKey(kind))) return false;
+  if (kind === 'uc' && !repeatHistoryUcPackKey(o.pack)) return false;
+  return true;
+}
+
+function repeatHistoryButtonHtml(o) {
+  if (!repeatHistoryAllowed(o)) return '';
+  var kind = repeatHistoryKind(o);
+  return '<button type="button" class="btn btn-sm repeat-order-btn" data-repeat-svc="' + esc(repeatHistoryServiceKey(kind)) + '" data-repeat-id="' + esc(o.id) + '" onclick="repeatHistoryOrder(this.getAttribute(\'data-repeat-id\'))" data-i18n="repeat_history_btn">' + esc(t('repeat_history_btn')) + '</button>';
+}
+
+function repeatHistoryPremiumPack(pack) {
+  var list = (typeof tgPremiumPacks !== 'undefined' && tgPremiumPacks) ? tgPremiumPacks : [];
+  var want = String(pack || '').trim();
+  var found = list.find(function(p) { return p && (p.label === want || p.id === want); });
+  if (found) return found;
+  var m = want.match(/(3|6|12)\s*(?:міс|мес|month)/i);
+  if (!m) return null;
+  return list.find(function(p) { return p && p.id === 'prem_' + m[1] + 'm'; }) || null;
+}
+
+function openShopTabForRepeat() {
+  if (typeof activateMiniTab === 'function') activateMiniTab('shop');
+  try { if (typeof _TAB_ORDER !== 'undefined') { var i = _TAB_ORDER.indexOf('shop'); if (i >= 0) _curTabIdx = i; } } catch (e) {}
+}
+
+async function repeatHistoryOrder(orderId) {
+  var o = (ordersHistoryCache || []).find(function(x) { return String(x.id) === String(orderId); });
+  if (!o) return;
+  var kind = repeatHistoryKind(o);
+  if (!kind) return;
+  if (typeof svcVisible === 'function' && !svcVisible(repeatHistoryServiceKey(kind))) { toast(svcUnavailableText(), 'error'); return; }
+  var pack = String(o.pack || '').trim();
+  var target = String(o.player_id || '').trim();
+  if (kind === 'uc') {
+    var ucKey = repeatHistoryUcPackKey(pack);
+    if (!ucKey) { toast(t('repeat_history_unavailable'), 'error'); return; }
+    pack = ucKey;
+    openShopTabForRepeat();
+    resetShop();
+    curCat = 'uc';
+    curGroup = 'pubg';
+    await selectPack(pack);
+    var idInput = document.getElementById('gameIdInput');
+    if (idInput) idInput.value = target;
+    var nickInput = document.getElementById('gameNickInput');
+    if (nickInput && o.player_nick) nickInput.value = String(o.player_nick);
+    if (typeof renderSavedPlayerChips === 'function') renderSavedPlayerChips();
+    toast(t('repeat_history_prefilled'), 'success');
+    return;
+  }
+  openShopTabForRepeat();
+  resetShop();
+  curGroup = 'tg';
+  await showTgShop(kind === 'stars' ? 'stars' : 'premium');
+  if (typeof svcVisible === 'function' && !svcVisible(repeatHistoryServiceKey(kind))) { toast(svcUnavailableText(), 'error'); return; }
+  var tagInput = document.getElementById('tgTagInput');
+  if (tagInput) tagInput.value = target.charAt(0) === '@' ? target : '@' + target;
+  if (kind === 'stars') {
+    var starsInput = document.getElementById('starsAmountInput');
+    if (starsInput) starsInput.value = String(repeatHistoryStarsCount(pack));
+    if (typeof updateStarsPrice === 'function') updateStarsPrice();
+  } else {
+    var prem = repeatHistoryPremiumPack(pack);
+    if (!prem) { toast(t('repeat_history_unavailable'), 'error'); return; }
+    selectTgPremPack(prem.id);
+  }
+  toast(t('repeat_history_prefilled'), 'success');
 }
 
 // ─── BUYER UX: saved IDs, repeat, calculator, feed, alerts ─────────────
@@ -6929,7 +7202,7 @@ async function sendReview() {
   if (text.length < 3) { toast('Відгук занадто короткий', 'error'); return; }
   if (text.length > 500) { toast('Максимум 500 символів', 'error'); return; }
   const r = await api('/api/submit-review', 'POST', { user_id: uid, username: uname, text });
-  if (r.ok) { toast(r.message, 'success'); document.getElementById('reviewTxt').value = ''; lazyLoaded['svc_reviews'] = false; loadReviews(); }
+  if (r.ok) { toast(r.review_discount_granted ? t('review_discount_granted') : r.message, 'success'); if (r.review_discount_available) _reviewDiscountAvailable = true; document.getElementById('reviewTxt').value = ''; lazyLoaded['svc_reviews'] = false; loadReviews(); }
   else toast(r.error || 'Помилка', 'error');
 }
 
@@ -6978,6 +7251,7 @@ async function loadProfile() {
     ]);
     if (r.ok) {
       if (r.lang) syncLanguageFromServer(r.lang);
+      setReviewDiscountAvailable(r.review_discount_available);
       document.getElementById('pPoints').textContent = r.points || 0;
       document.getElementById('pAchs').textContent = r.achievements || 0;
       setPillBadge('profileAchsBadge', r.achievements || 0);
@@ -9898,7 +10172,7 @@ async function issueLeaderboardRewards() {
 }
 
 api('/api/growth-settings').then(r => { if (r && r.settings) _growthSettings = r.settings; }).catch(() => {});
-if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; if (r && r.lang) syncLanguageFromServer(r.lang); }).catch(() => {});
+if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; if (r && r.lang) syncLanguageFromServer(r.lang); if (r && r.ok) setReviewDiscountAvailable(r.review_discount_available); }).catch(() => {});
 applyI18n();
 renderQuickReplyChips();
 // ─── SERVICE VISIBILITY (admin toggles) ──────────────────────────────────────
@@ -9973,6 +10247,10 @@ function applyShopVisibility() {
   }
   const ucCalc = document.getElementById('ucCalcCard');
   if (ucCalc && !svcVisible('uc')) ucCalc.style.display = 'none';
+  document.querySelectorAll('.repeat-order-btn').forEach(btn => {
+    const svc = btn.getAttribute('data-repeat-svc');
+    btn.style.display = (svc && !svcVisible(svc)) ? 'none' : '';
+  });
 }
 
 function applyServiceVisibilityUi() {

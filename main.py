@@ -757,6 +757,11 @@ def run_migrations(connection):
     _migration_add_column(connection, "orders", "auto_delivered", "INTEGER DEFAULT 0")
     _migration_add_column(connection, "orders", "bonus_id", "INTEGER")
     _migration_add_column(connection, "orders", "ref_discount_used", "INTEGER DEFAULT 0")
+    _migration_add_column(connection, "orders", "review_discount_used", "INTEGER DEFAULT 0")
+    # 1% single-use discount for leaving a review (never stacks: available is 0/1).
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS review_discounts (user_id {id_type} PRIMARY KEY, available INTEGER DEFAULT 0, pct INTEGER DEFAULT 1, updated_at TEXT)")
+    # One reward per completed order: grant_key is the completed order that backs the review.
+    _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS review_discount_grants (user_id {id_type}, grant_key TEXT, created_at TEXT, PRIMARY KEY (user_id, grant_key))")
     _migration_add_column(connection, "orders", "points_used", "INTEGER DEFAULT 0")
     _migration_add_column(connection, "orders", "refunded", "INTEGER DEFAULT 0")
     _migration_execute(connection, f"CREATE TABLE IF NOT EXISTS banned_users (user_id {id_type} PRIMARY KEY, reason TEXT, banned_at TEXT)")
@@ -3150,7 +3155,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 _json_response(self, {"ok": False, "error": "Доступ заборонено."}, 403); return
             self.send_response(403); self.end_headers(); return
-        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg","/uc_packs_banner.jpg","/rp.png","/rp_plus.png","/bonus_pass.png","/vip_squad.png","/vip_conqueror.png","/vip_emperor.png","/tg_stars.png","/tg_premium.png"}
+        _STATIC_IMG_SET = {"/favicon.ico","/nezuko.png","/nezuko_bg.png","/nezuko_bg_morning.jpg","/nezuko_bg_day.jpg","/nezuko_bg_evening.jpg","/nezuko_bg_night.jpg","/uc_icon.png","/prime_crown.png","/points_coin.png","/nezuko_love.png","/crate_icon.png","/nezuko_pubg_banner.png","/nezuko_tg_gifts_banner.png","/gift_easter.png","/gift_april.png","/gift_patrick.png","/gift_march8.png","/gift_valentine.png","/gift_loveu.png","/gift_xmas_bear.png","/gift_xmas_tree.png","/price_uc_banner.jpg","/uc_packs_banner.jpg","/rp.png","/rp_plus.png","/bonus_pass.png","/vip_squad.png","/vip_conqueror.png","/vip_emperor.png","/tg_stars.png","/tg_premium.png"}
         if path not in _STATIC_IMG_SET:
             if not _rl_allow(f"ip-get:{ip}", 200, 60):
                 if path.startswith("/api/"):
@@ -3161,7 +3166,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             self.send_response(204); self.end_headers(); return
 
         _STATIC_IMAGES = {
-            "nezuko_bg.png","nezuko.png","uc_icon.png","prime_crown.png",
+            "nezuko_bg.png","nezuko_bg_morning.jpg","nezuko_bg_day.jpg","nezuko_bg_evening.jpg","nezuko_bg_night.jpg","nezuko.png","uc_icon.png","prime_crown.png",
             "points_coin.png","nezuko_love.png","crate_icon.png",
             "nezuko_pubg_banner.png","nezuko_tg_gifts_banner.png",
             "gift_easter.png","gift_april.png","gift_patrick.png","gift_march8.png",
@@ -3535,6 +3540,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "vip_terms": shop_plus.vip_program_terms(),
                 "leaderboard": shop_plus.monthly_leaderboard(user_id),
                 "lang": i18n.get_user_lang(user_id),
+                "review_discount_available": review_discount_available(user_id),
+                "review_discount_pct": REVIEW_DISCOUNT_PCT if review_discount_available(user_id) else 0,
             }
             set_user_read_cache(user_id, "profile", payload)
             _json_response(self, payload); return
@@ -4378,8 +4385,10 @@ class PolicyHandler(BaseHTTPRequestHandler):
             try:
                 db_exec(
                     "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, player_nick, payment_bank, bonus_id, ref_discount_used, points_used, refunded, payment_card_id, payment_card_label, receipt_url, receipt_id, referral_paid_uah, original_amount) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (order_id, username, pack, "pending", user_id, player_id, created_at_now(), _store_order_amount(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, consumed_ref, int(points_quote.get("points_used") or 0), 0, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_price)
+                    (order_id, username, pack, "pending", user_id, player_id, created_at_now(), _store_order_amount(final_price), player_nick or None, payment_bank or None, consumed_bonus_id, 1 if consumed_ref == 1 else 0, int(points_quote.get("points_used") or 0), 0, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_price)
                 )
+                if consumed_ref == 2:
+                    db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (order_id,))
             except Exception:
                 growth_features.refund_referral_for_order(order_id)
                 _restore_checkout_discount(user_id, consumed_bonus_id, consumed_ref)
@@ -4443,9 +4452,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 return
             pack = resolved.get("pack") or pack
             amount = int(resolved["amount"])
+            tg_review_discount_used = 0
+            tg_discounted, tg_has_review_disc = review_discount_tg_price(user_id, amount)
+            if tg_has_review_disc and consume_review_discount(user_id):
+                amount = tg_discounted
+                tg_review_discount_used = 1
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
             referral_pay, referral_err = _apply_referral_checkout(user_id, order_id, amount, data)
             if referral_err:
+                if tg_review_discount_used:
+                    restore_review_discount(user_id)
                 _json_response(self, {"ok": False, "error": referral_err}, 409); return
             original_amount = amount
             amount = referral_pay["payable_uah"]
@@ -4455,11 +4471,15 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 pay_info, pay_err = _resolve_tg_crypto_payment(data, user_id, resolved, amount, original_amount)
                 if pay_err:
                     growth_features.refund_referral_for_order(order_id)
+                    if tg_review_discount_used:
+                        restore_review_discount(user_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
             else:
                 pay_info, pay_err = _resolve_order_payment(data, user_id)
                 if pay_err:
                     growth_features.refund_referral_for_order(order_id)
+                    if tg_review_discount_used:
+                        restore_review_discount(user_id)
                     _json_response(self, {"ok": False, "error": pay_err}, 400); return
             tg_payment_bank = pay_info.get("payment_bank") or tg_payment_bank
             try:
@@ -4468,8 +4488,12 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     (order_id, username, pack, "pending", user_id, tg_tag, created_at_now(), _store_order_amount(amount), tg_payment_bank or None, pay_info.get("payment_card_id") or None, pay_info.get("payment_card_label") or None, pay_info.get("receipt_url") or None, pay_info.get("receipt_id") or None, referral_pay.get("applied_uah") or 0, original_amount)
                 )
                 _persist_order_crypto_fields(order_id, pay_info)
+                if tg_review_discount_used:
+                    db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (order_id,))
             except Exception:
                 growth_features.refund_referral_for_order(order_id)
+                if tg_review_discount_used:
+                    restore_review_discount(user_id)
                 raise
             try:
                 user_label_str = f"@{username}" if username else str(user_id)
@@ -4525,7 +4549,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "order_id": order_id, "amount": amount, "final_price": amount,
                                   "referral_paid_uah": referral_pay.get("applied_uah") or 0,
                                   "original_amount": original_amount,
-                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered"))}); return
+                                  "fully_covered_by_referral": bool(referral_pay.get("fully_covered")),
+                                  "review_discount_used": bool(tg_review_discount_used),
+                                  "review_discount_pct": REVIEW_DISCOUNT_PCT if tg_review_discount_used else 0}); return
 
         if path == "/api/cart/add":
             user_id, _auth_err = _require_webapp_user(self, data=data)
@@ -4805,7 +4831,13 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Відгук занадто довгий (макс. 500 символів)"}); return
             user_label_str = f"@{username}" if username else str(user_id)
             db_exec("INSERT INTO reviews (user, text) VALUES (?,?)", (user_label_str, text))
-            _json_response(self, {"ok": True, "message": "Відгук збережено!"}); return
+            granted = grant_review_discount_for_review(user_id)
+            _json_response(self, {
+                "ok": True,
+                "message": "Відгук збережено!",
+                "review_discount_granted": bool(granted),
+                "review_discount_available": review_discount_available(user_id),
+            }); return
 
         if path == "/api/claim-stars":
             if _reject_hidden_service(self, "bonus"):
@@ -6741,6 +6773,133 @@ def _bonus_discount_label(bonus_type, min_uc=0, max_uc=0):
     return BONUS_TYPES.get(bt, bt)
 
 
+
+REVIEW_DISCOUNT_PCT = 1
+
+
+def review_discount_available(user_id):
+    """True when the user holds an unused 1% review discount."""
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    try:
+        row = db_query_one("SELECT available FROM review_discounts WHERE user_id=?", (uid,))
+    except Exception:
+        return False
+    return bool(row and int(row[0] or 0) == 1)
+
+
+def _review_discount_candidate_orders(uid, order_id=None):
+    """Completed orders of this user that have not yet backed a review reward."""
+    if order_id:
+        rows = db_query(
+            "SELECT id FROM orders WHERE id=? AND chat_id=? AND status='done'",
+            (str(order_id), uid),
+        ) or []
+    else:
+        rows = db_query(
+            "SELECT id FROM orders WHERE chat_id=? AND status='done' ORDER BY created_at DESC, id DESC LIMIT 200",
+            (uid,),
+        ) or []
+    used = {
+        str(r[0])
+        for r in (db_query("SELECT grant_key FROM review_discount_grants WHERE user_id=?", (uid,)) or [])
+    }
+    return [str(r[0]) for r in rows if r and r[0] is not None and str(r[0]) not in used]
+
+
+def grant_review_discount_for_review(user_id, order_id=None):
+    """Grant the 1% next-order review discount after a genuine review.
+
+    Anti-abuse:
+    - Only a completed (status='done') order of this user can back a reward.
+    - Each completed order can back at most one reward, ever (review_discount_grants).
+    - Never stacks: if an unused review discount is already held, nothing new is granted
+      and no completed order is spent.
+    - Order-linked bot reviews only count for that specific order.
+    """
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    try:
+        if review_discount_available(uid):
+            return False
+        candidates = _review_discount_candidate_orders(uid, order_id)
+        for candidate in candidates:
+            cur = db_exec(
+                "INSERT OR IGNORE INTO review_discount_grants (user_id, grant_key, created_at) VALUES (?,?,?)",
+                (uid, candidate, created_at_now()),
+            )
+            if _exec_rowcount(cur) != 1:
+                continue
+            db_exec(
+                "INSERT OR IGNORE INTO review_discounts (user_id, available, pct, updated_at) VALUES (?,0,?,?)",
+                (uid, REVIEW_DISCOUNT_PCT, created_at_now()),
+            )
+            upd = db_exec(
+                "UPDATE review_discounts SET available=1, pct=?, updated_at=? WHERE user_id=? AND available=0",
+                (REVIEW_DISCOUNT_PCT, created_at_now(), uid),
+            )
+            if _exec_rowcount(upd) == 1:
+                invalidate_user_read_cache(uid)
+                return True
+            # Lost a race with a concurrent review: give the order's eligibility back.
+            db_exec("DELETE FROM review_discount_grants WHERE user_id=? AND grant_key=?", (uid, candidate))
+            return False
+        return False
+    except Exception as exc:
+        logging.warning("review discount grant failed for %s: %s", uid, exc)
+        return False
+
+
+def consume_review_discount(user_id):
+    """Atomically spend the unused review discount. Returns True if it was spent now."""
+    try:
+        cur = db_exec(
+            "UPDATE review_discounts SET available=0, updated_at=? WHERE user_id=? AND available=1",
+            (created_at_now(), int(user_id)),
+        )
+    except Exception:
+        return False
+    ok = _exec_rowcount(cur) == 1
+    if ok:
+        invalidate_user_read_cache(user_id)
+    return ok
+
+
+def restore_review_discount(user_id):
+    """Give back a spent review discount (order failed or was canceled). Still capped at one."""
+    try:
+        uid = int(user_id or 0)
+        if uid <= 0:
+            return
+        db_exec(
+            "INSERT OR IGNORE INTO review_discounts (user_id, available, pct, updated_at) VALUES (?,0,?,?)",
+            (uid, REVIEW_DISCOUNT_PCT, created_at_now()),
+        )
+        db_exec(
+            "UPDATE review_discounts SET available=1, updated_at=? WHERE user_id=?",
+            (created_at_now(), uid),
+        )
+        invalidate_user_read_cache(uid)
+    except Exception as exc:
+        logging.warning("review discount restore failed for %s: %s", user_id, exc)
+
+
+def review_discount_tg_price(user_id, amount):
+    """Apply the 1% review discount to a Stars/Premium price when the user holds one."""
+    base = int(amount or 0)
+    if base > 0 and review_discount_available(user_id):
+        return shop_plus.apply_percent_discount(base, REVIEW_DISCOUNT_PCT), True
+    return base, False
+
+
 def get_user_discount(uid, pack_name):
     if shop_plus.is_vip_pack(pack_name):
         return 0, None, None
@@ -6771,9 +6930,15 @@ def get_user_discount(uid, pack_name):
         candidates.append((custom_best_pct, "promo", custom_best_id))
     if candidates:
         best_pct, best_src, best_id = max(candidates, key=lambda item: item[0])
-        return best_pct, best_src, best_id
+        if best_pct > REVIEW_DISCOUNT_PCT or not review_discount_available(uid):
+            return best_pct, best_src, best_id
     r = db_query_one("SELECT id FROM ref_discounts WHERE user_id=? LIMIT 1", (uid,))
     if r: return 1, "ref", r[0]
+    if review_discount_available(uid):
+        return REVIEW_DISCOUNT_PCT, "review", uid
+    if candidates:
+        best_pct, best_src, best_id = max(candidates, key=lambda item: item[0])
+        return best_pct, best_src, best_id
     return 0, None, None
 
 
@@ -6898,6 +7063,20 @@ def resolve_checkout_discount_choice(user_id, pack_name, data):
             "apply_vip": True,
             "consume": True,
         }
+    if choice in ("review", "review_discount"):
+        if shop_plus.is_vip_pack(pack_name):
+            return {"ok": False, "error": "Ця знижка недоступна для цього замовлення"}
+        if not review_discount_available(user_id):
+            return {"ok": False, "error": "Знижку не знайдено або вже використано"}
+        return {
+            "ok": True,
+            "choice": "review",
+            "disc_pct": REVIEW_DISCOUNT_PCT,
+            "disc_src": "review",
+            "disc_id": user_id,
+            "apply_vip": True,
+            "consume": True,
+        }
     if choice in ("ref", "referral"):
         if ref_id > 0:
             row = db_query_one("SELECT id, user_id FROM ref_discounts WHERE id=?", (ref_id,))
@@ -6945,7 +7124,7 @@ def list_checkout_discount_options(user_id, packs):
             "price": int(quote.get("final_price") or 0),
             "bonus_id": bonus_id,
             "ref_id": ref_id,
-            "one_time": kind in ("bonus", "ref"),
+            "one_time": kind in ("bonus", "ref", "review"),
         }
 
     options = []
@@ -6983,9 +7162,15 @@ def list_checkout_discount_options(user_id, packs):
             )
             if ref_opt:
                 options.append(ref_opt)
+        if review_discount_available(user_id):
+            review_opt = _option("review", "review", "🎁 Знижка за відгук -1%", REVIEW_DISCOUNT_PCT, REVIEW_DISCOUNT_PCT, True)
+            if review_opt:
+                options.append(review_opt)
 
     default_id = "none"
-    if auto.get("disc_src") == "promo" and auto.get("disc_id"):
+    if auto.get("disc_src") == "review":
+        default_id = "review"
+    elif auto.get("disc_src") == "promo" and auto.get("disc_id"):
         default_id = f"bonus:{int(auto['disc_id'])}"
     elif auto.get("disc_src") == "ref" and auto.get("disc_id"):
         default_id = f"ref:{int(auto['disc_id'])}"
@@ -7034,21 +7219,27 @@ def _consume_checkout_discount(disc_pct, disc_src, disc_id):
         if _exec_rowcount(cur) != 1:
             return False, None, 0
         return True, None, 1
+    if disc_src == "review":
+        if not consume_review_discount(disc_id):
+            return False, None, 0
+        return True, None, 2
     return True, None, 0
 
 
-def _restore_checkout_discount(user_id, bonus_id, ref_used):
+def _restore_checkout_discount(user_id, bonus_id, ref_used, review_used=0):
     try:
         bid = int(bonus_id or 0)
     except (TypeError, ValueError):
         bid = 0
     if bid > 0:
         db_exec("UPDATE user_bonuses SET used=0 WHERE id=?", (bid,))
-    if int(ref_used or 0):
+    if int(ref_used or 0) == 1:
         db_exec(
             "INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)",
             (user_id, created_at_now()),
         )
+    if int(ref_used or 0) == 2 or int(review_used or 0):
+        restore_review_discount(user_id)
 
 
 def cancel_order_and_refund(order_id):
@@ -7099,6 +7290,13 @@ def cancel_order_and_refund(order_id):
             "INSERT INTO ref_discounts (user_id, created_at) VALUES (?,?)",
             (chat_id, created_at_now()),
         )
+    try:
+        review_used_row = db_query_one("SELECT review_discount_used FROM orders WHERE id=?", (order_id,))
+        if review_used_row and int(review_used_row[0] or 0) == 1:
+            restore_review_discount(chat_id)
+            db_exec("UPDATE orders SET review_discount_used=0 WHERE id=?", (order_id,))
+    except Exception as review_restore_exc:
+        logging.warning(f"review discount restore failed for {order_id}: {review_restore_exc}")
     try:
         pts = int(points_used or 0)
     except (TypeError, ValueError):
@@ -7167,6 +7365,67 @@ def get_miniapp_url():
     logging.warning("BOT_DOMAIN/WEBAPP_URL не задані — кнопка Mini App не буде працювати! Встанови змінну BOT_DOMAIN або WEBAPP_URL.")
     return ""
 
+
+def _kyiv_now(now=None):
+    """Current time in Kyiv, independent of the server clock zone."""
+    from datetime import timezone
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        for zone_name in ("Europe/Kyiv", "Europe/Kiev"):
+            try:
+                return now.astimezone(ZoneInfo(zone_name))
+            except Exception:
+                continue
+    except Exception:
+        pass
+    try:
+        import pytz
+        for zone_name in ("Europe/Kyiv", "Europe/Kiev"):
+            try:
+                return now.astimezone(pytz.timezone(zone_name))
+            except Exception:
+                continue
+    except Exception:
+        pass
+    # Last resort: EU daylight-saving rule used by Kyiv (UTC+3 in summer, UTC+2 otherwise).
+    utc = now.astimezone(timezone.utc)
+    year = utc.year
+    def _last_sunday(month):
+        day = datetime(year, month, 31, tzinfo=timezone.utc)
+        return day - timedelta(days=(day.weekday() + 1) % 7)
+    start = _last_sunday(3).replace(hour=1)
+    end = _last_sunday(10).replace(hour=1)
+    offset = 3 if start <= utc < end else 2
+    return utc + timedelta(hours=offset)
+
+
+def nezuko_time_scene(hour=None):
+    """Time-of-day Nezuko scene for Kyiv time: morning, day, evening, night."""
+    if hour is None:
+        hour = _kyiv_now().hour
+    hour = int(hour)
+    if 6 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 18:
+        return "day"
+    if 18 <= hour < 23:
+        return "evening"
+    return "night"
+
+
+def nezuko_time_scene_path(hour=None):
+    """Path to the Kyiv time-of-day Nezuko image, falling back to the classic background."""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attached_assets")
+    scene_path = os.path.join(base, f"nezuko_bg_{nezuko_time_scene(hour)}.jpg")
+    if os.path.exists(scene_path):
+        return scene_path
+    return os.path.join(base, "nezuko_bg.png")
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     user_states[uid] = None
@@ -7204,6 +7463,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• Відкрити Mini App\n"
             "• Або скористатися кнопками нижче"
         )
+    try:
+        scene_path = nezuko_time_scene_path()
+        if scene_path and os.path.exists(scene_path):
+            with open(scene_path, "rb") as scene_file:
+                await update.message.reply_photo(scene_file)
+    except Exception as scene_exc:
+        logging.warning(f"Nezuko time-of-day photo failed: {scene_exc}")
     await update.message.reply_text(hello, reply_markup=mini_app_btn)
     await update.message.reply_text(i18n.t(lang, "start_choose"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
 
@@ -8080,13 +8346,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"❌ {i18n.localize_user_text(result.get('error') or i18n.tu(uid, 'review_save_fail'), user_id=uid)}")
         elif int(result.get("rating") or 0) == 5:
             shop_plus.maybe_offer_review_channel_post(result.get("order_id"), 5, text)
+        if result.get("ok") and grant_review_discount_for_review(uid, result.get("order_id")):
+            await update.message.reply_text(i18n.tu(uid, "review_discount_granted"))
         return
 
     if state == "WAIT_REVIEW":
         user_states[uid] = None
         user_name = f"@{update.effective_user.username}" if update.effective_user.username else "Анонім"
         db_exec("INSERT INTO reviews (user, text) VALUES (?, ?)", (user_name, text))
+        plain_granted = grant_review_discount_for_review(uid)
         await update.message.reply_text(i18n.tu(uid, "review_saved_plain"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
+        if plain_granted:
+            await update.message.reply_text(i18n.tu(uid, "review_discount_granted"))
         return
 
     if state == "WAIT_DONATE_CUSTOM":
@@ -8548,6 +8819,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db_exec("UPDATE user_bonuses SET used=1 WHERE id=?", (disc_id,))
         elif disc_pct and disc_src == "ref":
             db_exec("DELETE FROM ref_discounts WHERE id=?", (disc_id,))
+        elif disc_pct and disc_src == "review":
+            if consume_review_discount(uid):
+                try:
+                    db_exec("UPDATE orders SET review_discount_used=1 WHERE id=?", (oid,))
+                except Exception as review_mark_exc:
+                    logging.warning(f"review discount mark failed for {oid}: {review_mark_exc}")
+            else:
+                # Someone used it concurrently: charge the price without the review discount.
+                quote = shop_plus.quote_pubg_order(uid, [pack], 0)
+                final_price = int(quote.get("final_price") or price)
+                disc_pct = 0
+                db_exec("UPDATE orders SET amount=? WHERE id=?", (final_price, oid))
 
         update_user_profile(uid, username=(update.effective_user.username or None))
 
