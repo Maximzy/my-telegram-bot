@@ -5226,6 +5226,24 @@ class PolicyHandler(BaseHTTPRequestHandler):
             payload["message"] = "Автовидачу Fragment увімкнено" if enabled else "Автовидачу Fragment вимкнено"
             _json_response(self, payload); return
 
+        if path == "/api/admin/fragment-delivery/payment-method":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            fd_method = str((data or {}).get("payment_method") or "").strip()
+            if not fragment_delivery.set_payment_method(fd_method):
+                _json_response(self, {"ok": False, "error": "Валюта має бути auto, usdt_ton або ton"}, 400); return
+            saved_method = fragment_delivery.payment_method_setting()
+            log_admin_action(MY_ID, "FRAGMENT_PAYMENT_METHOD", f"method={saved_method}")
+            payload = fragment_delivery.admin_status()
+            payload["message"] = {
+                "auto": "Валюта оплати: Авто (USDT / TON)",
+                "usdt_ton": "Валюта оплати: USDT (TON)",
+                "ton": "Валюта оплати: TON",
+            }.get(saved_method, "Збережено")
+            _json_response(self, payload); return
+
         if path in ("/api/admin/fragment/test-send", "/api/admin/fragment-delivery/test-send"):
             pwd = _admin_token_from_request(self)
             _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
@@ -5235,6 +5253,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 (data or {}).get("recipient_username"),
                 (data or {}).get("product_type"),
                 (data or {}).get("amount"),
+                payment_method=(data or {}).get("payment_method"),
             )
             log_admin_action(MY_ID, "FRAGMENT_TEST_SEND", f"status={result.get('status')} test={result.get('test_id') or ''}")
             result = json.loads(fragment_delivery.redact(json.dumps(result, ensure_ascii=False)))
