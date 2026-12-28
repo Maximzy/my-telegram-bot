@@ -1844,6 +1844,68 @@ def _normalize_bank_name(name):
     return re.sub(r"\s+", " ", str(name or "").strip().lower())
 
 
+def _parse_order_amount_uah(value):
+    """Parse orders.amount (TEXT like "100", "100.50", "100,5", "100 грн") to float UAH, or None."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            num = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return num if math.isfinite(num) else None
+    text = str(value).replace("\u00a0", " ").strip().lower()
+    if not text:
+        return None
+    text = text.replace(",", ".")
+    m = re.search(r"-?\d+(?:\.\d+)?", text.replace(" ", ""))
+    if not m:
+        return None
+    try:
+        num = float(m.group(0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _order_is_monobank_payable(payment_card_id, payment_bank, payment_method=None):
+    """Same rule as /api/verify-payment: only Monobank (or legacy unset) orders are auto-checked."""
+    card_id = str(payment_card_id or "").strip()
+    bank = str(payment_bank or "").strip()
+    method = str(payment_method or "").strip().lower()
+    if (card_id and card_id != "monobank") or (bank and not _is_monobank_name(bank)):
+        return False
+    if method.startswith("crypto_") or method in ("referral", "stars", "bonus"):
+        return False
+    return True
+
+
+def _select_monobank_webhook_candidates(rows, webhook_amount_uah):
+    """Pick pending Monobank orders whose OWN stored amount matches the webhook amount.
+
+    Exact matches (|diff| < 0.01) win over the ±1 UAH fallback; within a group the
+    original row order (oldest first) is kept. Returns [(id, pack, player_id, chat_id, order_amount_uah)].
+    """
+    exact, near = [], []
+    for row in rows or []:
+        oid, pack, player_id, chat_id = row[0], row[1], row[2], row[3]
+        card_id = row[5] if len(row) > 5 else None
+        bank = row[6] if len(row) > 6 else None
+        method = row[7] if len(row) > 7 else None
+        if not _order_is_monobank_payable(card_id, bank, method):
+            continue
+        order_amount = _parse_order_amount_uah(row[4] if len(row) > 4 else None)
+        if order_amount is None or order_amount <= 0:
+            continue
+        diff = abs(order_amount - webhook_amount_uah)
+        item = (oid, pack, player_id, chat_id, order_amount)
+        if diff < 0.01:
+            exact.append(item)
+        elif diff <= 1.0 + 1e-9:
+            near.append(item)
+    return exact if exact else near
+
+
 def _is_monobank_name(name):
     n = _normalize_bank_name(name)
     if not n:
@@ -6240,18 +6302,20 @@ class PolicyHandler(BaseHTTPRequestHandler):
                     _json_response(self, {"status": "ok"}); return
                 amount_uah = amount / 100.0
                 logging.info(f"Monobank webhook: tx={tx_id} amount={amount_uah:.2f} UAH")
-                pending = db_query(
-                    "SELECT id, pack, player_id, chat_id FROM orders WHERE status='pending' AND CAST(amount AS TEXT) LIKE ?",
-                    (f"%{amount_uah:.0f}%",)
+                # Never match by text substring (a 100 UAH payment must not pick a 1000 UAH order):
+                # compare the order's OWN stored numeric amount, and only for Monobank-payable orders.
+                pending_rows = db_query(
+                    "SELECT id, pack, player_id, chat_id, amount, payment_card_id, payment_bank, payment_method "
+                    "FROM orders WHERE status='pending' ORDER BY created_at ASC, id ASC"
                 )
+                pending = _select_monobank_webhook_candidates(pending_rows, amount_uah)
                 if not pending:
                     logging.info(f"No pending orders matching {amount_uah:.2f} UAH")
                     _json_response(self, {"status": "ok"}); return
-                for row in pending:
-                    oid, pck, pid, chid = row
+                for oid, pck, pid, chid, order_amount_uah in pending:
                     result = _ps_verify_and_deliver(
                         order_id=oid, pack=pck, player_id=pid,
-                        amount_uah=amount_uah, chat_id=chid or 0, bot_token=TOKEN,
+                        amount_uah=order_amount_uah, chat_id=chid or 0, bot_token=TOKEN,
                     )
                     if result.get("verified"):
                         fc_id = result.get("fazercards_order_id", "")

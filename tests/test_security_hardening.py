@@ -288,6 +288,154 @@ class SecurityHardeningTests(unittest.TestCase):
         rows = self.main.db_query("SELECT id FROM orders WHERE monobank_tx_id='tx-wh'")
         self.assertEqual(len(rows), 1, rows)
 
+    # ── 1b. Monobank webhook amount matching (no substring match) ──────
+    def _wh_order(self, oid, chat_id, amount, card_id="monobank", bank="Monobank", method=None, created=None):
+        m = self.main
+        m.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+        m.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_card_id, payment_bank, payment_method) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (oid, "buyer", UC_A, "pending", chat_id, "51234567", created or m.created_at_now(), amount, card_id, bank, method),
+        )
+
+    def _wh_state(self, oid):
+        row = self.main.db_query_one("SELECT payment_verified, status, monobank_tx_id FROM orders WHERE id=?", (oid,))
+        return row
+
+    def _wh_post(self, tx_id, kop):
+        st, p = _http(self.base + "/webhooks/monobank", "POST", {"data": {"statementItem": {"id": tx_id, "amount": kop}}})
+        self.assertEqual(st, 200, p)
+        self.assertEqual(p, {"status": "ok"})
+
+    def _wh_cleanup(self):
+        self.main.db_exec("DELETE FROM orders WHERE id LIKE 'T22%'")
+
+    def test_monobank_webhook_100_never_confirms_1000_order(self):
+        self._wh_cleanup()
+        self._wh_order("T22BIG", 556001, "1000", created="2026-01-01 10:00:00")
+        self._fake_statement([{"id": "tx-t22-100", "amount": 10000}])
+        try:
+            self._wh_post("tx-t22-100", 10000)
+            big = self._wh_state("T22BIG")
+            self.assertFalse(big[0], big)
+            self.assertEqual(big[1], "pending")
+            self.assertFalse(big[2])
+            self.assertEqual(self.fc_calls, [])
+            # Now the matching 100 UAH order exists too: it, and only it, gets confirmed.
+            self._wh_order("T22SMALL", 556002, "100", created="2026-01-01 11:00:00")
+            self._wh_post("tx-t22-100", 10000)
+        finally:
+            self._restore_statement()
+            small = self._wh_state("T22SMALL")
+            big = self._wh_state("T22BIG")
+            self._wh_cleanup()
+        self.assertTrue(small[0], small)
+        self.assertEqual(small[2], "tx-t22-100")
+        self.assertFalse(big[0], big)
+        self.assertEqual(big[1], "pending")
+
+    def test_monobank_webhook_passes_order_stored_amount(self):
+        self._wh_cleanup()
+        self._wh_order("T22PASS", 556003, "100,50 грн")
+        seen = []
+        orig = self.main._ps_verify_and_deliver
+        self.main._ps_verify_and_deliver = lambda **kw: seen.append(kw) or {"verified": False}
+        try:
+            self._wh_post("tx-t22-pass", 10000)  # webhook says 100.00, order stored 100.50 -> within ±1
+        finally:
+            self.main._ps_verify_and_deliver = orig
+            self._wh_cleanup()
+        self.assertEqual(len(seen), 1, seen)
+        self.assertAlmostEqual(seen[0]["amount_uah"], 100.5)
+
+    def test_monobank_webhook_exact_and_tolerance_still_work(self):
+        self._wh_cleanup()
+        try:
+            self._wh_order("T22EX", 556004, "250")
+            self._fake_statement([{"id": "tx-t22-ex", "amount": 25000}])
+            try:
+                self._wh_post("tx-t22-ex", 25000)
+            finally:
+                self._restore_statement()
+            self.assertEqual(self._wh_state("T22EX")[2], "tx-t22-ex")
+
+            # ±1 UAH: customer paid 99.50 for a 100 UAH order
+            self._wh_order("T22TOL", 556005, "100")
+            self._fake_statement([{"id": "tx-t22-tol", "amount": 9950}])
+            try:
+                self._wh_post("tx-t22-tol", 9950)
+            finally:
+                self._restore_statement()
+            self.assertEqual(self._wh_state("T22TOL")[2], "tx-t22-tol")
+
+            # stored as float-like text "100.0"
+            self._wh_order("T22FLT", 556006, "100.0")
+            self._fake_statement([{"id": "tx-t22-flt", "amount": 10000}])
+            try:
+                self._wh_post("tx-t22-flt", 10000)
+            finally:
+                self._restore_statement()
+            self.assertEqual(self._wh_state("T22FLT")[2], "tx-t22-flt")
+        finally:
+            self._wh_cleanup()
+
+    def test_monobank_webhook_exact_preferred_over_near(self):
+        self._wh_cleanup()
+        self._wh_order("T22NEAR", 556007, "100.60", created="2026-01-01 09:00:00")
+        self._wh_order("T22EXACT", 556008, "100", created="2026-01-01 12:00:00")
+        self._fake_statement([{"id": "tx-t22-pref", "amount": 10000}])
+        try:
+            self._wh_post("tx-t22-pref", 10000)
+        finally:
+            self._restore_statement()
+            near = self._wh_state("T22NEAR")
+            exact = self._wh_state("T22EXACT")
+            self._wh_cleanup()
+        self.assertEqual(exact[2], "tx-t22-pref", exact)
+        self.assertFalse(near[0], near)
+
+    def test_monobank_webhook_ignores_non_monobank_orders(self):
+        self._wh_cleanup()
+        self._wh_order("T22CARD", 556009, "300", card_id="privat_1", bank="ПриватБанк")
+        self._wh_order("T22CRYPTO", 556010, "300", card_id="crypto_usdt_ton", bank="USDT (TON)", method="crypto_usdt_ton")
+        self._wh_order("T22REF", 556011, "300", card_id="referral", bank="Реферальний баланс")
+        self._wh_order("T22BANKONLY", 556012, "300", card_id=None, bank="A-Bank")
+        self._fake_statement([{"id": "tx-t22-nm", "amount": 30000}])
+        try:
+            self._wh_post("tx-t22-nm", 30000)
+            states = {o: self._wh_state(o) for o in ("T22CARD", "T22CRYPTO", "T22REF", "T22BANKONLY")}
+            self.assertEqual(self.fc_calls, [])
+            self._wh_order("T22MONO", 556013, "300")
+            self._wh_post("tx-t22-nm", 30000)
+            mono = self._wh_state("T22MONO")
+            states_after = {o: self._wh_state(o) for o in states}
+        finally:
+            self._restore_statement()
+            self._wh_cleanup()
+        for o, s in states.items():
+            self.assertFalse(s[0], (o, s))
+            self.assertEqual(s[1], "pending", (o, s))
+        for o, s in states_after.items():
+            self.assertFalse(s[0], (o, s))
+        self.assertEqual(mono[2], "tx-t22-nm", mono)
+
+    def test_monobank_amount_parser_and_selector_units(self):
+        m = self.main
+        self.assertEqual(m._parse_order_amount_uah("100"), 100.0)
+        self.assertEqual(m._parse_order_amount_uah("100 грн"), 100.0)
+        self.assertEqual(m._parse_order_amount_uah("100.0"), 100.0)
+        self.assertEqual(m._parse_order_amount_uah("100,50"), 100.5)
+        self.assertEqual(m._parse_order_amount_uah(1000), 1000.0)
+        self.assertIsNone(m._parse_order_amount_uah(""))
+        self.assertIsNone(m._parse_order_amount_uah(None))
+        rows = [
+            ("A", "p", "1", 1, "1000", "monobank", "Monobank", None),
+            ("B", "p", "1", 1, "100", "monobank", "Monobank", None),
+            ("C", "p", "1", 1, "100", "privat", "ПриватБанк", None),
+        ]
+        self.assertEqual([c[0] for c in m._select_monobank_webhook_candidates(rows, 100.0)], ["B"])
+        self.assertEqual([c[0] for c in m._select_monobank_webhook_candidates(rows, 1000.0)], ["A"])
+
     # ── 2. mix pack name ───────────────────────────────────────────────
     def test_mix_pack_name_spoof_blocked(self):
         import shop_plus
