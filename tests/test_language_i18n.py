@@ -237,6 +237,8 @@ class MiniAppI18nKeyTests(unittest.TestCase):
     def test_language_switcher_is_in_profile(self):
         self.assertIn('id="langCard"', self.html)
         self.assertIn('id="langSwitch"', self.html)
+        self.assertIn('id="headerLangSwitch"', self.html)
+        self.assertIn('class="header-lang"', self.html)
         self.assertIn("🇺🇦 Українська", self.html)
         self.assertIn("🇷🇺 Русский", self.html)
         self.assertIn("🇬🇧 English", self.html)

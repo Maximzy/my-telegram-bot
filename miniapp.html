@@ -8,7 +8,7 @@
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html{background:#070711;overflow-x:hidden;max-width:100%}
+html{background:#070711;overflow-x:clip;max-width:100%}
 :root{
   --bg:#070711;--card:#0e0e1c;--card2:#15152a;--acc:#ff2d78;--acc2:#ff6ba8;
   --green:#4ade80;--green2:#22c55e;
@@ -46,7 +46,8 @@ html{background:#070711;overflow-x:hidden;max-width:100%}
 }
 
 /* ── BASE ───────────────────────────────── */
-body{background:var(--bg);color:var(--text);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden;min-height:100vh;padding-bottom:74px;padding-top:50px}
+:root{--header-h:108px}
+body{background:var(--bg);color:var(--text);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:clip;min-height:100vh;padding-bottom:74px;padding-top:var(--header-h)}
 a{color:var(--acc);text-decoration:none}
 input,textarea,select{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:11px 14px;font-size:14px;width:100%;outline:none;transition:border .2s;font-family:inherit}
 input[type=checkbox],input[type=radio]{width:18px;height:18px;min-width:18px;padding:0;flex-shrink:0;accent-color:var(--acc);box-shadow:none}
@@ -143,7 +144,11 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .section-title{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1.5px;margin:18px 0 10px}
 
 /* ── HEADER ─────────────────────────────── */
-.header{position:fixed;top:0;left:0;right:0;z-index:50;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(7,7,17,.78));backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);border-bottom:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18);padding:11px 16px;display:flex;align-items:center;justify-content:space-between}
+.header{position:fixed;top:0;left:0;right:0;z-index:50;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(7,7,17,.92));backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);border-bottom:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18);padding:8px 12px 10px;display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.header-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.header-lang{display:flex;gap:6px;width:100%}
+.header-lang .lang-pill{flex:1;min-height:40px;padding:8px 6px;border-radius:12px;font-size:13px;font-weight:800;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.10);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.header-lang .lang-pill.active{border-color:rgba(255,170,210,.9);background:linear-gradient(180deg,rgba(255,120,186,.95),rgba(196,20,100,.95));color:#fff;box-shadow:0 0 0 1px rgba(255,170,210,.35),0 6px 16px rgba(255,45,120,.28)}
 .header-logo{font-size:17px;font-weight:900;color:var(--acc);letter-spacing:-.3px}
 .online-badge{font-size:11px;color:var(--green);display:flex;align-items:center;gap:5px;font-weight:600}
 .online-dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green2);animation:pulse 2s ease-in-out infinite}
@@ -178,17 +183,17 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .nav-badge{position:absolute;top:4px;right:calc(50% - 16px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#e53935;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;display:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 
 /* ── TABS ───────────────────────────────── */
-@keyframes tabFadeUp{from{opacity:0;transform:translateY(13px)}to{opacity:1;transform:translateY(0)}}
-@keyframes slideFromRight{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:translateX(0)}}
-@keyframes slideFromLeft{from{opacity:0;transform:translateX(-32px)}to{opacity:1;transform:translateX(0)}}
+@keyframes tabFadeUp{from{opacity:0}to{opacity:1}}
+@keyframes slideFromRight{from{opacity:0}to{opacity:1}}
+@keyframes slideFromLeft{from{opacity:0}to{opacity:1}}
 @keyframes svcBlurIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
 @keyframes navBounce{0%{transform:scale(1)}35%{transform:scale(.82)}65%{transform:scale(1.12)}85%{transform:scale(.96)}100%{transform:scale(1)}}
 @keyframes rippleAnim{to{transform:scale(4.5);opacity:0}}
 @keyframes staggerUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
-.tab{display:none}.tab.active{display:block;animation:tabFadeUp .26s cubic-bezier(.25,.46,.45,.94) forwards;will-change:transform,opacity}
-.tab.active.tab-from-right{animation:slideFromRight .28s cubic-bezier(.25,.46,.45,.94) forwards}
-.tab.active.tab-from-left{animation:slideFromLeft .28s cubic-bezier(.25,.46,.45,.94) forwards}
-.page{padding:0 14px;max-width:100%;overflow-x:hidden}
+.tab{display:none}.tab.active{display:block;animation:tabFadeUp .26s cubic-bezier(.25,.46,.45,.94)}
+.tab.active.tab-from-right{animation:slideFromRight .28s cubic-bezier(.25,.46,.45,.94)}
+.tab.active.tab-from-left{animation:slideFromLeft .28s cubic-bezier(.25,.46,.45,.94)}
+.page{padding:0 14px;max-width:100%;overflow-x:clip}
 .anim-in{animation:svcBlurIn .2s cubic-bezier(.25,.46,.45,.94) forwards!important;will-change:transform,opacity}
 .nav-bounce{animation:navBounce .4s cubic-bezier(.34,1.56,.64,1)!important}
 .ripple-wrap{position:relative;overflow:hidden}
@@ -203,8 +208,8 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .sub-tab.active{background-color:rgba(255,45,120,.18);background-image:var(--lg-sheen),var(--lg-pink);color:#fff;border:1px solid rgba(255,170,210,0.42);box-shadow:inset 0 1px 0 rgba(255,255,255,0.42),0 4px 14px rgba(255,45,120,.28);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
 
 /* ── TELEGRAM-STYLE PILL TABS ───────────── */
-.pill-tab-sticky{position:sticky;top:50px;z-index:28;padding:8px 0 10px;margin:0 -2px 4px;max-width:100%;overflow-x:hidden;background:linear-gradient(180deg,rgba(7,7,17,.96) 0%,rgba(7,7,17,.88) 78%,rgba(7,7,17,0) 100%)}
-.pill-tab-bar{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(21,21,42,.52));border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
+.pill-tab-sticky{position:sticky;top:var(--header-h);z-index:28;padding:8px 0 10px;margin:0 -2px 8px;max-width:100%;overflow:visible;background:linear-gradient(180deg,rgba(7,7,17,.98) 0%,rgba(7,7,17,.94) 82%,rgba(7,7,17,.72) 100%)}
+.pill-tab-bar{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;padding:4px 8px;scroll-padding-inline:8px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(21,21,42,.52));border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
 .pill-tab-bar::-webkit-scrollbar{display:none}
 .pill-tab-bar-inner{margin-top:8px;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(14,14,28,.42));box-shadow:inset 0 1px 0 rgba(255,255,255,0.16)}
 .pill-tab{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;background:transparent;color:rgba(240,240,255,.72);border-radius:999px;padding:8px 14px;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer;user-select:none;transition:background .18s,color .18s,box-shadow .18s,transform .16s cubic-bezier(.2,.8,.2,1),border-color .18s}
@@ -356,7 +361,7 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .top-sum{font-size:12px;color:var(--pts);font-weight:800}
 
 /* ── TOAST ──────────────────────────────── */
-.toast{position:fixed;top:18px;left:50%;transform:translateX(-50%) translateY(-120px);background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
+.toast{position:fixed;top:auto;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%) translateY(120px);background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
 .toast.show{transform:translateX(-50%) translateY(0)}
 .toast.success{border-color:rgba(74,222,128,.4);color:var(--green);background:rgba(74,222,128,.08)}
 .toast.error{border-color:rgba(248,113,113,.4);color:#f87171;background:rgba(248,113,113,.08)}
@@ -554,13 +559,14 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 @keyframes mood-pulse{0%,100%{opacity:1}50%{opacity:.7}}
 .mood-excited .nezuko-mood-emoji{animation:mood-pulse 1s ease-in-out infinite}
 
-.lang-card{margin:0 0 12px}
-.lang-card-title{font-size:13px;font-weight:800;margin-bottom:4px}
-.lang-card-sub{font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.45}
+.lang-card{margin:0 0 12px;border-color:rgba(255,120,186,.35);background:linear-gradient(180deg,rgba(255,45,120,.12),rgba(21,21,42,.72))}
+.lang-card-title{font-size:15px;font-weight:800;margin-bottom:4px}
+.lang-card-sub{font-size:12px;color:rgba(240,240,255,.78);margin-bottom:10px;line-height:1.45}
 .lang-switch{display:flex;gap:8px}
-.lang-pill{flex:1;min-width:0;padding:10px 6px;border-radius:12px;font-size:12px;font-weight:700;text-align:center;cursor:pointer;border:1px solid var(--border);background:var(--card2);color:var(--text);line-height:1.25}
-.lang-pill.active{border-color:rgba(255,45,120,.7);background:linear-gradient(180deg,rgba(255,168,210,.28),rgba(255,45,120,.18));box-shadow:0 0 0 1px rgba(255,45,120,.25),0 6px 16px rgba(255,45,120,.18);color:#fff}
-@media (max-width:390px){.lang-pill{font-size:11px;padding:9px 4px}}
+.lang-pill{flex:1;min-width:0;min-height:44px;padding:10px 6px;border-radius:12px;font-size:13px;font-weight:800;text-align:center;cursor:pointer;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;line-height:1.25}
+.lang-pill.active{border-color:rgba(255,170,210,.9);background:linear-gradient(180deg,rgba(255,120,186,.92),rgba(196,20,100,.92));box-shadow:0 0 0 1px rgba(255,170,210,.3),0 6px 16px rgba(255,45,120,.22);color:#fff}
+@media (max-width:390px){.lang-pill{font-size:12px;padding:9px 4px}.header-lang .lang-pill{font-size:12px}}
+@media (min-width:720px){:root{--header-h:112px}.header{padding-left:18px;padding-right:18px}}
 
 </style>
 </head>
@@ -592,13 +598,20 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 
 <!-- Header -->
 <div class="header">
-  <div class="header-logo">🌸 UC Shop · Nezuko</div>
-  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
-    <div class="online-badge">
-      <span class="online-dot"></span>
-      <span id="onlineCnt">0</span> <span data-i18n="str">онлайн</span>
+  <div class="header-top">
+    <div class="header-logo">🌸 UC Shop · Nezuko</div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+      <div class="online-badge">
+        <span class="online-dot"></span>
+        <span id="onlineCnt">0</span> <span data-i18n="str">онлайн</span>
+      </div>
+      <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
     </div>
-    <div id="fulfillmentBadge" style="display:none;font-size:10px;color:#ffd166;font-weight:700"></div>
+  </div>
+  <div class="header-lang" id="headerLangSwitch" role="group" aria-label="Мова інтерфейсу" data-i18n-aria="ui_language">
+    <button type="button" class="lang-pill active" data-lang="uk" onclick="setLanguage('uk')">🇺🇦 UA</button>
+    <button type="button" class="lang-pill" data-lang="ru" onclick="setLanguage('ru')">🇷🇺 RU</button>
+    <button type="button" class="lang-pill" data-lang="en" onclick="setLanguage('en')">🇬🇧 EN</button>
   </div>
 </div>
 
@@ -1237,16 +1250,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 <!-- ═══ TAB: ПРОФІЛЬ ═══ -->
 <div id="tab-profile" class="tab">
   <div class="page" style="padding-top:6px">
-    <div class="pill-tab-sticky">
-      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю" data-i18n-aria="str_141">
-        <div class="pill-tab active" data-ptab="profile"><span data-i18n="str_114">Профіль</span></div>
-        <div class="pill-tab" data-ptab="achs"><span data-i18n="str_115">Досягнення</span> <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
-        <div class="pill-tab" data-ptab="vip">VIP</div>
-      </div>
-    </div>
-
-    <div class="ptab active" id="ptab-profile">
-
     <div class="card lang-card" id="langCard">
       <div class="lang-card-title" data-i18n="ui_language">Мова інтерфейсу</div>
       <div class="lang-card-sub" data-i18n="ui_language_sub">Mini App і бот використовуватимуть обрану мову.</div>
@@ -1256,6 +1259,16 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <button type="button" class="lang-pill" data-lang="en" onclick="setLanguage('en')">🇬🇧 English</button>
       </div>
     </div>
+
+    <div class="pill-tab-sticky">
+      <div class="pill-tab-bar" id="profilePillBar" role="tablist" aria-label="Розділи профілю" data-i18n-aria="str_141">
+        <div class="pill-tab active" data-ptab="profile"><span data-i18n="str_114">Профіль</span></div>
+        <div class="pill-tab" data-ptab="achs"><span data-i18n="str_115">Досягнення</span> <span class="pill-tab-badge" id="profileAchsBadge"></span></div>
+        <div class="pill-tab" data-ptab="vip">VIP</div>
+      </div>
+    </div>
+
+    <div class="ptab active" id="ptab-profile">
 
     <div class="profile-banner" style="position:relative">
       <div class="profile-avatar">🌸</div>
@@ -1349,11 +1362,6 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   <!-- Panel -->
   <div id="adminPanel" style="display:none">
     <div class="page" style="padding-top:8px">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 6px">
-        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
-        <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
-      </div>
-
       <div class="pill-tab-sticky">
         <div class="pill-tab-bar" id="adminCatBar" role="tablist" aria-label="Категорії адмінки">
           <div class="pill-tab active" data-admin-cat="orders">Замовлення <span class="pill-tab-badge" id="adminOrdersBadge"></span></div>
@@ -1388,10 +1396,15 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         </div>
       </div>
 
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0 8px">
+        <div style="font-size:13px;font-weight:700">⚙️ Панель</div>
+        <button class="btn-ghost btn btn-sm" onclick="aLogout()">Вийти</button>
+      </div>
+
       <!-- Orders -->
       <div class="atab" id="atab-aords">
         <!-- Status filter tabs -->
-        <div class="sub-tabs" style="margin-bottom:10px;flex-wrap:wrap;gap:4px">
+        <div class="sub-tabs" style="margin-bottom:10px;flex-wrap:nowrap;gap:4px">
           <div class="sub-tab active" data-ostatus="pending" onclick="switchAOrdersStatus(this,'pending')">⏳ Очікують</div>
           <div class="sub-tab" data-ostatus="done" onclick="switchAOrdersStatus(this,'done')">✅ Виконані</div>
           <div class="sub-tab" data-ostatus="canceled" onclick="switchAOrdersStatus(this,'canceled')">❌ Відхилені</div>

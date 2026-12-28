@@ -36,6 +36,9 @@ class MiniAppPillTabsTests(unittest.TestCase):
         self.assertIn('id="svcCatBar"', html)
         self.assertIn('id="adminCatBar"', html)
         self.assertIn('id="profilePillBar"', html)
+        self.assertLess(html.find('id="adminCatBar"'), html.find('id="atab-aords"'))
+        self.assertLess(html.find('id="svcCatBar"'), html.find('id="svc-bonus"'))
+        self.assertLess(html.find('id="langCard"'), html.find('id="profilePillBar"'))
         self.assertIn("pill-tab-sticky", html)
         self.assertIn("pill-tab-badge", html)
 
