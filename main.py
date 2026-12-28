@@ -1675,13 +1675,16 @@ def _html_response(handler, html):
     handler.send_response(200)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+    handler.send_header("Pragma", "no-cache")
+    handler.send_header("Expires", "0")
     handler.send_header("X-Content-Type-Options", "nosniff")
-    handler.send_header("X-Frame-Options", "SAMEORIGIN")
     handler.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
     handler.send_header("Content-Security-Policy",
         "default-src 'self' https://telegram.org https://*.telegram.org; "
         "script-src 'self' 'unsafe-inline' https://telegram.org https://*.telegram.org; "
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:")
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; "
+        "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org https://telegram.org")
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -7120,13 +7123,46 @@ def uses_left_label(uses_left, total_uses=None):
     return f"{uses_left} активацій залишилось"
 
 
+_MINIAPP_VERSION_CACHE = {"mtime": None, "ver": ""}
+
+
+def _get_miniapp_version():
+    try:
+        st = os.stat(MINIAPP_HTML_PATH)
+        if _MINIAPP_VERSION_CACHE["mtime"] == st.st_mtime_ns and _MINIAPP_VERSION_CACHE["ver"]:
+            return _MINIAPP_VERSION_CACHE["ver"]
+        import hashlib
+        with open(MINIAPP_HTML_PATH, "rb") as f:
+            ver = hashlib.sha256(f.read()).hexdigest()[:8]
+        _MINIAPP_VERSION_CACHE["mtime"] = st.st_mtime_ns
+        _MINIAPP_VERSION_CACHE["ver"] = ver
+        return ver
+    except Exception:
+        return ""
+
+
+def _append_miniapp_version(url):
+    url = (url or "").strip()
+    if not url:
+        return ""
+    ver = _get_miniapp_version()
+    if not ver:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    pairs = [(k, v) for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True) if k != "v"]
+    pairs.append(("v", ver))
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(pairs), parsed.fragment))
+
+
 def get_miniapp_url():
     webapp_url = os.environ.get("WEBAPP_URL", "").strip()
     if webapp_url:
-        return webapp_url
+        return _append_miniapp_version(webapp_url)
     domain = _get_domain()
     if domain:
-        return f"https://{domain}/app"
+        clean_domain = domain.replace("https://", "").replace("http://", "").strip("/")
+        if clean_domain:
+            return _append_miniapp_version(f"https://{clean_domain}/app")
     logging.warning("BOT_DOMAIN/WEBAPP_URL не задані — кнопка Mini App не буде працювати! Встанови змінну BOT_DOMAIN або WEBAPP_URL.")
     return ""
 

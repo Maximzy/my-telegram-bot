@@ -602,6 +602,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
     <div id="splash-bar-wrap"><div id="splash-bar"></div></div>
   </div>
 </div>
+<script id="splash-failsafe">(function(){setTimeout(function(){var s=document.getElementById('splash');if(s&&!s.classList.contains('hide')){s.classList.add('hide');setTimeout(function(){if(s.parentNode)s.remove();},600);}},4500);})();</script>
 
 <!-- Nezuko fullscreen background -->
 <img id="nezuko-bg" src="/nezuko_bg.png" alt="" draggable="false">
@@ -3707,7 +3708,10 @@ function refreshUser() {
 }
 refreshUser();
 
-let adminPass = sessionStorage.getItem('ap') || '';
+function _safeSessionGet(k) { try { return sessionStorage.getItem(k); } catch(e) { return null; } }
+function _safeSessionSet(k, v) { try { sessionStorage.setItem(k, v); } catch(e) {} }
+function _safeSessionRemove(k) { try { sessionStorage.removeItem(k); } catch(e) {} }
+let adminPass = _safeSessionGet('ap') || '';
 let visitTs = Date.now();
 let spinning = false;
 let freePrizes = [], paidPrizes = [];
@@ -6933,7 +6937,7 @@ function showAch(a) {
 function aLogin() {
   const pwd = document.getElementById('aPassInput').value;
   api('/api/admin/auth', 'POST', { password: pwd }).then(r => {
-    if (r.ok && r.token) { adminPass = r.token; sessionStorage.setItem('ap', r.token); showAdminPanel(); restoreAdminCategory(); }
+    if (r.ok && r.token) { adminPass = r.token; _safeSessionSet('ap', r.token); showAdminPanel(); restoreAdminCategory(); }
     else toast(r.error || 'Невірний пароль', 'error');
   });
 }
@@ -6973,7 +6977,7 @@ function showAdminPanel() {
 }
 
 function aLogout() {
-  adminPass = ''; sessionStorage.removeItem('ap');
+  adminPass = ''; _safeSessionRemove('ap');
   document.getElementById('adminLogin').style.display = '';
   document.getElementById('adminPanel').style.display = 'none';
   document.getElementById('navAdmin').style.display = 'none';
@@ -8322,7 +8326,7 @@ async function loadWheelHistory() {
 (async () => {
   const rawInit = tg?.initData || '';
   if (!rawInit) return;
-  const cached = sessionStorage.getItem('ap');
+  const cached = _safeSessionGet('ap');
   if (cached) {
     const check = await api('/api/admin/verify-session', 'POST', { token: cached });
     if (check.ok) {
@@ -8331,14 +8335,14 @@ async function loadWheelHistory() {
       showAdminPanel();
       return;
     } else {
-      sessionStorage.removeItem('ap');
+      _safeSessionRemove('ap');
       adminPass = '';
     }
   }
   const r = await api('/api/admin/auth', 'POST', { init_data: rawInit });
   if (r.ok && r.token) {
     adminPass = r.token;
-    sessionStorage.setItem('ap', r.token);
+    _safeSessionSet('ap', r.token);
     document.getElementById('navAdmin').style.display = '';
     showAdminPanel();
   }
