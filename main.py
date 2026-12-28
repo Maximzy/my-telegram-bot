@@ -7692,13 +7692,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• Відкрити Mini App\n"
             "• Або скористатися кнопками нижче"
         )
-    try:
-        scene_path = nezuko_time_scene_path()
-        if scene_path and os.path.exists(scene_path):
-            with open(scene_path, "rb") as scene_file:
-                await update.message.reply_photo(scene_file)
-    except Exception as scene_exc:
-        logging.warning(f"Nezuko time-of-day photo failed: {scene_exc}")
     await update.message.reply_text(hello, reply_markup=mini_app_btn)
     await update.message.reply_text(i18n.t(lang, "start_choose"), reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True))
 

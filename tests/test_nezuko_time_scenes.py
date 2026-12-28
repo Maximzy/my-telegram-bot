@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time-of-day Nezuko scenes follow Kyiv time in the Mini App and the bot."""
+"""Time-of-day Nezuko scenes follow Kyiv time in the Mini App; bot /start stays text-only."""
 from __future__ import annotations
 
 import json
@@ -190,12 +190,37 @@ var setInterval = function() { return 0; };
         self.assertEqual(main._kyiv_now(summer_day).hour, 12)
         self.assertEqual(main.nezuko_time_scene(main._kyiv_now(summer_day).hour), "day")
 
-    def test_start_sends_time_of_day_photo(self):
+    def test_start_does_not_send_nezuko_photo(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start_fn = source.split("async def start(", 1)[1].split("async def achievements_command", 1)[0]
-        self.assertIn("nezuko_time_scene_path()", start_fn)
-        self.assertIn("reply_photo", start_fn)
+        self.assertNotIn("reply_photo", start_fn)
+        self.assertNotIn("send_photo", start_fn)
+        self.assertNotIn("nezuko_time_scene", start_fn)
+        self.assertNotIn("nezuko_bg_", start_fn)
+        # /start still sends the same two text messages as before the scenes were added.
         self.assertIn("reply_text(hello", start_fn)
+        self.assertIn('reply_text(i18n.t(lang, "start_choose")', start_fn)
+        self.assertEqual(start_fn.count("reply_text("), 2)
+
+    def test_start_handler_replies_with_text_only(self):
+        import asyncio
+        from unittest import mock
+
+        main = self.main
+        uid = 990000043
+        message = mock.Mock()
+        message.reply_text = mock.AsyncMock()
+        message.reply_photo = mock.AsyncMock()
+        update = mock.Mock()
+        update.effective_user = mock.Mock(id=uid, username="scene_test")
+        update.message = message
+        context = mock.Mock()
+        context.args = []
+        asyncio.run(main.start(update, context))
+        message.reply_photo.assert_not_called()
+        self.assertEqual(message.reply_text.await_count, 2)
+        first_text = message.reply_text.await_args_list[0].args[0]
+        self.assertIn("Nezuko UC Shop", first_text)
 
 
 if __name__ == "__main__":
