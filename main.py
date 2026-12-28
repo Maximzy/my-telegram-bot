@@ -1080,13 +1080,22 @@ def get_main_kb(uid):
     if _domain:
         kb = [["🌸 Відкрити Mini App"]] + kb
     kb = kb[:-1] + [["🌐 Мова"]] + [kb[-1]]
+    try:
+        kb = _filter_kb_rows(kb, _hidden_main_labels())
+    except Exception as _vis_exc:
+        logging.warning("service visibility keyboard filter failed: %s", _vis_exc)
     return i18n.localize_keyboard(kb, i18n.get_user_lang(uid))
 
 SHOP_KB_ROWS = [["💸 Купити UC"], ["👑 Prime", "👑 Prime Plus"], ["⭐️ Набори Підйом"], ["👑 Royal Pass", "🎁 Бонус Пасс"], ["🔙 Назад"]]
 SHOP_KB = ReplyKeyboardMarkup(SHOP_KB_ROWS, resize_keyboard=True)
 
 def get_shop_kb(uid):
-    return ReplyKeyboardMarkup(i18n.localize_keyboard(SHOP_KB_ROWS, i18n.get_user_lang(uid)), resize_keyboard=True)
+    rows = SHOP_KB_ROWS
+    try:
+        rows = _filter_kb_rows(SHOP_KB_ROWS, _hidden_shop_labels())
+    except Exception as _vis_exc:
+        logging.warning("service visibility shop keyboard filter failed: %s", _vis_exc)
+    return ReplyKeyboardMarkup(i18n.localize_keyboard(rows, i18n.get_user_lang(uid)), resize_keyboard=True)
 ADMIN_KB = [
     ["📦 Замовлення"],
     ["🌟 Відгуки"],
@@ -2839,6 +2848,274 @@ def deliver_wheel_prize(user_id, username, prize, notify=True):
             _send_tg_message_async(user_id, text)
     return messages
 
+
+# ─── SERVICE VISIBILITY (admin can hide services from users) ─────────────────
+SERVICE_VISIBILITY_SETTING = "hidden_services"
+SERVICE_UNAVAILABLE_MSG = "Ця послуга тимчасово недоступна"
+
+# (key, Ukrainian label, group key, group label)
+SERVICE_VISIBILITY_CATALOG = [
+    ("uc", "💸 PUBG UC", "shop", "Товари магазину"),
+    ("prime", "👑 Prime", "shop", "Товари магазину"),
+    ("prime_plus", "👑 Prime Plus", "shop", "Товари магазину"),
+    ("rise", "⭐️ Набори Підйом", "shop", "Товари магазину"),
+    ("rp", "👑 Royal Pass (RP)", "shop", "Товари магазину"),
+    ("rp_plus", "👑 Royal Pass Plus (RP+)", "shop", "Товари магазину"),
+    ("bonus_pass", "🎁 Бонус Пасс", "shop", "Товари магазину"),
+    ("vip", "👑 VIP-підписка", "shop", "Товари магазину"),
+    ("tg_stars", "⭐ Зірки Telegram", "shop", "Товари магазину"),
+    ("tg_premium", "💎 Telegram Premium", "shop", "Товари магазину"),
+    ("bonus", "🎁 Бонуси та промокоди", "services", "Сервіси"),
+    ("wheel", "🎰 Рулетка", "services", "Сервіси"),
+    ("points", "🪙 Магазин балів", "services", "Сервіси"),
+    ("stars_points", "⭐ Бали за зірки", "services", "Сервіси"),
+    ("referral", "👥 Реферальна програма", "services", "Сервіси"),
+    ("top", "🏆 Топ донатерів", "services", "Сервіси"),
+    ("reviews", "🌟 Відгуки", "services", "Сервіси"),
+    ("support", "🆘 Підтримка (тікети)", "services", "Сервіси"),
+    ("calc", "🧮 UC Калькулятор", "services", "Сервіси"),
+    ("policy", "📄 Політика", "services", "Сервіси"),
+    ("help", "ℹ️ Допомога", "services", "Сервіси"),
+    ("achievements", "🏅 Досягнення", "profile", "Профіль та інше"),
+    ("checkin", "📅 Щоденна відмітка (чек-ін)", "profile", "Профіль та інше"),
+    ("donate", "💖 Підтримати бота (донати)", "profile", "Профіль та інше"),
+]
+SERVICE_VISIBILITY_KEYS = [row[0] for row in SERVICE_VISIBILITY_CATALOG]
+SHOP_SERVICE_KEYS = [row[0] for row in SERVICE_VISIBILITY_CATALOG if row[2] == "shop"]
+_service_visibility_lock = threading.Lock()
+
+_SERVICE_UNAVAILABLE_TEXT = {
+    "uk": "⛔ Ця послуга тимчасово недоступна.",
+    "ru": "⛔ Эта услуга временно недоступна.",
+    "en": "⛔ This service is temporarily unavailable.",
+}
+
+
+def get_hidden_services() -> set:
+    raw = get_setting(SERVICE_VISIBILITY_SETTING, "")
+    if not raw:
+        return set()
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return set()
+    if isinstance(data, dict):
+        data = [k for k, v in data.items() if v]
+    if not isinstance(data, list):
+        return set()
+    return {str(k) for k in data if str(k) in SERVICE_VISIBILITY_KEYS}
+
+
+def is_service_hidden(key: str) -> bool:
+    if not key:
+        return False
+    return key in get_hidden_services()
+
+
+def is_service_visible(key: str) -> bool:
+    return not is_service_hidden(key)
+
+
+def service_visibility_map() -> dict:
+    hidden = get_hidden_services()
+    return {k: (k not in hidden) for k in SERVICE_VISIBILITY_KEYS}
+
+
+def service_visibility_public_payload() -> dict:
+    hidden = get_hidden_services()
+    return {
+        "ok": True,
+        "hidden": [k for k in SERVICE_VISIBILITY_KEYS if k in hidden],
+        "visible": {k: (k not in hidden) for k in SERVICE_VISIBILITY_KEYS},
+    }
+
+
+def service_visibility_admin_payload() -> dict:
+    hidden = get_hidden_services()
+    return {
+        "ok": True,
+        "hidden": [k for k in SERVICE_VISIBILITY_KEYS if k in hidden],
+        "services": [
+            {
+                "key": key,
+                "label": label,
+                "group": group,
+                "group_label": group_label,
+                "visible": key not in hidden,
+            }
+            for key, label, group, group_label in SERVICE_VISIBILITY_CATALOG
+        ],
+    }
+
+
+def _coerce_visibility_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value or "").strip().lower()
+    if text in ("1", "true", "yes", "on", "visible", "shown"):
+        return True
+    if text in ("0", "false", "no", "off", "hidden"):
+        return False
+    return None
+
+
+def update_service_visibility(data) -> tuple:
+    """Apply admin changes. Returns (ok, error)."""
+    if not isinstance(data, dict):
+        return False, "Невірні дані"
+    changes = {}
+    if "key" in data:
+        key = str(data.get("key") or "").strip()
+        if key not in SERVICE_VISIBILITY_KEYS:
+            return False, "Невідома послуга"
+        vis = _coerce_visibility_bool(data.get("visible", True))
+        if vis is None:
+            return False, "Невірне значення видимості"
+        changes[key] = vis
+    services = data.get("services")
+    if isinstance(services, dict):
+        for key, value in services.items():
+            key = str(key).strip()
+            if key not in SERVICE_VISIBILITY_KEYS:
+                return False, "Невідома послуга"
+            vis = _coerce_visibility_bool(value)
+            if vis is None:
+                return False, "Невірне значення видимості"
+            changes[key] = vis
+    elif isinstance(services, list):
+        for item in services:
+            if not isinstance(item, dict):
+                return False, "Невірні дані"
+            key = str(item.get("key") or "").strip()
+            if key not in SERVICE_VISIBILITY_KEYS:
+                return False, "Невідома послуга"
+            vis = _coerce_visibility_bool(item.get("visible", True))
+            if vis is None:
+                return False, "Невірне значення видимості"
+            changes[key] = vis
+    if isinstance(data.get("hidden"), list):
+        wanted = {str(k).strip() for k in data["hidden"]}
+        if wanted - set(SERVICE_VISIBILITY_KEYS):
+            return False, "Невідома послуга"
+        for key in SERVICE_VISIBILITY_KEYS:
+            changes[key] = key not in wanted
+    if not changes:
+        return False, "Немає змін"
+    with _service_visibility_lock:
+        hidden = get_hidden_services()
+        for key, vis in changes.items():
+            if vis:
+                hidden.discard(key)
+            else:
+                hidden.add(key)
+        set_setting(SERVICE_VISIBILITY_SETTING, json.dumps(sorted(hidden), ensure_ascii=False))
+    return True, None
+
+
+def service_key_for_pack(pack) -> str:
+    name = str(pack or "")
+    if not name:
+        return ""
+    if name in PACKS:
+        return "uc"
+    if name in PRIME_PACKS:
+        return "prime"
+    if name in PRIME_PLUS_PACKS:
+        return "prime_plus"
+    if name in RISE_PACKS:
+        return "rise"
+    if name in RP_PACKS:
+        return "rp_plus" if ("Plus" in name or "RP+" in name) else "rp"
+    if name in BONUS_PASS_PACKS:
+        return "bonus_pass"
+    if shop_plus.is_vip_pack(name):
+        return "vip"
+    if "Stars (бонус)" in name:
+        return "tg_stars"
+    if "UC Free (бонус)" in name:
+        return "bonus"
+    return ""
+
+
+def hidden_service_for_packs(packs) -> str:
+    for pack in packs or []:
+        key = service_key_for_pack(pack)
+        if key and is_service_hidden(key):
+            return key
+    return ""
+
+
+def service_unavailable_text(uid=None, lang=None) -> str:
+    try:
+        code = lang or (i18n.get_user_lang(uid) if uid else "uk")
+    except Exception:
+        code = "uk"
+    return _SERVICE_UNAVAILABLE_TEXT.get(code, _SERVICE_UNAVAILABLE_TEXT["uk"])
+
+
+def _reject_hidden_service(handler, key) -> bool:
+    if key and is_service_hidden(key):
+        _json_response(handler, {"ok": False, "error": SERVICE_UNAVAILABLE_MSG, "service_hidden": key}, 403)
+        return True
+    return False
+
+
+_MAIN_KB_SERVICE_BY_BTN = {
+    "btn_top": "top",
+    "btn_achs": "achievements",
+    "btn_promo": "bonus",
+    "btn_referral": "referral",
+    "btn_stars": "stars_points",
+    "btn_calc": "calc",
+    "btn_policy": "policy",
+    "btn_donate": "donate",
+    "btn_support": "support",
+}
+_SHOP_KB_SERVICE_BY_BTN = {
+    "btn_buy_uc": "uc",
+    "btn_prime": "prime",
+    "btn_prime_plus": "prime_plus",
+    "btn_rise": "rise",
+    "btn_bonus_pass": "bonus_pass",
+}
+
+
+def _all_shop_services_hidden() -> bool:
+    hidden = get_hidden_services()
+    return all(k in hidden for k in SHOP_SERVICE_KEYS)
+
+
+def _filter_kb_rows(rows, hidden_labels):
+    out = []
+    for row in rows:
+        kept = [b for b in row if b not in hidden_labels]
+        if kept:
+            out.append(kept)
+    return out
+
+
+def _hidden_main_labels():
+    labels = set()
+    for btn, key in _MAIN_KB_SERVICE_BY_BTN.items():
+        if is_service_hidden(key):
+            labels.add(i18n.BOT["uk"][btn] if "uk" in i18n.BOT else None)
+    if _all_shop_services_hidden():
+        labels.add(i18n.BOT["uk"]["btn_shop"])
+    labels.discard(None)
+    return labels
+
+
+def _hidden_shop_labels():
+    labels = set()
+    for btn, key in _SHOP_KB_SERVICE_BY_BTN.items():
+        if is_service_hidden(key):
+            labels.add(i18n.BOT["uk"][btn])
+    if is_service_hidden("rp") and is_service_hidden("rp_plus"):
+        labels.add(i18n.BOT["uk"]["btn_rp"])
+    return labels
+
 class PolicyHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         try:
@@ -3351,6 +3628,16 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 "paid_wheel_price": get_paid_wheel_price(),
                 "channel_gate": channel,
             }); return
+
+        if path == "/api/service-visibility":
+            _json_response(self, service_visibility_public_payload()); return
+
+        if path == "/api/admin/service-visibility":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _json_response(self, service_visibility_admin_payload()); return
 
         if path == "/api/prices":
             _json_response(self, get_cached_prices_payload()); return
@@ -3976,6 +4263,18 @@ class PolicyHandler(BaseHTTPRequestHandler):
             receipt_id = _store_receipt(user_id, image_bytes, mime)
             _json_response(self, {"ok": True, "receipt_id": receipt_id, "mime": mime}); return
 
+        if path == "/api/admin/service-visibility":
+            pwd = _admin_token_from_request(self)
+            _ok_adm, _err_adm = is_trusted_admin_post(ip, pwd)
+            if not _ok_adm:
+                _json_response(self, {"ok": False, "error": _err_adm}, 403); return
+            _ok_vis, _err_vis = update_service_visibility(data)
+            if not _ok_vis:
+                _json_response(self, {"ok": False, "error": _err_vis}, 400); return
+            payload = service_visibility_admin_payload()
+            payload["message"] = "Видимість послуг збережено"
+            _json_response(self, payload); return
+
         if path == "/api/submit-order":
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
@@ -4002,6 +4301,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Відсутні дані"}); return
             if is_discontinued_tg_gift(pack):
                 _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR}, 400); return
+            _hidden_packs = list(mix_packs) if isinstance(mix_packs, list) else [pack]
+            if hidden_service_for_packs(_hidden_packs) or hidden_service_for_packs([pack]):
+                _json_response(self, {"ok": False, "error": SERVICE_UNAVAILABLE_MSG, "service_hidden": True}, 403); return
             if not shop_plus.is_vip_pack(pack) and not _valid_player_id(player_id):
                 _ip_violation(ip, path, f"invalid player_id={player_id[:32]}")
                 _json_response(self, {"ok": False, "error": "Ігровий ID повинен містити від 5 до 16 цифр"}); return
@@ -4133,6 +4435,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             resolved = resolve_tg_order_price(pack)
             if not resolved.get("ok"):
                 _json_response(self, {"ok": False, "error": resolved.get("error") or "Невідомий пакет"}, 400); return
+            if _reject_hidden_service(self, "tg_premium" if resolved.get("kind") == "premium" else "tg_stars"):
+                return
             pack = resolved.get("pack") or pack
             amount = int(resolved["amount"])
             order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
@@ -4230,6 +4534,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": False, "error": "Невірні дані"}); return
             if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
                 _json_response(self, {"ok": False, "error": DISCONTINUED_TG_GIFT_ERROR if is_discontinued_tg_gift(pack) else "Пак не знайдено"}); return
+            if hidden_service_for_packs([pack]):
+                _json_response(self, {"ok": False, "error": SERVICE_UNAVAILABLE_MSG, "service_hidden": True}, 403); return
             purge_discontinued_tg_gifts_from_cart()
             if sellable_cart_count(user_id) >= 20:
                 _json_response(self, {"ok": False, "error": "Кошик переповнений (макс. 20 позицій)"}); return
@@ -4257,6 +4563,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 if is_discontinued_tg_gift(pack) or pack not in ALL_PACKS:
                     skipped += 1
                     continue
+                if hidden_service_for_packs([pack]):
+                    skipped += 1
+                    continue
                 if sellable_cart_count(user_id) >= 20:
                     skipped += 1
                     continue
@@ -4275,6 +4584,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/ticket":
+            if _reject_hidden_service(self, "support"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4415,6 +4726,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True}); return
 
         if path == "/api/promo":
+            if _reject_hidden_service(self, "bonus"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4473,6 +4786,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Бонус активовано: {bonus_name}"}); return
 
         if path == "/api/submit-review":
+            if _reject_hidden_service(self, "reviews"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4489,6 +4804,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": "Відгук збережено!"}); return
 
         if path == "/api/claim-stars":
+            if _reject_hidden_service(self, "bonus"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4515,6 +4832,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {stars_count} ⭐ Stars буде нараховано адміном."}); return
 
         if path == "/api/claim-free-uc":
+            if _reject_hidden_service(self, "bonus"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4544,6 +4863,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Заявку прийнято! {uc_count} UC буде нараховано."}); return
 
         if path == "/api/points/spend":
+            if _reject_hidden_service(self, "points"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4578,6 +4899,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"✅ {item['name']} додано! Залишок балів: {pts - actual_cost}"}); return
 
         if path == "/api/wheel/spin-free":
+            if _reject_hidden_service(self, "wheel"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -4617,6 +4940,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "prize": prize}); return
 
         if path == "/api/wheel/spin-paid":
+            if _reject_hidden_service(self, "wheel"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -5377,6 +5702,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "message": f"Розсилку надіслано. Отримали: {sent}"}); return
 
         if path == "/api/checkin":
+            if _reject_hidden_service(self, "checkin"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -5385,6 +5712,8 @@ class PolicyHandler(BaseHTTPRequestHandler):
             _json_response(self, result); return
 
         if path == "/api/referral-withdraw":
+            if _reject_hidden_service(self, "referral"):
+                return
             user_id, _auth_err = _require_webapp_user(self, data=data)
             if _auth_err:
                 _reject_user_auth(self, _auth_err); return
@@ -7648,6 +7977,24 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state == "ADMIN_MODE" and is_admin(uid):
         _admin_touch(uid)
 
+    _hidden_btn_key = None
+    for _btn_key, _svc_key in list(_MAIN_KB_SERVICE_BY_BTN.items()) + list(_SHOP_KB_SERVICE_BY_BTN.items()):
+        if i18n.is_btn(text, _btn_key) and is_service_hidden(_svc_key):
+            _hidden_btn_key = _svc_key
+            break
+    if _hidden_btn_key is None and i18n.is_btn(text, "btn_rp") and is_service_hidden("rp") and is_service_hidden("rp_plus"):
+        _hidden_btn_key = "rp"
+    if _hidden_btn_key is None and i18n.is_btn(text, "btn_shop") and _all_shop_services_hidden():
+        _hidden_btn_key = "shop"
+    if _hidden_btn_key is None and text in ("🎁 120 UC Free", "🎁 60 UC Free", "🎁 30 UC Free") and is_service_hidden("bonus"):
+        _hidden_btn_key = "bonus"
+    if _hidden_btn_key is not None:
+        await update.message.reply_text(
+            service_unavailable_text(uid),
+            reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True),
+        )
+        return
+
     if i18n.is_btn(text, "btn_policy"):
         await policy_command(update, context); return
 
@@ -7959,7 +8306,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(i18n.tu(uid, "choose_prime_plus"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in PRIME_PLUS_PACKS.keys()], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_rp"):
-        await update.message.reply_text(i18n.tu(uid, "choose_rp"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in RP_PACKS.keys()], resize_keyboard=True)); return
+        _rp_visible = [p for p in RP_PACKS.keys() if not hidden_service_for_packs([p])]
+        await update.message.reply_text(i18n.tu(uid, "choose_rp"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in _rp_visible], resize_keyboard=True)); return
 
     if i18n.is_btn(text, "btn_bonus_pass"):
         await update.message.reply_text(i18n.tu(uid, "choose_bonus_pass"), reply_markup=ReplyKeyboardMarkup([[dynamic_label(p)] for p in BONUS_PASS_PACKS.keys()], resize_keyboard=True)); return
@@ -8027,6 +8375,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     _matched_pack = label_to_pack_key(text)
     if _matched_pack:
+        if hidden_service_for_packs([_matched_pack]):
+            user_states[uid] = None
+            await update.message.reply_text(
+                service_unavailable_text(uid),
+                reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True),
+            ); return
         price = get_effective_price(_matched_pack)
         user_states[uid] = {"pack": _matched_pack, "step": "ID", "price": price}
         await update.message.reply_text(i18n.tu(uid, "enter_game_id"), reply_markup=ReplyKeyboardRemove()); return
@@ -8117,6 +8471,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if isinstance(state, dict) and state.get("step") == "OK" and text.upper() in ["ОК", "OK"]:
         pack = state["pack"]
+        if hidden_service_for_packs([pack]):
+            user_states[uid] = None
+            await update.message.reply_text(
+                service_unavailable_text(uid),
+                reply_markup=ReplyKeyboardMarkup(get_main_kb(uid), resize_keyboard=True),
+            ); return
         pid = state["pid"]
         nick = state.get("nick", "")
         price = get_effective_price(pack)
@@ -8185,6 +8545,19 @@ async def _edit_cb_message(q, text, reply_markup=None, parse_mode=None):
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     data = q.data if q else ""
+    _cb_hidden_key = None
+    if data.startswith("stars_buy_") and is_service_hidden("stars_points"):
+        _cb_hidden_key = "stars_points"
+    elif (data.startswith("donate_amount_") or data.startswith("donate_card_") or data.startswith("donate_stars_") or data == "donate_custom") and is_service_hidden("donate"):
+        _cb_hidden_key = "donate"
+    elif data == "ref_withdraw_start" and is_service_hidden("referral"):
+        _cb_hidden_key = "referral"
+    if _cb_hidden_key and q is not None:
+        try:
+            await q.answer(service_unavailable_text(q.from_user.id), show_alert=True)
+        except Exception:
+            pass
+        return
     if data.startswith("setlang:"):
         lang = data.split(":", 1)[1]
         uid = q.from_user.id

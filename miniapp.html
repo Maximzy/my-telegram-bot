@@ -358,8 +358,17 @@ button[onclick*="deleteCard"]{min-width:34px;min-height:32px}
 .top-sum{font-size:12px;color:var(--pts);font-weight:800}
 
 /* ── TOAST ──────────────────────────────── */
-.toast{position:fixed;top:auto;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%) translateY(120px);background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
-.toast.show{transform:translateX(-50%) translateY(0)}
+.toast{position:fixed;top:auto;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%) translateY(calc(100% + 140px + env(safe-area-inset-bottom,0px)));opacity:0;visibility:hidden;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:11px 20px;font-size:13px;font-weight:700;z-index:999;transition:transform .28s,opacity .28s,visibility 0s linear .28s;white-space:normal;max-width:90vw;width:max-content;text-align:center;pointer-events:none;backdrop-filter:blur(16px);line-height:1.35}
+
+/* Service visibility (admin toggles) */
+.svc-off{display:none!important}
+.svc-vis-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:8px;border-radius:12px;background:var(--card2);border:1px solid var(--border)}
+.svc-vis-name{font-size:13px;font-weight:700;min-width:0}
+.svc-vis-toggle{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;min-height:36px;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:800;cursor:pointer;border:1px solid transparent}
+.svc-vis-toggle.on{background:rgba(74,222,128,.14);color:#4ade80;border-color:rgba(74,222,128,.4)}
+.svc-vis-toggle.off{background:rgba(248,113,113,.12);color:#f87171;border-color:rgba(248,113,113,.4)}
+.svc-vis-dot{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1;visibility:visible;transition:transform .28s,opacity .28s,visibility 0s linear 0s}
 .toast.success{border-color:rgba(74,222,128,.4);color:var(--green);background:rgba(74,222,128,.08)}
 .toast.error{border-color:rgba(248,113,113,.4);color:#f87171;background:rgba(248,113,113,.08)}
 .toast.info{border-color:rgba(255,45,120,.35);color:var(--acc);background:rgba(255,45,120,.08)}
@@ -1382,6 +1391,7 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
           <div class="sub-tab pill-tab" data-atab="acart">🛒 Кошики</div>
           <div class="sub-tab pill-tab" data-atab="atickets">🎫 Тікети <span class="pill-tab-badge" id="adminTicketsInnerBadge"></span></div>
           <div class="sub-tab pill-tab" data-atab="apolicy">📄 Політика</div>
+          <div class="sub-tab pill-tab" data-atab="avisibility">👁 Видимість послуг</div>
           <div class="sub-tab pill-tab" data-atab="asales">🎉 Акції</div>
           <div class="sub-tab pill-tab" data-atab="auserfull">👤 Юзер</div>
           <div class="sub-tab pill-tab" data-atab="acards">💳 Картки</div>
@@ -1968,6 +1978,16 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <div id="aPolicyCurrentWrap" class="card" style="margin-bottom:10px;padding:10px 12px;font-size:12px;color:var(--muted);white-space:pre-wrap;line-height:1.6;max-height:200px;overflow-y:auto"><div class="spinner" style="width:18px;height:18px"></div></div>
         <textarea id="aPolicyInput" placeholder="Текст політики (Markdown)..." style="width:100%;min-height:180px;background:var(--card2);border:1.5px solid var(--border);border-radius:10px;padding:10px;color:var(--text);font-size:12px;resize:vertical;box-sizing:border-box;outline:none;font-family:inherit"></textarea>
         <button class="btn" style="margin-top:8px;width:100%" onclick="saveAPolicy()">💾 Зберегти</button>
+      </div>
+
+      <!-- Service visibility (admin) -->
+      <div class="atab" id="atab-avisibility" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="section-title" style="margin:0">👁 Видимість послуг</div>
+          <button class="btn-ghost btn btn-sm" onclick="loadAdminVisibility()">↻</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin:8px 0 10px;line-height:1.5">Прихована послуга зникає у користувачів і в Mini App, і в боті. Увімкнути назад можна будь-коли одним натисканням.</div>
+        <div id="adminVisibilityList"><div class="empty"><div class="spinner"></div></div></div>
       </div>
 
       <!-- User Full Profile (admin) -->
@@ -4128,8 +4148,9 @@ async function initUser() {
     }
   } catch(e) {}
 }
+loadServiceVisibility();
 setTimeout(initUser, 150);
-setTimeout(() => { applyStartAppDeepLink(); }, 400);
+setTimeout(() => { Promise.resolve(_svcVisPromise).catch(() => null).then(() => applyStartAppDeepLink()); }, 400);
 
 // ─── ANIMATION HELPER ────────────────────────────────────────────────────────
 function showWithAnim(el) {
@@ -4254,7 +4275,7 @@ const ADMIN_CATS = {
   users: ['auserfull', 'aadmins', 'aachiev'],
   broadcast: ['abroadcast'],
   support: ['atickets', 'areviews'],
-  settings: ['astats', 'apolicy'],
+  settings: ['astats', 'apolicy', 'avisibility'],
 };
 const SVC_CAT_BY_PANE = {};
 Object.keys(SVC_CATS).forEach(cat => {
@@ -4332,7 +4353,15 @@ function loadServicePane(svc) {
 }
 
 function activateServicePane(svc, opts) {
-  const pane = svc || 'bonus';
+  let pane = svc || 'bonus';
+  try {
+    if (SVC_PANE_KEYS.indexOf(pane) !== -1 && !svcVisible(pane)) {
+      const alt = SVC_PANE_KEYS.find(svcVisible);
+      if (!alt) { toast(svcUnavailableText(), 'error'); activateMiniTab('shop'); return; }
+      pane = alt;
+      opts = Object.assign({}, opts || {}, { cat: 'all' });
+    }
+  } catch (e) {}
   const cat = (opts && opts.cat) || (recalledPill('svc-cat') === 'all' ? 'all' : (SVC_CAT_BY_PANE[pane] || 'all'));
   rememberPill('svc-cat', cat);
   rememberPill('svc-pane:' + cat, pane);
@@ -4379,6 +4408,7 @@ function loadAdminPane(tab) {
   else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
   else if (tab === 'atickets') loadATickets();
   else if (tab === 'apolicy') loadAPolicy();
+  else if (tab === 'avisibility') loadAdminVisibility();
   else if (tab === 'asales') loadASales();
   else if (tab === 'acart') loadAdminCarts();
   else if (tab === 'abroadcast') loadPushPanel();
@@ -4423,7 +4453,10 @@ function openAdminPane(tab) {
 }
 
 function switchProfilePane(pane) {
-  const next = (pane === 'achs' || pane === 'vip') ? pane : 'profile';
+  let next = (pane === 'achs' || pane === 'vip') ? pane : 'profile';
+  try {
+    if ((next === 'achs' && !svcVisible('achievements')) || (next === 'vip' && !svcVisible('vip'))) next = 'profile';
+  } catch (e) {}
   rememberPill('profile-pane', next);
   const bar = document.getElementById('profilePillBar');
   const pill = bar && bar.querySelector('[data-ptab="' + next + '"]');
@@ -4601,7 +4634,7 @@ async function refreshShopPrices(force=true) {
 }
 
 function renderPopular() {
-  const keys = Object.keys(prices).slice(0, 4);
+  const keys = Object.keys(prices).filter(p => typeof packVisible !== 'function' || packVisible(p)).slice(0, 4);
   const el = document.getElementById('popularList');
   el.innerHTML = keys.map(p => {
     const base = prices[p];
@@ -4668,7 +4701,7 @@ function localizedCatLabel(cat) {
 
 function renderPackList(cat) {
   if (curCat !== cat) return;
-  const packs = Object.keys(prices).filter(CAT_FILTER[cat]);
+  const packs = Object.keys(prices).filter(CAT_FILTER[cat]).filter(p => typeof packVisible !== 'function' || packVisible(p));
   document.getElementById('packTitle').innerHTML = localizedCatLabel(cat);
     const riseNote = cat === 'rise'
     ? `<div class="card" style="margin-bottom:10px;padding:12px 14px;border-color:rgba(255,209,102,.3);background:linear-gradient(135deg,#1a1000,#201600)">
@@ -4717,6 +4750,7 @@ function canRefreshShopPacks(cat) {
 }
 
 async function showPacks(cat) {
+  if (typeof blockIfHidden === 'function' && blockIfHidden(CAT_VIS_KEY[cat])) { resetShop(); return; }
   const token = bumpUiNav();
   curCat = cat;
   renderPackList(cat);
@@ -4736,6 +4770,8 @@ let curGroup = '';
 let shopSubView = 'group';
 
 function showGroup(group) {
+  if (typeof svcVisible === 'function' && group === 'pubg' && !PUBG_VIS_KEYS.some(svcVisible)) { toast(svcUnavailableText(), 'error'); return; }
+  if (typeof svcVisible === 'function' && group === 'tg' && !svcVisible('tg_stars') && !svcVisible('tg_premium')) { toast(svcUnavailableText(), 'error'); return; }
   bumpUiNav();
   curGroup = group;
   shopSubView = 'group';
@@ -4791,9 +4827,11 @@ function showGroup(group) {
   document.getElementById('shopCats').style.display = 'none';
   showWithAnim(document.getElementById('shopSubCats'));
   applyI18n(document.getElementById('shopSubCats'));
+  if (typeof applyShopVisibility === 'function') applyShopVisibility();
 }
 
 function showUCSizes() {
+  if (typeof blockIfHidden === 'function' && blockIfHidden('uc')) return;
   bumpUiNav();
   shopSubView = 'uc_sizes';
   curCat = '';
@@ -4824,6 +4862,7 @@ function showUCSizes() {
   document.getElementById('shopCats').style.display = 'none';
   showWithAnim(document.getElementById('shopSubCats'));
   applyI18n(document.getElementById('shopSubCats'));
+  if (typeof applyShopVisibility === 'function') applyShopVisibility();
 }
 
 function backFromSubCats() {
@@ -4856,6 +4895,7 @@ function backToCats() {
 }
 
 async function selectPack(p) {
+  if (typeof blockIfHidden === 'function' && blockIfHidden(serviceKeyForPack(p))) return;
   vipCheckoutActive = false;
   setVipPayExtrasVisible(true);
   const token = bumpUiNav();
@@ -5488,6 +5528,7 @@ function resetShop() {
 
 // ─── TG STARS / PREMIUM ──────────────────────────────────────────────────────
 async function showTgShop(cat) {
+  if (typeof blockIfHidden === 'function' && blockIfHidden(cat === 'premium' ? 'tg_premium' : 'tg_stars')) return;
   const token = bumpUiNav();
   curTgCat = cat;
   curTgPack = null;
@@ -5882,6 +5923,7 @@ function catalogCatForPack(pack) {
 }
 
 function buyFromCart(pack) {
+  if (typeof blockIfHidden === 'function' && blockIfHidden(serviceKeyForPack(pack))) return;
   bumpUiNav();
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -8302,7 +8344,7 @@ if (tg) tg.onEvent('activated', onAppReactivated);
 
 // Standard browser visibility fallback
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') onAppReactivated();
+  if (document.visibilityState === 'visible') { onAppReactivated(); loadServiceVisibility(); }
 });
 
 // ── SAKURA PETALS ──────────────────────────────────────────────
@@ -9417,6 +9459,7 @@ function renderLeaderboard(board) {
 }
 
 async function buyVipPack(pack) {
+  if (typeof blockIfHidden === 'function' && blockIfHidden('vip')) return;
   if (!uid) { toast('Відкрийте через Telegram', 'error'); return; }
   if (!pack) { toast('Оберіть VIP рівень', 'error'); return; }
   bumpUiNav();
@@ -9686,6 +9729,214 @@ api('/api/growth-settings').then(r => { if (r && r.settings) _growthSettings = r
 if (uid) api('/api/profile?user_id=' + uid).then(r => { if (r && r.vip) _userVip = r.vip; if (r && r.lang) syncLanguageFromServer(r.lang); }).catch(() => {});
 applyI18n();
 renderQuickReplyChips();
+// ─── SERVICE VISIBILITY (admin toggles) ──────────────────────────────────────
+let serviceVisibility = {};
+const SVC_PANE_KEYS = ['bonus', 'referral', 'wheel', 'top', 'reviews', 'points', 'support', 'calc', 'policy', 'help'];
+const SHOP_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass', 'vip', 'tg_stars', 'tg_premium'];
+const PUBG_VIS_KEYS = ['uc', 'prime', 'prime_plus', 'rise', 'rp', 'rp_plus', 'bonus_pass'];
+const CAT_VIS_KEY = { uc: 'uc', uc_small: 'uc', uc_medium: 'uc', uc_large: 'uc', prime: 'prime', primeplus: 'prime_plus', rise: 'rise', rp: 'rp', rpplus: 'rp_plus', bonuspass: 'bonus_pass', vip: 'vip' };
+
+function svcVisible(key) {
+  if (!key) return true;
+  return serviceVisibility[key] !== false;
+}
+
+function svcUnavailableText() {
+  const lang = (typeof currentLang !== 'undefined') ? currentLang : 'uk';
+  if (lang === 'ru') return 'Эта услуга временно недоступна';
+  if (lang === 'en') return 'This service is temporarily unavailable';
+  return 'Ця послуга тимчасово недоступна';
+}
+
+function serviceKeyForPack(p) {
+  const s = String(p || '');
+  if (!s) return '';
+  if (s.includes('VIP Сквад') || s.includes('VIP Завойовник') || s.includes('VIP Імператор') || /\bVIP\b/.test(s)) return 'vip';
+  if (s.includes('Бонус Пасс') || s.includes('Bonus Pass')) return 'bonus_pass';
+  if (s.includes('Royal Pass Plus') || s.includes('RP+')) return 'rp_plus';
+  if (s.includes('Royal Pass')) return 'rp';
+  if (s.includes('Prime Plus')) return 'prime_plus';
+  if (s.includes('Prime')) return 'prime';
+  if (s.includes('Набір Підйом')) return 'rise';
+  if (s.includes('Stars (бонус)')) return 'tg_stars';
+  if (s.includes('UC Free (бонус)')) return 'bonus';
+  if (/\d+\s*UC/.test(s)) return 'uc';
+  return '';
+}
+
+function packVisible(p) { return svcVisible(serviceKeyForPack(p)); }
+
+function blockIfHidden(key) {
+  if (svcVisible(key)) return false;
+  toast(svcUnavailableText(), 'error');
+  return true;
+}
+
+function _hideEl(el, hidden) {
+  if (!el) return;
+  el.classList.toggle('svc-off', !!hidden);
+}
+
+function _onclickOf(el) { return String(el.getAttribute('onclick') || ''); }
+
+function applyShopVisibility() {
+  document.querySelectorAll('#shopCats .group-card').forEach(card => {
+    const oc = _onclickOf(card);
+    if (oc.includes("showGroup('pubg')")) _hideEl(card, !PUBG_VIS_KEYS.some(svcVisible));
+    if (oc.includes("showGroup('tg')")) _hideEl(card, !svcVisible('tg_stars') && !svcVisible('tg_premium'));
+  });
+  document.querySelectorAll('#subCatsList .subcat-card').forEach(card => {
+    const oc = _onclickOf(card);
+    let key = '';
+    if (oc.includes('showUCSizes') || oc.includes("showPacks('uc")) key = 'uc';
+    else if (oc.includes("showPacks('primeplus')")) key = 'prime_plus';
+    else if (oc.includes("showPacks('prime')")) key = 'prime';
+    else if (oc.includes("showPacks('rise')")) key = 'rise';
+    else if (oc.includes("showPacks('rpplus')")) key = 'rp_plus';
+    else if (oc.includes("showPacks('rp')")) key = 'rp';
+    else if (oc.includes("showPacks('bonuspass')")) key = 'bonus_pass';
+    else if (oc.includes("showTgShop('stars')")) key = 'tg_stars';
+    else if (oc.includes("showTgShop('premium')")) key = 'tg_premium';
+    if (key) _hideEl(card, !svcVisible(key));
+  });
+  const repeat = document.getElementById('repeatOrderCard');
+  if (repeat && typeof lastUcOrder !== 'undefined' && lastUcOrder && lastUcOrder.pack && !packVisible(lastUcOrder.pack)) {
+    repeat.style.display = 'none';
+  }
+  const ucCalc = document.getElementById('ucCalcCard');
+  if (ucCalc && !svcVisible('uc')) ucCalc.style.display = 'none';
+}
+
+function applyServiceVisibilityUi() {
+  SVC_PANE_KEYS.forEach(svc => {
+    const hidden = !svcVisible(svc);
+    _hideEl(document.querySelector('#svcTabs .sub-tab[data-svc="' + svc + '"]'), hidden);
+    const pane = document.getElementById('svc-' + svc);
+    if (pane) pane.classList.toggle('svc-off', hidden);
+  });
+  document.querySelectorAll('#svcCatBar .pill-tab').forEach(pill => {
+    const cat = pill.dataset.svcCat;
+    const list = (SVC_CATS[cat] || []).filter(s => SVC_PANE_KEYS.indexOf(s) !== -1);
+    _hideEl(pill, list.length > 0 && !list.some(svcVisible));
+  });
+  const anySvc = SVC_PANE_KEYS.some(svcVisible);
+  _hideEl(document.querySelector('.nav-item[data-tab="services"]'), !anySvc);
+  _hideEl(document.querySelector('.nav-item[data-tab="shop"]'), !SHOP_VIS_KEYS.some(svcVisible));
+
+  _hideEl(document.querySelector('#profilePillBar .pill-tab[data-ptab="achs"]'), !svcVisible('achievements'));
+  _hideEl(document.querySelector('#profilePillBar .pill-tab[data-ptab="vip"]'), !svcVisible('vip'));
+  _hideEl(document.getElementById('pVipBadgeRow'), !svcVisible('vip'));
+  _hideEl(document.getElementById('checkinCard'), !svcVisible('checkin'));
+
+  if (typeof applyShopVisibility === 'function') applyShopVisibility();
+
+  const svcTab = document.getElementById('tab-services');
+  if (svcTab && svcTab.classList.contains('active')) {
+    const current = recalledPill('svc-pane', 'bonus');
+    if (!anySvc) {
+      activateMiniTab('shop');
+    } else if (!svcVisible(current)) {
+      const cat = recalledPill('svc-cat', 'games');
+      const inCat = (SVC_CATS[cat] || []).find(svcVisible);
+      const next = inCat || SVC_PANE_KEYS.find(svcVisible);
+      if (next) activateServicePane(next, inCat ? { cat } : { cat: 'all' });
+    }
+  }
+  const profTab = document.getElementById('tab-profile');
+  if (profTab && profTab.classList.contains('active')) {
+    const pp = recalledPill('profile-pane', 'profile');
+    if ((pp === 'achs' && !svcVisible('achievements')) || (pp === 'vip' && !svcVisible('vip'))) switchProfilePane('profile');
+  }
+  const shopTab = document.getElementById('tab-shop');
+  if (shopTab && shopTab.classList.contains('active') && typeof resetShop === 'function') {
+    const packsEl = document.getElementById('shopPacks');
+    const tgEl = document.getElementById('shopTg');
+    const sub = document.getElementById('shopSubCats');
+    const catKey = CAT_VIS_KEY[curCat] || '';
+    if (packsEl && packsEl.style.display !== 'none' && catKey && !svcVisible(catKey)) resetShop();
+    else if (tgEl && tgEl.style.display !== 'none' && typeof curTgCat !== 'undefined' && !svcVisible(curTgCat === 'premium' ? 'tg_premium' : 'tg_stars')) resetShop();
+    else if (sub && sub.style.display !== 'none' && typeof curGroup !== 'undefined') {
+      if (curGroup === 'pubg' && !PUBG_VIS_KEYS.some(svcVisible)) resetShop();
+      if (curGroup === 'tg' && !svcVisible('tg_stars') && !svcVisible('tg_premium')) resetShop();
+    }
+  }
+}
+
+function applyServiceVisibilityPayload(r) {
+  if (!r || !r.ok) return;
+  if (r.visible && typeof r.visible === 'object') {
+    serviceVisibility = Object.assign({}, r.visible);
+  } else if (Array.isArray(r.hidden)) {
+    serviceVisibility = {};
+    r.hidden.forEach(k => { serviceVisibility[k] = false; });
+  }
+  applyServiceVisibilityUi();
+  if (typeof renderPopular === 'function' && typeof prices !== 'undefined' && Object.keys(prices || {}).length) {
+    try { renderPopular(); } catch (e) {}
+  }
+}
+
+let _svcVisPromise = null;
+function loadServiceVisibility() {
+  _svcVisPromise = api('/api/service-visibility').then(r => { applyServiceVisibilityPayload(r); return r; }).catch(() => null);
+  return _svcVisPromise;
+}
+
+let _adminVisServices = [];
+async function loadAdminVisibility() {
+  const box = document.getElementById('adminVisibilityList');
+  if (!box) return;
+  const r = await api('/api/admin/service-visibility');
+  if (!r || !r.ok) {
+    box.innerHTML = '<div class="empty">' + esc((r && r.error) || 'Не вдалося завантажити') + '</div>';
+    return;
+  }
+  _adminVisServices = r.services || [];
+  renderAdminVisibility();
+}
+
+function renderAdminVisibility() {
+  const box = document.getElementById('adminVisibilityList');
+  if (!box) return;
+  const groups = [];
+  _adminVisServices.forEach(s => {
+    let g = groups.find(x => x.key === s.group);
+    if (!g) { g = { key: s.group, label: s.group_label, items: [] }; groups.push(g); }
+    g.items.push(s);
+  });
+  box.innerHTML = groups.map(g => `
+    <div class="section-title" style="font-size:13px">${esc(g.label)}</div>
+    ${g.items.map(s => `
+      <div class="svc-vis-row">
+        <div class="svc-vis-name">${esc(s.label)}</div>
+        <button type="button" class="svc-vis-toggle ${s.visible ? 'on' : 'off'}" onclick="toggleServiceVisibility('${esc(s.key)}', ${s.visible ? 'false' : 'true'})" aria-pressed="${s.visible ? 'true' : 'false'}">
+          <span class="svc-vis-dot"></span>${s.visible ? 'Показано' : 'Приховано'}
+        </button>
+      </div>`).join('')}
+  `).join('') + `
+    <button class="btn-ghost btn" style="width:100%;margin-top:12px" onclick="showAllServices()">👁 Показати всі послуги</button>`;
+}
+
+async function toggleServiceVisibility(key, visible) {
+  const r = await api('/api/admin/service-visibility', 'POST', { key, visible: !!visible });
+  if (!r || !r.ok) { toast((r && r.error) || 'Помилка', 'error'); return; }
+  _adminVisServices = r.services || [];
+  renderAdminVisibility();
+  applyServiceVisibilityPayload(r);
+  toast(visible ? 'Послугу показано користувачам' : 'Послугу приховано від користувачів', 'success');
+}
+
+async function showAllServices() {
+  const services = {};
+  _adminVisServices.forEach(s => { services[s.key] = true; });
+  const r = await api('/api/admin/service-visibility', 'POST', { services });
+  if (!r || !r.ok) { toast((r && r.error) || 'Помилка', 'error'); return; }
+  _adminVisServices = r.services || [];
+  renderAdminVisibility();
+  applyServiceVisibilityPayload(r);
+  toast('Усі послуги показано', 'success');
+}
+
 </script>
 </body>
 </html>
