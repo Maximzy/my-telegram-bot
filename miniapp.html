@@ -1606,6 +1606,31 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
         <input type="number" id="fragmentMarkupInput" min="0" max="500" step="0.1" placeholder="0" style="margin-bottom:10px">
         <button class="btn-ghost btn" style="width:100%;margin-bottom:10px" onclick="saveFragmentPricing()">💾 Зберегти автоціну Fragment</button>
         <div class="divider"></div>
+        <div style="font-weight:700;font-size:16px;margin:8px 0">🧩 Автовидача Fragment (Stars / Premium)</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Автоматично надсилає Telegram Stars і Premium покупцю через Fragment після підтвердження оплати. Якщо щось піде не так, замовлення лишається на ручну видачу, а ви отримаєте повідомлення.</div>
+        <div id="fragmentDeliveryBox" class="card" style="padding:12px 14px;margin-bottom:10px"><div class="muted-text">Завантаження...</div></div>
+        <button class="btn-ghost btn" style="width:100%;margin-bottom:10px" id="fragmentDeliveryToggleBtn" onclick="toggleFragmentDelivery()">⏯ Увімкнути / вимкнути автовидачу</button>
+        <div id="fragmentDeliveryList" style="margin-bottom:10px"></div>
+        <div class="card" style="padding:12px 14px;margin-bottom:10px">
+          <div style="font-weight:700;font-size:14px;margin-bottom:6px">🧪 Тестова відправка</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45">Надішліть Stars або Premium собі чи будь-якому username, щоб перевірити, що Fragment працює. Це реальна покупка за TON з вашого гаманця.</div>
+          <input type="text" id="fragmentTestRecipient" placeholder="@username" autocomplete="off" style="margin-bottom:8px">
+          <div style="display:flex;gap:8px;margin-bottom:8px">
+            <select id="fragmentTestType" onchange="onFragmentTestTypeChange()" style="flex:1">
+              <option value="stars">⭐ Stars</option>
+              <option value="premium">💎 Premium</option>
+            </select>
+            <input type="number" id="fragmentTestAmount" min="50" step="1" value="50" inputmode="numeric" style="flex:1">
+            <select id="fragmentTestMonths" style="flex:1;display:none">
+              <option value="3">3 міс.</option>
+              <option value="6">6 міс.</option>
+              <option value="12">12 міс.</option>
+            </select>
+          </div>
+          <button class="btn" style="width:100%" id="fragmentTestSendBtn" onclick="fragmentTestSend()">🧪 Тестова відправка</button>
+          <div id="fragmentTestResult" style="font-size:12px;margin-top:8px;line-height:1.45"></div>
+        </div>
+        <div class="divider"></div>
         <button class="btn" onclick="doSaveTgPrices()">💾 Зберегти всі зміни</button>
       </div>
 
@@ -4357,7 +4382,7 @@ function loadAdminPane(tab) {
   else if (tab === 'aprices') { Promise.all([loadAPrices(), loadAutoPricing()]); }
   else if (tab === 'apointsprices') loadAPointsPrices();
   else if (tab === 'acards') { loadACards(); loadACryptoWallets(); }
-  else if (tab === 'atgprices') { loadATgPrices(); loadFragmentAdmin(); }
+  else if (tab === 'atgprices') { loadATgPrices(); loadFragmentAdmin(); loadFragmentDelivery(); }
   else if (tab === 'areviews') loadAReviews();
   else if (tab === 'awheel') Promise.all([loadPendingWheels(), loadWheelHistory()]);
   else if (tab === 'atickets') loadATickets();
@@ -8891,6 +8916,106 @@ async function saveFragmentPricing() {
   const r = await api('/api/admin/save-fragment-pricing', 'POST', { enabled, markup_pct: markup });
   if (r.ok) { toast(r.message || 'Збережено', 'success'); loadFragmentAdmin(); loadATgPrices(); }
   else toast(r.error || 'Помилка', 'error');
+}
+
+// ─── FRAGMENT AUTO-DELIVERY ADMIN ───────────────────────────────────────────
+let _fragmentDeliveryEnabled = false;
+const FRAGMENT_DELIVERY_STATUS_UA = {
+  delivered: '✅ Видано',
+  processing: '⏳ Виконується',
+  manual: '🖐 Ручна видача',
+  failed: '❌ Помилка',
+  uncertain: '⚠️ Результат невідомий'
+};
+function renderFragmentDelivery(payload) {
+  const box = document.getElementById('fragmentDeliveryBox');
+  const list = document.getElementById('fragmentDeliveryList');
+  const btn = document.getElementById('fragmentDeliveryToggleBtn');
+  if (!box) return;
+  if (!payload || payload.ok === false && !payload.recent) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--muted)">${esc((payload && payload.error) || 'Не вдалося завантажити статус')}</div>`;
+    return;
+  }
+  _fragmentDeliveryEnabled = !!payload.enabled;
+  const starsCap = payload.max_order_stars ? `${esc(String(payload.max_order_stars))} ⭐` : 'не задано';
+  const tonCap = payload.max_order_ton ? `${esc(String(payload.max_order_ton))} TON` : 'не задано';
+  box.innerHTML = `
+    <div style="font-size:13px;line-height:1.6">
+      <div>Стан: <b>${payload.enabled ? '🟢 Увімкнено' : '⚪ Вимкнено'}</b></div>
+      <div>Налаштовано: <b>${payload.configured ? '✅ Так' : '❌ Ні (додайте seed або API key на Render)'}</b></div>
+      <div>Провайдер: <b>${esc(payload.provider || 'fragment_space')}</b></div>
+      <div>Ліміт на замовлення: ${starsCap} · ${tonCap}</div>
+    </div>`;
+  if (btn) btn.textContent = payload.enabled ? '⏸ Вимкнути автовидачу' : '▶️ Увімкнути автовидачу';
+  if (!list) return;
+  const rows = Array.isArray(payload.recent) ? payload.recent : [];
+  if (!rows.length) {
+    list.innerHTML = '<div style="font-size:12px;color:var(--muted)">Поки немає автоматичних видач.</div>';
+    return;
+  }
+  list.innerHTML = rows.map(d => {
+    const testMark = d.is_test ? '🧪 ' : '';
+    const what = d.kind === 'premium' ? `Premium ${esc(String(d.months || ''))} міс.` : `${esc(String(d.quantity || 0))} ⭐`;
+    const retry = d.can_retry ? `<button class="btn-ghost btn" style="margin-top:6px;width:100%" onclick="retryFragmentDelivery('${esc(d.order_id)}')">🔁 Повторити видачу Fragment</button>` : '';
+    const err = d.error ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(d.error)}</div>` : '';
+    return `<div class="card" style="padding:10px 12px;margin-bottom:6px">
+      <div style="font-size:13px"><b>${testMark}${esc(d.order_id)}</b> · ${what} · @${esc(d.recipient || '—')}</div>
+      <div style="font-size:12px">${FRAGMENT_DELIVERY_STATUS_UA[d.status] || esc(d.status || '')} · ${esc(d.provider || '')} · ${esc(d.updated_at || '')}</div>
+      ${err}${retry}
+    </div>`;
+  }).join('');
+}
+async function loadFragmentDelivery() {
+  const r = await api('/api/admin/fragment-delivery');
+  renderFragmentDelivery(r || {});
+}
+async function toggleFragmentDelivery() {
+  const r = await api('/api/admin/fragment-delivery/toggle', 'POST', { enabled: !_fragmentDeliveryEnabled });
+  if (r && r.ok) { toast(r.message || 'Збережено', 'success'); renderFragmentDelivery(r); }
+  else toast((r && r.error) || 'Помилка', 'error');
+}
+async function retryFragmentDelivery(orderId) {
+  if (!confirm('Повторити видачу через Fragment для замовлення ' + orderId + '?')) return;
+  const r = await api('/api/admin/fragment-delivery/retry', 'POST', { order_id: orderId });
+  if (r && r.ok) toast(r.message || 'Видано', 'success');
+  else toast((r && r.error) || 'Не вдалося видати', 'error');
+  if (r && r.recent) renderFragmentDelivery(Object.assign({}, r, { ok: true }));
+  else loadFragmentDelivery();
+}
+
+function onFragmentTestTypeChange() {
+  const type = document.getElementById('fragmentTestType')?.value || 'stars';
+  const amount = document.getElementById('fragmentTestAmount');
+  const months = document.getElementById('fragmentTestMonths');
+  if (amount) amount.style.display = type === 'premium' ? 'none' : '';
+  if (months) months.style.display = type === 'premium' ? '' : 'none';
+}
+async function fragmentTestSend() {
+  const recipient = String(document.getElementById('fragmentTestRecipient')?.value || '').trim();
+  const type = document.getElementById('fragmentTestType')?.value || 'stars';
+  const amount = type === 'premium'
+    ? parseInt(document.getElementById('fragmentTestMonths')?.value || '3', 10)
+    : parseInt(document.getElementById('fragmentTestAmount')?.value || '0', 10);
+  const out = document.getElementById('fragmentTestResult');
+  if (!recipient) { toast('Вкажіть @username отримувача', 'error'); return; }
+  const what = type === 'premium' ? `Telegram Premium на ${amount} міс.` : `${amount} ⭐ Stars`;
+  if (!confirm(`Надіслати ${what} користувачу ${recipient}?
+
+Це реальна покупка за TON з вашого гаманця.`)) return;
+  const btn = document.getElementById('fragmentTestSendBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Відправляємо...'; }
+  if (out) out.innerHTML = '<span style="color:var(--muted)">Виконується...</span>';
+  let r = null;
+  try {
+    r = await api('/api/admin/fragment/test-send', 'POST', { recipient_username: recipient, product_type: type, amount });
+  } catch (e) { r = { ok: false, error: 'Помилка мережі' }; }
+  if (btn) { btn.disabled = false; btn.textContent = '🧪 Тестова відправка'; }
+  if (out) {
+    if (r && r.ok) out.innerHTML = `<span style="color:#4ade80">✅ ${esc(r.message || 'Відправлено')}</span>`;
+    else out.innerHTML = `<span style="color:#f87171">❌ ${esc((r && r.error) || 'Не вдалося відправити')}</span>`;
+  }
+  if (r && r.ok) toast(r.message || 'Відправлено', 'success');
+  loadFragmentDelivery();
 }
 
 // ─── SALES ADMIN ────────────────────────────────────────────────────────────
