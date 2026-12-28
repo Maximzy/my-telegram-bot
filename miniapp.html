@@ -812,7 +812,7 @@ html,body{overscroll-behavior-y:contain}
         <div class="nezuko-mood-emoji" id="nezukoMoodEmoji">🌸</div>
         <div>
           <div class="nezuko-mood-text" id="nezukoMoodText" data-i18n="str_9">Незуко чекає на твоє замовлення!</div>
-          <div class="nezuko-mood-sub" id="nezukoMoodSub"><span data-i18n="mood_sub">Настрій магазину • онлайн:</span> <span id="nezukoOnlineCnt">—</span></div>
+          <div class="nezuko-mood-sub" id="nezukoMoodSub" data-i18n="mood_sub">Настрій магазину</div>
         </div>
       </div>
       <div class="ny-banner" id="nyBanner" style="display:none">
@@ -2406,7 +2406,7 @@ function blockIfHidden(key) {
 const I18N = {
   "uk": {
 
-    "mood_sub": "Настрій магазину • онлайн:",
+    "mood_sub": "Настрій магазину",
     "calc_hint_html": "Введіть бюджет — я знайду<br>найвигіднішу комбінацію паків",
     "sale_cats": "Категорії: {cats}{exp}",
     "sale_until": " · до {date}",
@@ -2781,7 +2781,7 @@ const I18N = {
     "str_238": "Купити зараз",
     "str_239": "Збережено:",
     "str_240": "Видалити",
-    "str_241": "Настрій магазину • онлайн:",
+    "str_241": "Настрій магазину",
     "str_242": "Введіть бюджет — я знайду найвигіднішу комбінацію паків",
     "s_100": "100 грн",
     "s_200": "200 грн",
@@ -2909,7 +2909,7 @@ const I18N = {
   },
   "ru": {
 
-    "mood_sub": "Настроение магазина • онлайн:",
+    "mood_sub": "Настроение магазина",
     "calc_hint_html": "Введите бюджет — я найду<br>самую выгодную комбинацию паков",
     "sale_cats": "Категории: {cats}{exp}",
     "sale_until": " · до {date}",
@@ -3284,7 +3284,7 @@ const I18N = {
     "str_238": "Купить сейчас",
     "str_239": "Сохранено:",
     "str_240": "Удалить",
-    "str_241": "Настроение магазина • онлайн:",
+    "str_241": "Настроение магазина",
     "str_242": "Введите бюджет — я найду самую выгодную комбинацию паков",
     "s_100": "100 грн",
     "s_200": "200 грн",
@@ -3412,7 +3412,7 @@ const I18N = {
   },
   "en": {
 
-    "mood_sub": "Shop mood • online:",
+    "mood_sub": "Shop mood",
     "calc_hint_html": "Enter a budget — I will find<br>the best pack combination",
     "sale_cats": "Categories: {cats}{exp}",
     "sale_until": " · until {date}",
@@ -3787,7 +3787,7 @@ const I18N = {
     "str_238": "Buy now",
     "str_239": "Saved:",
     "str_240": "Delete",
-    "str_241": "Shop mood • online:",
+    "str_241": "Shop mood",
     "str_242": "Enter a budget — I will find the best pack combination",
     "s_100": "100 UAH",
     "s_200": "200 UAH",
@@ -4610,10 +4610,6 @@ function startSSE() {
           if (!line) continue;
           try {
             const d = JSON.parse(line.slice(6));
-            if (d.online !== undefined) {
-              const nz = document.getElementById('nezukoOnlineCnt');
-              if (nz) nz.textContent = d.online;
-            }
             if (d.mood) updateNezukoMood(d.mood);
             if (d.notifications && d.notifications.length) {
               d.notifications.forEach(n => showPushNotif(n.message, n.type));

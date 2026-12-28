@@ -21,6 +21,7 @@ CATEGORY = "gift_cert"
 STATUSES = ("active", "redeemed", "disabled", "expired")
 REDEEM_MAX_FAILS = 5
 REDEEM_WINDOW_SEC = 15 * 60
+REDEEM_PAUSED_ERROR = "Забагато невдалих спроб. Зачекайте і спробуйте знову."
 EXPIRY_DAYS = 365
 
 _ctx: dict = {}
@@ -406,6 +407,17 @@ def _clear_redeem_attempts(uid):
         pass
 
 
+def _paused_redeem_result(remaining=None):
+    payload = {
+        "ok": False,
+        "paused": True,
+        "error": REDEEM_PAUSED_ERROR,
+    }
+    if remaining is not None:
+        payload["retry_after_sec"] = remaining
+    return payload
+
+
 def redeem(user_id, code, lang_error=None):
     """Redeem a code once. Credits gift_balances in the same transaction."""
     uid = _as_int(user_id, 0)
@@ -414,23 +426,13 @@ def redeem(user_id, code, lang_error=None):
     now = _now()
     remaining = redeem_pause_remaining(uid, now)
     if remaining > 0:
-        minutes = max(1, int(math.ceil(remaining / 60.0)))
-        return {
-            "ok": False,
-            "paused": True,
-            "retry_after_sec": remaining,
-            "error": f"Забагато невдалих спроб. Зачекайте {minutes} хв і спробуйте знову.",
-        }
+        return _paused_redeem_result(remaining)
 
     normalized = normalize_code(code)
     if not CODE_RE.match(normalized):
         fails, paused = _record_failed_redeem(uid, now)
         if paused:
-            return {
-                "ok": False,
-                "paused": True,
-                "error": "Забагато невдалих спроб. Зачекайте 15 хв і спробуйте знову.",
-            }
+            return _paused_redeem_result()
         left = max(0, REDEEM_MAX_FAILS - fails)
         return {"ok": False, "error": f"Невірний код сертифіката. Залишилось спроб: {left}."}
 
@@ -488,11 +490,7 @@ def redeem(user_id, code, lang_error=None):
     current = result.get("current")
     fails, paused = _record_failed_redeem(uid, now)
     if paused:
-        return {
-            "ok": False,
-            "paused": True,
-            "error": "Забагато невдалих спроб. Зачекайте 15 хв і спробуйте знову.",
-        }
+        return _paused_redeem_result()
     if not current:
         left = max(0, REDEEM_MAX_FAILS - fails)
         return {"ok": False, "error": f"Сертифікат не знайдено. Залишилось спроб: {left}."}

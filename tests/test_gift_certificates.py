@@ -220,6 +220,47 @@ class GiftCertificateTests(unittest.TestCase):
         self.assertEqual(status, 429, payload)
         self.assertTrue(payload.get("paused"))
 
+    def test_paused_redeem_hides_code_status(self):
+        used = self._issue("GIFTPAUSEU", BUYER, 100)
+        first = self.gifts.redeem(BUYER, used["code"])
+        self.assertTrue(first.get("ok"), first)
+        disabled_cert = self._issue("GIFTPAUSED", BUYER, 200)
+        disabled = self.gifts.admin_disable(disabled_cert["code"])
+        self.assertTrue(disabled.get("ok"), disabled)
+
+        for i in range(5):
+            failed = self.gifts.redeem(OTHER, f"NZK-EEEE-EEE{i}")
+            self.assertFalse(failed.get("ok"), failed)
+
+        leaks = ("не знайдено", "вимкнено", "використано", "закінчився", "Невірний код")
+        errors = []
+        for code in ("NZK-FFFF-GGGG", used["code"], disabled_cert["code"], "bad-code"):
+            result = self.gifts.redeem(OTHER, code)
+            self.assertFalse(result.get("ok"), result)
+            self.assertTrue(result.get("paused"), result)
+            err = result.get("error") or ""
+            errors.append(err)
+            for leak in leaks:
+                self.assertNotIn(leak, err, result)
+        self.assertEqual(len(set(errors)), 1, errors)
+
+        api_errors = []
+        for code in ("NZK-FFFF-GGGG", used["code"], disabled_cert["code"]):
+            status, payload = self.req(
+                "/api/gift-certificates/redeem",
+                method="POST",
+                body={"user_id": OTHER, "code": code},
+                user=OTHER,
+            )
+            self.assertEqual(status, 429, payload)
+            self.assertTrue(payload.get("paused"), payload)
+            err = payload.get("error") or ""
+            api_errors.append(err)
+            for leak in leaks:
+                self.assertNotIn(leak, err, payload)
+        self.assertEqual(len(set(api_errors)), 1, api_errors)
+        self.assertEqual(api_errors[0], errors[0])
+
     def test_spend_only_no_withdraw_and_no_buying_certs(self):
         self.main.db_exec(
             "INSERT OR REPLACE INTO gift_balances (user_id, balance_uah, updated_at) VALUES (?,?,?)",
