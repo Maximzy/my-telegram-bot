@@ -930,8 +930,8 @@ html,body{overscroll-behavior-y:contain}
       <div class="card">
         <div class="section-title" style="margin-top:0" data-i18n="order_summary_title">Замовлення</div>
         <div style="font-size:14px;margin-bottom:4px" id="payPackName"></div>
-        <div style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
-        <div style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
+        <div id="payPidRow" style="font-size:12px;color:var(--muted)"><span data-i18n="player_id_lbl">ID гравця:</span> <span id="payPid"></span></div>
+        <div id="payNickRow" style="font-size:12px;color:var(--muted)"><span data-i18n="nick_lbl">Нік:</span> <span id="payNick"></span></div>
         <div class="divider"></div>
         <div style="font-size:26px;font-weight:900;color:var(--acc)" id="payAmt"></div>
         <div style="font-size:12px;color:var(--success);min-height:16px;margin-top:2px" id="payDisc"></div>
@@ -5530,6 +5530,13 @@ function setVipPayExtrasVisible(visible) {
 function backFromPay() {
   bumpUiNav();
   document.getElementById('shopPay').style.display = 'none';
+  if (typeof _giftCertCardCheckout !== 'undefined' && _giftCertCardCheckout) {
+    _giftCertCardCheckout = false;
+    setGiftCertCheckoutUi(false);
+    hideAllShopScreens();
+    openServicePane('certs');
+    return;
+  }
   if (vipCheckoutActive) {
     vipCheckoutActive = false;
     setVipPayExtrasVisible(true);
@@ -5619,6 +5626,8 @@ function confirmMix() { goToPaymentDirect(); }
 
 function goToPaymentDirect() {
   vipCheckoutActive = false;
+  _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   setVipPayExtrasVisible(true);
   bumpUiNav();
   const gid = document.getElementById('gameIdInput').value.trim();
@@ -5923,7 +5932,49 @@ function applyDonePayUi(needsManual) {
   }
 }
 
+async function submitGiftCertCardOrder() {
+  const token = currentUiNav();
+  const btn = document.getElementById('payBtn');
+  btn.disabled = true; btn.textContent = t('sending');
+  const proof = await collectReceiptProof('pay');
+  if (!proof.ok) {
+    btn.disabled = false; btn.textContent = paySubmitLabel('pay');
+    toast(proof.error, 'error');
+    return;
+  }
+  const payload = {
+    user_id: uid, username: uname, amount_uah: _giftCertAmount, payment_method: 'card',
+    ...paymentPayloadFields(), ...proof.payload
+  };
+  const r = await api('/api/gift-certificates/buy', 'POST', payload);
+  btn.disabled = false; btn.textContent = paySubmitLabel('pay');
+  if (!r.ok) { toast(r.error || 'Помилка', 'error'); return; }
+  clearReceiptInputs('pay');
+  if (!canApplyShopNav(token, 'shopPay')) {
+    toast('Замовлення створено', 'success');
+    return;
+  }
+  const donePayInfo = document.getElementById('donePayInfo');
+  const donePayAmt = document.getElementById('donePayAmt');
+  const donePayDisc = document.getElementById('donePayDisc');
+  if (donePayAmt) donePayAmt.textContent = money(r.amount_uah || _giftCertAmount);
+  if (donePayDisc) donePayDisc.textContent = '';
+  if (donePayInfo) donePayInfo.style.display = 'block';
+  document.getElementById('shopPay').style.display = 'none';
+  document.getElementById('doneId').textContent = r.order_id;
+  applyDonePayUi(cardRequiresReceipt(selectedPayCard()));
+  const hint = document.getElementById('donePayHint');
+  if (hint && !cardRequiresReceipt(selectedPayCard())) {
+    hint.textContent = t('check_pay');
+  }
+  showWithAnim(document.getElementById('shopDone'));
+}
+
 async function submitOrder() {
+  if (typeof _giftCertCardCheckout !== 'undefined' && _giftCertCardCheckout) {
+    await submitGiftCertCardOrder();
+    return;
+  }
   const token = currentUiNav();
   const btn = document.getElementById('payBtn');
   btn.disabled = true; btn.textContent = t('sending');
@@ -6051,6 +6102,9 @@ async function verifyPaymentFromMiniApp() {
 }
 
 function resetShop() {
+  const backToCerts = typeof _giftCertCardCheckout !== 'undefined' && !!_giftCertCardCheckout;
+  if (typeof _giftCertCardCheckout !== 'undefined') _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   vipCheckoutActive = false;
   setVipPayExtrasVisible(true);
   bumpUiNav();
@@ -6079,6 +6133,11 @@ function resetShop() {
   curTgCat = null; curTgPack = null; tgStarsAmount = 0;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
   clearAllReceiptInputs();
+  if (backToCerts) {
+    hideAllShopScreens();
+    openServicePane('certs');
+    return;
+  }
   if (pricesFetchedAt && (Date.now() - pricesFetchedAt) < PRICES_FRESH_MS && Object.keys(prices).length) {
     renderPopular();
   } else {
@@ -8574,6 +8633,19 @@ var _payGiftBalance = 0;
 var _tgPayGiftBalance = 0;
 var _giftCertAmount = 0;
 var _giftCertState = null;
+var _giftCertCardCheckout = false;
+
+function setGiftCertCheckoutUi(on) {
+  const pidRow = document.getElementById('payPidRow');
+  const nickRow = document.getElementById('payNickRow');
+  if (pidRow) pidRow.style.display = on ? 'none' : '';
+  if (nickRow) nickRow.style.display = on ? 'none' : '';
+  ['payDiscountBox', 'payPointsBox', 'payReferralBox', 'payGiftBalBox', 'payReviewDiscountBadge', 'payGiftBox'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (el && on) el.style.display = 'none';
+  });
+  setVipPayExtrasVisible(!on);
+}
 
 function giftCheckoutPayload(kind) {
   const chk = document.getElementById(kind === 'tg' ? 'tgPayUseGiftBal' : 'payUseGiftBal');
@@ -8666,8 +8738,30 @@ function selectGiftCertAmount(amount) {
   if (hint) hint.textContent = _giftCertAmount ? (_giftCertAmount + ' грн') : '';
 }
 
+function startGiftCertCardPay() {
+  if (!_giftCertAmount) { toast('Оберіть номінал', 'error'); return; }
+  _giftCertCardCheckout = true;
+  vipCheckoutActive = false;
+  bumpUiNav();
+  hideAllShopScreens();
+  const pack = '🎁 Сертифікат ' + _giftCertAmount + ' грн';
+  const packEl = document.getElementById('payPackName');
+  const amtEl = document.getElementById('payAmt');
+  const discEl = document.getElementById('payDisc');
+  if (packEl) packEl.textContent = pack;
+  if (amtEl) amtEl.textContent = money(_giftCertAmount);
+  if (discEl) discEl.textContent = '';
+  setPayBasePayable(_giftCertAmount);
+  setGiftCertCheckoutUi(true);
+  resetGiftMode();
+  loadPayCards();
+  showWithAnim(document.getElementById('shopPay'));
+  activateMiniTab('shop');
+}
+
 async function buyGiftCert(method) {
   if (!_giftCertAmount) { toast('Оберіть номінал', 'error'); return; }
+  if (method === 'card') { startGiftCertCardPay(); return; }
   const payload = { user_id: uid, username: uname, amount_uah: _giftCertAmount, payment_method: method };
   const r = await api('/api/gift-certificates/buy', 'POST', payload);
   const hint = document.getElementById('giftCertPayHint');
@@ -8685,8 +8779,6 @@ async function buyGiftCert(method) {
       '. Memo: ' + (r.crypto_payment.memo || r.order_id || '');
   } else if (method === 'stars') {
     text += 'Інвойс Stars: ' + (r.stars || '') + '⭐. Якщо вікно оплати не відкрилось, оплатіть через бота /gift.';
-  } else {
-    text += 'Оплатіть ' + (r.amount_uah || '') + ' грн карткою, потім перевірте оплату в замовленнях.';
   }
   if (hint) hint.textContent = text;
   toast('Замовлення створено', 'success');
@@ -10735,6 +10827,8 @@ async function buyVipPack(pack) {
   if (!base) { toast('Ціна VIP ще завантажується', 'error'); return; }
   curPack = pack;
   mixExtra = []; mixCounts = {}; mixFinalPack = ''; mixFinalAmount = 0;
+  _giftCertCardCheckout = false;
+  setGiftCertCheckoutUi(false);
   vipCheckoutActive = true;
   const pid = String(uid);
   const nick = 'VIP';

@@ -467,6 +467,28 @@ class GiftCertificateTests(unittest.TestCase):
         self.assertIn("/api/gift-certificates/redeem", html)
         self.assertIn("agiftcerts", html)
 
+    def test_miniapp_card_buy_reuses_shop_payment_screen(self):
+        html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+        self.assertIn('id="shopPay"', html)
+        self.assertIn('id="payCardDisplay"', html)
+        self.assertIn('id="payBtn"', html)
+        self.assertIn('id="verifyPayBtn"', html)
+        self.assertIn("/api/payment-cards", html)
+        self.assertIn("/api/verify-payment", html)
+        buy_fn = html.split("async function buyGiftCert(method)", 1)[1].split("async function redeemGiftCert()", 1)[0]
+        self.assertIn("startGiftCertCardPay", buy_fn)
+        self.assertNotIn("Оплатіть ' + (r.amount_uah || '') + ' грн карткою", buy_fn)
+        start_fn = html.split("function startGiftCertCardPay()", 1)[1].split("async function buyGiftCert(method)", 1)[0]
+        self.assertIn("shopPay", start_fn)
+        self.assertIn("loadPayCards()", start_fn)
+        self.assertIn("payCardDisplay", html)
+        submit_fn = html.split("async function submitOrder()", 1)[1].split("async function verifyPaymentFromMiniApp()", 1)[0]
+        self.assertIn("_giftCertCardCheckout", submit_fn)
+        self.assertIn("/api/gift-certificates/buy", html)
+        self.assertIn("paymentPayloadFields()", html)
+        verify_fn = html.split("async function verifyPaymentFromMiniApp()", 1)[1].split("function resetShop()", 1)[0]
+        self.assertIn("/api/verify-payment", verify_fn)
+
 
 if __name__ == "__main__":
     unittest.main()
