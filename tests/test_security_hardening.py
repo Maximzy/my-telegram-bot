@@ -134,6 +134,9 @@ class SecurityHardeningTests(unittest.TestCase):
             m._rl_admin_global_lockout["until"] = 0
         type(self).sent = []
         m.db_exec("DELETE FROM orders WHERE id LIKE 'T19%'")
+        # Other test modules share the same SQLite DB under `unittest discover`; their leftover
+        # pending orders must not make this module's Monobank amounts look ambiguous.
+        m.db_exec("UPDATE orders SET status='cancelled' WHERE status='pending'")
 
     def tearDown(self):
         self.main.ADMIN_PASSWORD = self._saved_admin_pw
@@ -285,8 +288,25 @@ class SecurityHardeningTests(unittest.TestCase):
                 self.assertEqual(st, 200)
         finally:
             self._restore_statement()
+        # Round 3 (H2): two different users have active pending orders for 40 UAH, so the
+        # webhook must not guess (oldest-first could hand the payment to the wrong buyer).
         rows = self.main.db_query("SELECT id FROM orders WHERE monobank_tx_id='tx-wh'")
-        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(len(rows), 0, rows)
+        self.assertTrue(any("неоднозначна" in str(t) for _, t in type(self).sent), type(self).sent)
+        # With a single unambiguous pending order the same transfer is delivered exactly once.
+        self.main.db_exec("UPDATE orders SET status='cancelled' WHERE id='T19WH2'")
+        type(self).sent = []
+        self._fake_statement([{"id": "tx-wh", "amount": 4000}])
+        try:
+            for _ in range(2):
+                st, p = _http(self.base + "/webhooks/monobank", "POST",
+                              {"data": {"statementItem": {"id": "tx-wh", "amount": 4000}}})
+                self.assertEqual(st, 200)
+        finally:
+            self._restore_statement()
+        rows = self.main.db_query("SELECT id FROM orders WHERE monobank_tx_id='tx-wh'")
+        self.assertEqual([r[0] for r in rows], ["T19WH1"], rows)
+        self.assertEqual(len(self.fc_calls), 1)
 
     # ── 1b. Monobank webhook amount matching (no substring match) ──────
     def _wh_order(self, oid, chat_id, amount, card_id="monobank", bank="Monobank", method=None, created=None):
@@ -684,6 +704,270 @@ class SecurityHardeningTests(unittest.TestCase):
         asyncio.run(m.successful_payment_handler(make(50, same_charge), _Ctx()))
         row = m.db_query_one("SELECT points FROM user_points WHERE user_id=?", (uid,))
         self.assertEqual(row[0], 500)
+
+
+
+    # ── Round 3: Monobank edge cases (H1, H2, M1, L1) ───────────────────
+    def _r3_cleanup(self):
+        self.main.db_exec("DELETE FROM orders WHERE id LIKE 'T24%'")
+
+    def _r3_order(self, oid, chat_id, amount, card_id="monobank", bank="Monobank", method=None,
+                  payment=None, created=None, status="pending"):
+        m = self.main
+        m.db_exec("DELETE FROM orders WHERE id=?", (oid,))
+        m.db_exec(
+            "INSERT INTO orders (id, user, pack, status, chat_id, player_id, created_at, amount, payment_card_id, payment_bank, payment_method, payment) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (oid, "buyer", UC_A, status, chat_id, "51234567", created or m.created_at_now(), amount,
+             card_id, bank, method, payment),
+        )
+
+    def _r3_ago(self, minutes):
+        from datetime import datetime, timedelta
+        return (datetime.now() - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+
+    def _r3_verify(self, oid, uid):
+        return _http(self.base + "/api/verify-payment", "POST", {"order_id": oid},
+                     headers={"X-Telegram-Init-Data": _init_data(uid)})
+
+    def _r3_admin_alerts(self):
+        return [t for cid, t in type(self).sent if "неоднозначна" in str(t)]
+
+    def test_r3_h1_find_matching_payments_rejects_zero_amount(self):
+        ps = self.ps
+        stmts = [{"id": "tx-kop", "amount": 1}, {"id": "tx-uah", "amount": 100}, {"id": "tx-zero", "amount": 0}]
+        self.assertEqual(ps.monobank.find_matching_payments(stmts, 0), [])
+        self.assertEqual(ps.monobank.find_matching_payments(stmts, -100), [])
+        self.assertEqual(ps.monobank.find_matching_payments([{"id": "tx-zero", "amount": 0}], 0), [])
+        # Normal matching unchanged.
+        self.assertEqual([t["id"] for t in ps.monobank.find_matching_payments(stmts, 100)], ["tx-uah"])
+
+    def test_r3_h1_bonus_zero_order_not_auto_verified(self):
+        self._r3_cleanup()
+        uid = 557001
+        self._r3_order("T24BONUS", uid, "0", card_id=None, bank=None, payment="bonus")
+        self._r3_order("T24ZERO", uid, 0)
+        self._fake_statement([{"id": "tx-r3-kop", "amount": 1}])
+        called = []
+        orig = self.main._ps_verify_and_deliver
+        self.main._ps_verify_and_deliver = lambda **kw: called.append(kw) or orig(**kw)
+        try:
+            for oid in ("T24BONUS", "T24ZERO"):
+                st, p = self._r3_verify(oid, uid)
+                self.assertEqual(st, 200, p)
+                self.assertFalse(p.get("verified"), p)
+                q = _Q("paid_" + oid, uid)
+                asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+            states = {o: self._wh_state(o) for o in ("T24BONUS", "T24ZERO")}
+            # Webhook with a 1 kop transfer must not pick the bonus order either.
+            self._wh_post("tx-r3-kop", 1)
+            states_wh = {o: self._wh_state(o) for o in ("T24BONUS", "T24ZERO")}
+        finally:
+            self.main._ps_verify_and_deliver = orig
+            self._restore_statement()
+            self._r3_cleanup()
+        self.assertEqual(called, [])
+        for o, srow in list(states.items()) + list(states_wh.items()):
+            self.assertFalse(srow[0], (o, srow))
+            self.assertEqual(srow[1], "pending", (o, srow))
+        self.assertEqual(self.fc_calls, [])
+
+    def test_r3_h2_webhook_single_match_delivers(self):
+        self._r3_cleanup()
+        self._r3_order("T24SOLO", 557010, "431")
+        self._fake_statement([{"id": "tx-r3-solo", "amount": 43100}])
+        try:
+            self._wh_post("tx-r3-solo", 43100)
+        finally:
+            self._restore_statement()
+            st = self._wh_state("T24SOLO")
+            fc = list(self.fc_calls)
+            self._r3_cleanup()
+        self.assertEqual(st[2], "tx-r3-solo", st)
+        self.assertEqual(len(fc), 1)
+
+    def test_r3_h2_webhook_holds_two_users_same_amount(self):
+        self._r3_cleanup()
+        self._r3_order("T24ATK", 557020, "433", created=self._r3_ago(10))
+        self._r3_order("T24BUY", 557021, "433", created=self._r3_ago(2))
+        self._fake_statement([{"id": "tx-r3-amb", "amount": 43300}])
+        type(self).sent = []
+        try:
+            self._wh_post("tx-r3-amb", 43300)
+        finally:
+            self._restore_statement()
+            a, b = self._wh_state("T24ATK"), self._wh_state("T24BUY")
+            alerts = self._r3_admin_alerts()
+            fc = list(self.fc_calls)
+            self._r3_cleanup()
+        for st in (a, b):
+            self.assertFalse(st[0], st)
+            self.assertEqual(st[1], "pending", st)
+            self.assertFalse(st[2], st)
+        self.assertEqual(fc, [])
+        self.assertTrue(alerts, "admin must be alerted")
+        self.assertIn("T24ATK", alerts[0])
+        self.assertIn("T24BUY", alerts[0])
+        self.assertIn("433.00", alerts[0])
+
+    def test_r3_h2_webhook_holds_near_amount_duplicates(self):
+        self._r3_cleanup()
+        self._r3_order("T24NA", 557022, "436.50")
+        self._r3_order("T24NB", 557023, "435.40")
+        self._fake_statement([{"id": "tx-r3-near", "amount": 43600}])
+        try:
+            self._wh_post("tx-r3-near", 43600)
+        finally:
+            self._restore_statement()
+            a, b = self._wh_state("T24NA"), self._wh_state("T24NB")
+            self._r3_cleanup()
+        self.assertFalse(a[2], a)
+        self.assertFalse(b[2], b)
+
+    def test_r3_h2_webhook_ignores_stale_pending_orders(self):
+        self._r3_cleanup()
+        self._r3_order("T24OLD", 557030, "437", created=self._r3_ago(5 * 60))
+        self._r3_order("T24NEW", 557031, "437", created=self._r3_ago(3))
+        self._fake_statement([{"id": "tx-r3-stale", "amount": 43700}])
+        try:
+            self._wh_post("tx-r3-stale", 43700)
+        finally:
+            self._restore_statement()
+            old, new = self._wh_state("T24OLD"), self._wh_state("T24NEW")
+            self._r3_cleanup()
+        self.assertEqual(new[2], "tx-r3-stale", new)
+        self.assertFalse(old[0], old)
+        self.assertEqual(old[1], "pending", old)
+
+    def test_r3_h2_webhook_single_late_order_still_delivers(self):
+        self._r3_cleanup()
+        self._r3_order("T24LATE", 557032, "439", created=self._r3_ago(3 * 60))
+        self._fake_statement([{"id": "tx-r3-late", "amount": 43900}])
+        try:
+            self._wh_post("tx-r3-late", 43900)
+        finally:
+            self._restore_statement()
+            st = self._wh_state("T24LATE")
+            self._r3_cleanup()
+        self.assertEqual(st[2], "tx-r3-late", st)
+
+    def test_r3_h2_verify_payment_single_and_collision(self):
+        self._r3_cleanup()
+        self._r3_order("T24VP1", 557040, "441")
+        self._fake_statement([{"id": "tx-r3-vp1", "amount": 44100}])
+        try:
+            st, p = self._r3_verify("T24VP1", 557040)
+        finally:
+            self._restore_statement()
+        self.assertEqual(st, 200, p)
+        self.assertTrue(p.get("verified"), p)
+        self.assertEqual(self._wh_state("T24VP1")[2], "tx-r3-vp1")
+
+        self._r3_order("T24VPATK", 557041, "443", created=self._r3_ago(8))
+        self._r3_order("T24VPBUY", 557042, "443.50", created=self._r3_ago(1))
+        self._fake_statement([{"id": "tx-r3-vp2", "amount": 44350}])
+        type(self).sent = []
+        try:
+            st, p = self._r3_verify("T24VPATK", 557041)
+        finally:
+            self._restore_statement()
+            a, b = self._wh_state("T24VPATK"), self._wh_state("T24VPBUY")
+            alerts = self._r3_admin_alerts()
+            self._r3_cleanup()
+        self.assertEqual(st, 200, p)
+        self.assertFalse(p.get("verified"), p)
+        self.assertTrue(p.get("manual_review"), p)
+        self.assertIn("адміну", p.get("message", ""))
+        self.assertFalse(a[0], a)
+        self.assertFalse(b[0], b)
+        self.assertTrue(alerts)
+        self.assertIn("T24VPATK", alerts[0])
+        self.assertIn("T24VPBUY", alerts[0])
+
+    def test_r3_h2_verify_payment_stale_other_user_does_not_block(self):
+        self._r3_cleanup()
+        self._r3_order("T24VOLD", 557050, "445", created=self._r3_ago(6 * 60))
+        self._r3_order("T24VNEW", 557051, "445", created=self._r3_ago(1))
+        self._fake_statement([{"id": "tx-r3-vp3", "amount": 44500}])
+        try:
+            st, p = self._r3_verify("T24VNEW", 557051)
+        finally:
+            self._restore_statement()
+            new = self._wh_state("T24VNEW")
+            self._r3_cleanup()
+        self.assertTrue(p.get("verified"), p)
+        self.assertEqual(new[2], "tx-r3-vp3", new)
+
+    def test_r3_h2_paid_callback_collision_holds(self):
+        self._r3_cleanup()
+        self._r3_order("T24PA", 557060, "447")
+        self._r3_order("T24PB", 557061, "447")
+        self._fake_statement([{"id": "tx-r3-paid", "amount": 44700}])
+        type(self).sent = []
+        try:
+            q = _Q("paid_T24PA", 557060)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+        finally:
+            self._restore_statement()
+            a = self._wh_state("T24PA")
+            alerts = self._r3_admin_alerts()
+            self._r3_cleanup()
+        self.assertFalse(a[0], a)
+        self.assertEqual(a[1], "pending", a)
+        self.assertTrue(any("ручну перевірку" in str(t) for t in q.edits), q.edits)
+        self.assertTrue(alerts)
+
+    def test_r3_m1_paid_callback_rejects_non_monobank(self):
+        self._r3_cleanup()
+        cases = {
+            "T24MCARD": dict(card_id="privat_1", bank="ПриватБанк"),
+            "T24MCRYPTO": dict(card_id="crypto_usdt_ton", bank="USDT (TON)", method="crypto_usdt_ton"),
+            "T24MREF": dict(card_id="referral", bank="Реферальний баланс", method="referral"),
+            "T24MBONUS": dict(card_id=None, bank=None, payment="bonus"),
+        }
+        called = []
+        orig = self.main._ps_verify_and_deliver
+        self.main._ps_verify_and_deliver = lambda **kw: called.append(kw) or {"verified": False, "message": "stub"}
+        edits = {}
+        try:
+            for i, (oid, kw) in enumerate(cases.items()):
+                uid = 557070 + i
+                self._r3_order(oid, uid, "40" if oid != "T24MBONUS" else "0", **kw)
+                q = _Q("paid_" + oid, uid)
+                asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+                edits[oid] = list(q.edits)
+            # A normal Monobank order from the Telegram bot (payment='card') still gets checked.
+            self._r3_order("T24MMONO", 557080, "40", card_id=None, bank=None, payment="card")
+            q = _Q("paid_T24MMONO", 557080)
+            asyncio.run(self.main.callback(type("Upd", (), {"callback_query": q})(), _Ctx()))
+        finally:
+            self.main._ps_verify_and_deliver = orig
+            self._r3_cleanup()
+        self.assertEqual([c["order_id"] for c in called], ["T24MMONO"], called)
+        for oid, e in edits.items():
+            self.assertTrue(any("не оплачується через Monobank" in str(t) or "без оплати" in str(t) for t in e), (oid, e))
+
+    def test_r3_l1_donate_confirmed_requires_owner(self):
+        m = self.main
+        owner, stranger = 557090, 557091
+        don_id = m.db_exec(
+            "INSERT INTO donations (user_id, username, amount, method, status, created_at) VALUES (?,?,?,?,?,?)",
+            (owner, "donor", 100, "card", "pending", m.created_at_now()),
+        ).lastrowid
+        ctx = _Ctx()
+        q = _Q(f"donate_confirmed_{don_id}", stranger)
+        asyncio.run(m.callback(type("Upd", (), {"callback_query": q})(), ctx))
+        status_after_stranger = m.db_query_one("SELECT status FROM donations WHERE id=?", (don_id,))[0]
+        sent_after_stranger = list(ctx.bot.sent)
+        q2 = _Q(f"donate_confirmed_{don_id}", owner)
+        asyncio.run(m.callback(type("Upd", (), {"callback_query": q2})(), ctx))
+        status_after_owner = m.db_query_one("SELECT status FROM donations WHERE id=?", (don_id,))[0]
+        m.db_exec("DELETE FROM donations WHERE id=?", (don_id,))
+        self.assertEqual(status_after_stranger, "pending")
+        self.assertEqual(sent_after_stranger, [])
+        self.assertTrue(q.answers)
+        self.assertEqual(status_after_owner, "unverified")
+        self.assertTrue(any(cid == m.MY_ID for cid, _ in ctx.bot.sent))
 
 
 D = chr(36)

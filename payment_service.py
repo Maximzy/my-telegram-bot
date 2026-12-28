@@ -185,6 +185,13 @@ class MonobankClient:
         one order. The ±tolerance fallback is kept only when no exact match
         exists, preserving the previous behaviour for real payments.
         """
+        # Free / bonus orders are stored as 0 UAH. With the ±1 UAH tolerance any
+        # tiny transfer (0.01-1.00 UAH) would otherwise "pay" them. Never auto-match.
+        try:
+            if expected_kop is None or int(expected_kop) <= 0:
+                return []
+        except (TypeError, ValueError):
+            return []
         excluded = {str(x) for x in (exclude_tx_ids or ()) if str(x or "").strip()}
         exact, near = [], []
         for tx in statements or []:

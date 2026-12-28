@@ -1892,18 +1892,131 @@ def _select_monobank_webhook_candidates(rows, webhook_amount_uah):
         card_id = row[5] if len(row) > 5 else None
         bank = row[6] if len(row) > 6 else None
         method = row[7] if len(row) > 7 else None
-        if not _order_is_monobank_payable(card_id, bank, method):
+        payment = row[9] if len(row) > 9 else None
+        if _order_blocks_monobank_auto(card_id, bank, method, payment):
             continue
         order_amount = _parse_order_amount_uah(row[4] if len(row) > 4 else None)
         if order_amount is None or order_amount <= 0:
             continue
         diff = abs(order_amount - webhook_amount_uah)
-        item = (oid, pack, player_id, chat_id, order_amount)
+        # item keeps created_at (row[8]) as 6th element for the ambiguity window check.
+        item = (oid, pack, player_id, chat_id, order_amount, row[8] if len(row) > 8 else None)
         if diff < 0.01:
             exact.append(item)
         elif diff <= 1.0 + 1e-9:
             near.append(item)
     return exact if exact else near
+
+
+# Pending Monobank orders older than this are treated as abandoned when deciding
+# whether a payment amount is ambiguous, so they cannot block today's buyers.
+MONOBANK_AMBIGUITY_WINDOW_SECONDS = 30 * 60
+
+
+def _order_blocks_monobank_auto(payment_card_id, payment_bank, payment_method=None, payment=None):
+    """True when an order must never be auto-confirmed through Monobank."""
+    if str(payment or "").strip().lower() == "bonus":
+        return True
+    return not _order_is_monobank_payable(payment_card_id, payment_bank, payment_method)
+
+
+def _order_created_is_recent(created_at, now=None, window_seconds=None):
+    """True if the order was created within the ambiguity window (unknown time => recent)."""
+    window = MONOBANK_AMBIGUITY_WINDOW_SECONDS if window_seconds is None else window_seconds
+    text = str(created_at or "").strip()
+    if not text:
+        return True
+    parsed = None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S.%f"):
+        try:
+            parsed = datetime.strptime(text[:26].split("+")[0].rstrip("Z"), fmt)
+            break
+        except ValueError:
+            continue
+    if parsed is None:
+        return True
+    now = now or datetime.now()
+    return (now - parsed).total_seconds() <= window
+
+
+def _monobank_webhook_decision(candidates, now=None):
+    """Decide what the Monobank webhook does with amount-matching pending orders.
+
+    candidates: [(id, pack, player_id, chat_id, amount, created_at)] (created_at optional).
+    Returns ("none", []), ("deliver", [candidate]) or ("ambiguous", competing_candidates).
+    Old abandoned pending orders (outside the window) do not compete with a fresh
+    order; if no fresh order matches, the old ones are considered as before, but
+    only delivered when exactly one of them matches.
+    """
+    cands = list(candidates or [])
+    if not cands:
+        return "none", []
+    recent = [c for c in cands if _order_created_is_recent(c[5] if len(c) > 5 else None, now=now)]
+    pool = recent if recent else cands
+    if len(pool) == 1:
+        return "deliver", [pool[0]]
+    return "ambiguous", pool
+
+
+def _monobank_amount_competitors(order_id, order_amount_uah, owner_chat_id, now=None, order_created_at=None):
+    """Other users' active pending Monobank orders whose amount is within ±1 UAH.
+
+    Used by /api/verify-payment and the paid_ callback: if another user is waiting
+    for a transfer of the same amount, the payment cannot be attributed safely.
+    """
+    if order_amount_uah is None or order_amount_uah <= 0:
+        return []
+    try:
+        rows = db_query(
+            "SELECT id, chat_id, amount, payment_card_id, payment_bank, payment_method, payment, created_at "
+            "FROM orders WHERE status='pending' AND id<>?",
+            (order_id,),
+        )
+    except Exception as e:
+        logging.error(f"Monobank competitor lookup failed: {e}")
+        return [("lookup_failed", None)]
+    try:
+        owner = int(owner_chat_id or 0)
+    except (TypeError, ValueError):
+        owner = 0
+    out = []
+    for row in rows or []:
+        oid, chat_id, amount, card_id, bank, method, payment, created_at = row[:8]
+        try:
+            other = int(chat_id or 0)
+        except (TypeError, ValueError):
+            other = 0
+        if owner and other == owner:
+            continue
+        if _order_blocks_monobank_auto(card_id, bank, method, payment):
+            continue
+        other_amount = _parse_order_amount_uah(amount)
+        if other_amount is None or other_amount <= 0:
+            continue
+        if abs(other_amount - order_amount_uah) > 1.0 + 1e-9:
+            continue
+        # A stale competitor only matters when the checked order is itself stale;
+        # an abandoned order from hours ago must not block today's buyer.
+        if not _order_created_is_recent(created_at, now=now) and _order_created_is_recent(order_created_at, now=now):
+            continue
+        out.append((oid, chat_id))
+    return out
+
+
+def _notify_admin_monobank_ambiguous(amount_uah, order_ids, source, checked_order_id=None):
+    ids = ", ".join(str(x) for x in order_ids)
+    head = f"⚠️ MONOBANK: неоднозначна оплата ({source})\n"
+    body = (
+        f"💵 Сума: {float(amount_uah):.2f} грн\n"
+        f"🆔 Конкуруючі замовлення: {ids}\n"
+    )
+    if checked_order_id:
+        body += f"🔎 Перевірку запустив: {checked_order_id}\n"
+    body += "Кілька неоплачених замовлень на однакову суму. Авто-видачу зупинено — перевірте оплату вручну."
+    try:
+        _send_tg_message(MY_ID, head + body)
+    except Exception as e:
+        logging.warning(f"ambiguous monobank admin notify failed: {e}")
 
 
 def _is_monobank_name(name):
@@ -6248,7 +6361,7 @@ class PolicyHandler(BaseHTTPRequestHandler):
             order_id = str(data.get("order_id", "")).strip()
             if not order_id:
                 _json_response(self, {"ok": False, "error": "Відсутній order_id"}); return
-            res = db_query_one("SELECT pack, player_id, amount, status, chat_id, payment_card_id, payment_bank FROM orders WHERE id=?", (order_id,))
+            res = db_query_one("SELECT pack, player_id, amount, status, chat_id, payment_card_id, payment_bank, payment_method, payment, created_at FROM orders WHERE id=?", (order_id,))
             if not res:
                 _json_response(self, {"ok": False, "error": "Замовлення не знайдено"}); return
             if not _order_belongs_to(res[4], caller_id):
@@ -6257,6 +6370,9 @@ class PolicyHandler(BaseHTTPRequestHandler):
             pack, player_id, amount_str, status, chat_id = res[:5]
             payment_card_id = str((res[5] if len(res) > 5 else "") or "").strip()
             payment_bank = str((res[6] if len(res) > 6 else "") or "").strip()
+            payment_method = res[7] if len(res) > 7 else None
+            payment_kind = res[8] if len(res) > 8 else None
+            order_created_at = res[9] if len(res) > 9 else None
             if status != "pending":
                 _json_response(self, {"ok": True, "verified": True, "message": "Замовлення вже оброблено", "status": status}); return
             if (payment_card_id and payment_card_id != "monobank") or (payment_bank and not _is_monobank_name(payment_bank)):
@@ -6265,6 +6381,17 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 amount_uah = float(amount_str) if amount_str else 0
             except (ValueError, TypeError):
                 amount_uah = 0
+            parsed_amount = _parse_order_amount_uah(amount_str)
+            if str(payment_kind or "").strip().lower() == "bonus" or not _order_is_monobank_payable(payment_card_id, payment_bank, payment_method):
+                _json_response(self, {"ok": True, "verified": False, "message": "Це замовлення не оплачується через Monobank — його перевіряє адмін"}); return
+            if parsed_amount is None or parsed_amount <= 0 or amount_uah <= 0:
+                _json_response(self, {"ok": True, "verified": False, "message": "Це замовлення без оплати — його перевіряє адмін"}); return
+            competitors = _monobank_amount_competitors(order_id, parsed_amount, chat_id, order_created_at=order_created_at)
+            if competitors:
+                logging.warning(f"[SECURITY] verify-payment ambiguous amount for order={order_id}: competitors={[c[0] for c in competitors]}")
+                _notify_admin_monobank_ambiguous(parsed_amount, [order_id] + [c[0] for c in competitors], "Mini App", checked_order_id=order_id)
+                _json_response(self, {"ok": True, "verified": False, "manual_review": True,
+                                      "message": "Замовлення передано адміну на ручну перевірку оплати. Зачекайте, будь ласка."}); return
             result = _ps_verify_and_deliver(
                 order_id=order_id, pack=pack, player_id=player_id,
                 amount_uah=amount_uah, chat_id=chat_id or 0, bot_token=TOKEN,
@@ -6305,14 +6432,22 @@ class PolicyHandler(BaseHTTPRequestHandler):
                 # Never match by text substring (a 100 UAH payment must not pick a 1000 UAH order):
                 # compare the order's OWN stored numeric amount, and only for Monobank-payable orders.
                 pending_rows = db_query(
-                    "SELECT id, pack, player_id, chat_id, amount, payment_card_id, payment_bank, payment_method "
+                    "SELECT id, pack, player_id, chat_id, amount, payment_card_id, payment_bank, payment_method, created_at, payment "
                     "FROM orders WHERE status='pending' ORDER BY created_at ASC, id ASC"
                 )
-                pending = _select_monobank_webhook_candidates(pending_rows, amount_uah)
-                if not pending:
+                candidates = _select_monobank_webhook_candidates(pending_rows, amount_uah)
+                decision, pending = _monobank_webhook_decision(candidates)
+                if decision == "none":
                     logging.info(f"No pending orders matching {amount_uah:.2f} UAH")
                     _json_response(self, {"status": "ok"}); return
-                for oid, pck, pid, chid, order_amount_uah in pending:
+                if decision == "ambiguous":
+                    # Several active pending orders match this amount: never guess (oldest-first
+                    # would let someone hijack another buyer's transfer). Hold for admin review.
+                    ids = [c[0] for c in pending]
+                    logging.warning(f"[SECURITY] Monobank webhook ambiguous amount {amount_uah:.2f} UAH: orders={ids}")
+                    _notify_admin_monobank_ambiguous(amount_uah, ids, "Webhook")
+                    _json_response(self, {"status": "ok"}); return
+                for oid, pck, pid, chid, order_amount_uah, _created in pending:
                     result = _ps_verify_and_deliver(
                         order_id=oid, pack=pck, player_id=pid,
                         amount_uah=order_amount_uah, chat_id=chid or 0, bot_token=TOKEN,
@@ -9425,6 +9560,13 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         don = db_query_one("SELECT user_id, username, amount, method FROM donations WHERE id=?", (don_id,))
         if not don:
             await q.answer(i18n.tu(q.from_user.id, "donate_missing")); return
+        try:
+            don_owner_ok = int(don[0] or 0) == int(q.from_user.id or 0) and int(q.from_user.id or 0) != 0
+        except (TypeError, ValueError):
+            don_owner_ok = False
+        if not don_owner_ok:
+            logging.warning(f"[SECURITY] donate_confirmed_ ownership mismatch: caller={q.from_user.id} donation={don_id}")
+            await q.answer("Це не ваш донат.", show_alert=True); return
         db_exec("UPDATE donations SET status='unverified' WHERE id=?", (don_id,))
         btns = InlineKeyboardMarkup([[
             InlineKeyboardButton("✅ Підтвердити", callback_data=f"donate_ok_{don_id}"),
@@ -9592,10 +9734,15 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data.startswith("paid_"):
         order_id = data[5:]
         pay_uid = q.from_user.id
-        res = db_query_one("SELECT pack, player_id, amount, status, chat_id FROM orders WHERE id=?", (order_id,))
+        res = db_query_one("SELECT pack, player_id, amount, status, chat_id, payment_card_id, payment_bank, payment_method, payment, created_at FROM orders WHERE id=?", (order_id,))
         if not res:
             await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
-        pack, player_id, amount_str, status, chat_id = res
+        pack, player_id, amount_str, status, chat_id = res[:5]
+        paid_card_id = res[5] if len(res) > 5 else None
+        paid_bank = res[6] if len(res) > 6 else None
+        paid_method = res[7] if len(res) > 7 else None
+        paid_kind = res[8] if len(res) > 8 else None
+        paid_created_at = res[9] if len(res) > 9 else None
         if not _order_belongs_to(chat_id, pay_uid):
             logging.warning(f"[SECURITY] paid_ callback ownership mismatch: caller={pay_uid} order={order_id}")
             await q.answer(i18n.tu(q.from_user.id, "order_missing")); return
@@ -9620,6 +9767,32 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             amount_uah = float(amount_str) if amount_str else 0
         except (ValueError, TypeError):
             amount_uah = 0
+
+        # M1/H1: only Monobank-payable orders with a positive amount may be auto-checked.
+        paid_parsed_amount = _parse_order_amount_uah(amount_str)
+        if _order_blocks_monobank_auto(paid_card_id, paid_bank, paid_method, paid_kind):
+            await q.edit_message_text(
+                "ℹ️ Це замовлення не оплачується через Monobank.\n"
+                "Оплату перевірить адмін — авто-перевірка для нього не виконується."
+            )
+            return
+        if paid_parsed_amount is None or paid_parsed_amount <= 0 or amount_uah <= 0:
+            await q.edit_message_text(
+                "ℹ️ Це замовлення без оплати (бонус).\n"
+                "Його перевірить адмін — авто-перевірка оплати не виконується."
+            )
+            return
+
+        # H2: another user has an active pending Monobank order for the same amount.
+        paid_competitors = _monobank_amount_competitors(order_id, paid_parsed_amount, chat_id, order_created_at=paid_created_at)
+        if paid_competitors:
+            logging.warning(f"[SECURITY] paid_ ambiguous amount for order={order_id}: competitors={[c[0] for c in paid_competitors]}")
+            _notify_admin_monobank_ambiguous(paid_parsed_amount, [order_id] + [c[0] for c in paid_competitors], "Telegram", checked_order_id=order_id)
+            await q.edit_message_text(
+                "🕵️ Замовлення передано адміну на ручну перевірку оплати.\n"
+                "Зачекайте, будь ласка — ми повідомимо вас."
+            )
+            return
 
         await q.edit_message_text(
             f"⏳ <b>Перевіряємо оплату...</b>\n\n"
