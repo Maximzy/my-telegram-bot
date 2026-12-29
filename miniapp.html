@@ -4145,6 +4145,27 @@ function icoSvg(name, extraClass) {
   const cls = extraClass ? ('ico ' + extraClass) : 'ico';
   return '<svg class="' + cls + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + paths + '</svg>';
 }
+// Semi-transparent text colors made overlapping icon strokes look patchy.
+// Paint each icon with an opaque stroke and apply the alpha to the whole SVG once.
+(function(){
+  let pending = 0;
+  function fixIcoAlpha(){
+    pending = 0;
+    document.querySelectorAll('svg.ico').forEach(function(s){
+      s.style.stroke = ''; s.style.opacity = '';
+      const m = getComputedStyle(s).color.match(/rgba?\(([^)]+)\)/);
+      if (!m) return;
+      const v = m[1].split(/[\s,\/]+/).filter(Boolean);
+      const a = v.length > 3 ? parseFloat(v[3]) : 1;
+      if (a < 1 && a >= 0) { s.style.stroke = 'rgb(' + v[0] + ',' + v[1] + ',' + v[2] + ')'; s.style.opacity = String(a); }
+    });
+  }
+  function schedule(){ if (!pending) pending = requestAnimationFrame(fixIcoAlpha); }
+  try {
+    new MutationObserver(schedule).observe(document.documentElement, {subtree:true, childList:true, attributes:true, attributeFilter:['class']});
+  } catch (e) {}
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule); else schedule();
+})();
 function normalizeEmoji(raw) {
   return String(raw || '').replace(/\uFE0F/g, '');
 }
@@ -9007,7 +9028,7 @@ async function loadGiftCerts() {
   if (balEl) balEl.textContent = t('gift_balance_lbl', { n: Number(r.balance_uah || 0).toFixed(2) });
   if (catEl) {
     catEl.innerHTML = (r.catalog || []).map(item =>
-      `<button type="button" class="btn btn-sm" onclick="selectGiftCertAmount(${Number(item.amount_uah)})">${esc(String(item.amount_uah))} грн<br><span style="font-size:11px;opacity:.8">${esc(String(item.stars))}⭐</span></button>`
+      `<button type="button" class="btn btn-sm" onclick="selectGiftCertAmount(${Number(item.amount_uah)})">${esc(String(item.amount_uah))} грн</button>`
     ).join('');
   }
   const mine = r.certificates || [];
