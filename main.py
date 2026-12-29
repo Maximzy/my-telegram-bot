@@ -3558,9 +3558,15 @@ def get_hidden_services() -> set:
     return {str(k) for k in data if str(k) in SERVICE_VISIBILITY_KEYS}
 
 
+# Services switched off in code by the owner, regardless of admin visibility settings.
+FORCE_DISABLED_SERVICES = {"stars_points"}
+
+
 def is_service_hidden(key: str) -> bool:
     if not key:
         return False
+    if key in FORCE_DISABLED_SERVICES:
+        return True
     return key in get_hidden_services()
 
 
@@ -10469,6 +10475,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if data.startswith("stars_buy_"):
+        await q.answer("Купівля балів за зірки вимкнена", show_alert=True)
+        return
         pkg_id = data[len("stars_buy_"):]
         pkg = next((p for p in STARS_PACKAGES if p["id"] == pkg_id), None)
         if not pkg:
@@ -10832,6 +10840,9 @@ def _gift_cert_stars_payload(payload):
 
 async def pre_checkout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.pre_checkout_query
+    if str(getattr(query, "invoice_payload", "") or "").startswith("stars_points_"):
+        await query.answer(ok=False, error_message="Купівля балів за зірки вимкнена")
+        return
     parsed = _gift_cert_stars_payload(getattr(query, "invoice_payload", "") or "")
     if parsed:
         order_id, uid = parsed
