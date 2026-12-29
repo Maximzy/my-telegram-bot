@@ -3575,7 +3575,7 @@ def is_service_visible(key: str) -> bool:
 
 
 def service_visibility_map() -> dict:
-    hidden = get_hidden_services()
+    hidden = get_hidden_services() | FORCE_DISABLED_SERVICES
     return {k: (k not in hidden) for k in SERVICE_VISIBILITY_KEYS}
 
 
