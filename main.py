@@ -7268,7 +7268,7 @@ payment_service.set_monobank_dedup_hooks(_monobank_used_tx_ids, _claim_monobank_
 # ── Automatic on-chain verification of incoming crypto payments (GRAM / USDT TON) ──
 _crypto_claim_lock = threading.Lock()
 _crypto_poller_started = False
-CRYPTO_POLL_INTERVAL_SEC = 25
+CRYPTO_POLL_INTERVAL_SEC = 10
 
 
 def _crypto_order_row(order_id):
