@@ -115,9 +115,11 @@ class ServiceVisibilityTests(unittest.TestCase):
     def test_default_all_visible(self):
         status, pub = _http_json(f"{self.base}/api/service-visibility")
         self.assertEqual(status, 200, pub)
-        self.assertEqual(pub.get("hidden"), [])
+        forced = set(self.main.FORCE_DISABLED_SERVICES)
+        self.assertEqual(set(pub.get("hidden") or []), forced)
         self.assertTrue(pub["visible"])
-        self.assertTrue(all(pub["visible"].values()))
+        self.assertTrue(all(v for k, v in pub["visible"].items() if k not in forced))
+        self.assertTrue(all(not pub["visible"][k] for k in forced))
         status, adm = self._admin("/api/admin/service-visibility")
         self.assertEqual(status, 200, adm)
         keys = {s["key"] for s in adm["services"]}
@@ -125,7 +127,8 @@ class ServiceVisibilityTests(unittest.TestCase):
                          "tg_stars", "tg_premium", "bonus", "wheel", "points", "referral", "top",
                          "reviews", "support", "calc", "policy", "help", "achievements", "checkin"):
             self.assertIn(expected, keys)
-        self.assertTrue(all(s["visible"] for s in adm["services"]))
+        self.assertTrue(all(s["visible"] for s in adm["services"] if s["key"] not in forced))
+        self.assertTrue(all(not s["visible"] for s in adm["services"] if s["key"] in forced))
         self.assertTrue(all(s["label"] and s["group_label"] for s in adm["services"]))
 
     def test_admin_auth_required(self):
@@ -141,7 +144,7 @@ class ServiceVisibilityTests(unittest.TestCase):
     def test_toggle_and_persistence(self):
         payload = self._hide(uc=False, wheel=False)
         hidden = {s["key"] for s in payload["services"] if not s["visible"]}
-        self.assertEqual(hidden, {"uc", "wheel"})
+        self.assertEqual(hidden, {"uc", "wheel"} | set(self.main.FORCE_DISABLED_SERVICES))
         stored = json.loads(self.main.db_query_one(
             "SELECT value FROM settings WHERE key=?", (self.main.SERVICE_VISIBILITY_SETTING,))[0])
         self.assertEqual(sorted(stored), ["uc", "wheel"])
@@ -158,7 +161,7 @@ class ServiceVisibilityTests(unittest.TestCase):
         self._hide(tg_premium=False)
         status, pub = _http_json(f"{self.base}/api/service-visibility")
         self.assertEqual(status, 200)
-        self.assertEqual(pub["hidden"], ["tg_premium"])
+        self.assertEqual(set(pub["hidden"]), {"tg_premium"} | set(self.main.FORCE_DISABLED_SERVICES))
         self.assertFalse(pub["visible"]["tg_premium"])
         self.assertTrue(pub["visible"]["tg_stars"])
 

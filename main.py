@@ -3580,7 +3580,7 @@ def service_visibility_map() -> dict:
 
 
 def service_visibility_public_payload() -> dict:
-    hidden = get_hidden_services()
+    hidden = get_hidden_services() | FORCE_DISABLED_SERVICES
     return {
         "ok": True,
         "hidden": [k for k in SERVICE_VISIBILITY_KEYS if k in hidden],
@@ -3589,7 +3589,7 @@ def service_visibility_public_payload() -> dict:
 
 
 def service_visibility_admin_payload() -> dict:
-    hidden = get_hidden_services()
+    hidden = get_hidden_services() | FORCE_DISABLED_SERVICES
     return {
         "ok": True,
         "hidden": [k for k in SERVICE_VISIBILITY_KEYS if k in hidden],
