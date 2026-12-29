@@ -2537,6 +2537,8 @@ def _create_gift_cert_order(user_id, username, data):
     order_id = str(uuid.uuid4()).replace("-", "")[:12].upper()
     method_raw = str(data.get("payment_method") or "card").strip().lower()
     if method_raw in ("stars", "xtr"):
+        return None, "Сертифікати не можна оплатити зірками. Оберіть картку або крипту."
+    if False:
         pay_info = {
             "payment_bank": "Telegram Stars",
             "payment_card_id": "stars",
@@ -10099,7 +10101,6 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         stars = gift_certificates.stars_for_uah(amount, get_effective_stars_rate())
         btns = InlineKeyboardMarkup([
             [InlineKeyboardButton(i18n.t(lang, "gift_pay_card"), callback_data=f"giftcard_{amount}")],
-            [InlineKeyboardButton(i18n.t(lang, "gift_pay_stars", stars=stars), callback_data=f"giftstars_{amount}")],
             [InlineKeyboardButton(i18n.t(lang, "gift_pay_crypto_gram"), callback_data=f"giftgram_{amount}")],
             [InlineKeyboardButton(i18n.t(lang, "gift_pay_crypto_usdt"), callback_data=f"giftusdt_{amount}")],
         ])
